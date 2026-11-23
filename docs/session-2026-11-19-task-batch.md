@@ -1110,3 +1110,25 @@ native hand pinch signals: 10 passed, 6 subtests passed
 test_arm_realtime_bridge.py:
 192 passed, 18 subtests passed
 ```
+
+### 2026-11-23 球形 cage 触发距离修复
+
+现场复核发现，H1-2 球形 cage 的实际球心距手掌基座约 `15 cm`，但旧逻辑使用
+固定的 `12 cm` 掌心距离作为触发门槛，导致球位于 cage 内部时仍无法进入球形
+包络位形。
+
+现在触发距离由 `independent_sphere_cage_pose()` 返回的实际 cage 球心计算：
+
+```text
+allowed_distance = ||cage_center|| + 50 mm
+```
+
+报告中的 camera 配置同时记录 `sphere_cage_gap_m`，便于复核现场是否真正触发
+球形 cage。该改动只决定何时选择真实关节位形，不创建手—球约束或吸附。
+
+验证：
+
+```text
+tests.test_task_audit.CameraHandPolicyTests:
+23 passed
+```

@@ -515,6 +515,9 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.sphere_cage_applies("middle", True, True))
         self.assertFalse(EVAL.sphere_cage_applies("fist", True, False))
         self.assertFalse(EVAL.sphere_cage_applies("fist", False, True))
+        self.assertAlmostEqual(
+            EVAL.sphere_cage_distance_limit([0.05, 0.10, 0.02]), 0.163578,
+            places=5)
 
     def test_open_guard_never_overwrites_the_thumb(self):
         positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])

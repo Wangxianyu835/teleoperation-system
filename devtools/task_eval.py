@@ -291,6 +291,12 @@ def sphere_cage_applies(gesture, enabled, near_palm):
     return bool(enabled) and gesture == "fist" and bool(near_palm)
 
 
+def sphere_cage_distance_limit(center, clearance_m=0.05):
+    """Allowed palm-to-ball distance based on the cage's actual centre."""
+    return float(np.linalg.norm(np.asarray(center, dtype=np.float64))) + max(
+        0.0, float(clearance_m))
+
+
 def apply_open_guard(positions, reference, joint_names, alpha):
     """Suppress false four-finger closure without overwriting the thumb."""
     result = np.asarray(positions, dtype=np.float64).copy()
@@ -2028,6 +2034,7 @@ class CameraPolicy:
         self.native_hand_spec = None
         self.pinch_contact_poses = {}
         self.sphere_cage_pose = None
+        self.sphere_cage_gap_m = 0.12
         self.pinch_correction_alpha = 0.0
         self.pinch_correction_frames = 0
         self.open_guard_alpha = 0.0
@@ -2090,8 +2097,11 @@ class CameraPolicy:
                             independent_sphere_cage_pose,
                         )
 
-                        self.sphere_cage_pose, _ = independent_sphere_cage_pose(
+                        self.sphere_cage_pose, cage_center = \
+                            independent_sphere_cage_pose(
                             self.native_hand_spec, 0.03)
+                        self.sphere_cage_gap_m = sphere_cage_distance_limit(
+                            cage_center)
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
                 self.hand_retargeter, self.hand_backend_name, self.hand_backend_note = \
@@ -2346,7 +2356,8 @@ class CameraPolicy:
                         ball, physicsClientId=self.env.client)[0]
                     sphere_near = float(np.linalg.norm(
                         np.asarray(hand_state[4], dtype=np.float64)
-                        - np.asarray(ball_position, dtype=np.float64))) <= 0.12
+                        - np.asarray(ball_position, dtype=np.float64))) <= float(
+                            getattr(self, "sphere_cage_gap_m", 0.12))
                 except (AttributeError, TypeError, p.error):
                     sphere_near = False
             if sphere_cage_applies(
@@ -3025,6 +3036,7 @@ class CameraPolicy:
                            "table_guard": self.table_guard_enabled,
                            "grasp_assist": self.grasp_assist_enabled,
                            "manual_grasp": self.manual_grasp,
+                           "sphere_cage_gap_m": self.sphere_cage_gap_m,
                            "grasp_min_contacts": self.grasp_min_contacts,
                            "grasp_pinch_threshold": self.grasp_pinch_threshold,
                            "grasp_assist_excluded": sorted(
