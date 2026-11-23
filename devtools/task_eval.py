@@ -1794,6 +1794,9 @@ class CameraPolicy:
                  hand_device: str = "cpu", table_clearance_m: float = 0.06,
                  table_guard: bool = False,
                  grasp_assist: bool = True,
+                 grasp_min_contacts: int = 2,
+                 grasp_pinch_threshold: float = 0.35,
+                 manual_grasp: bool = False,
                  arm_force: float = 200.0, hand_force: float = 200.0,
                  ik_mode: str = "pose", wrist_pose: bool = True,
                  ik_solver: str = "paper",
@@ -1839,6 +1842,9 @@ class CameraPolicy:
         self.table_clearance_m = max(0.0, float(table_clearance_m))
         self.table_guard_enabled = bool(table_guard)
         self.grasp_assist_enabled = bool(grasp_assist)
+        self.grasp_min_contacts = max(0, int(grasp_min_contacts))
+        self.grasp_pinch_threshold = float(grasp_pinch_threshold)
+        self.manual_grasp = bool(manual_grasp)
         self.grasp_assist_excluded = grasp_assist_excluded(
             str(getattr(env, "task_name", "")))
         task_name = str(getattr(env, "task_name", ""))
@@ -2769,7 +2775,7 @@ class CameraPolicy:
             else:
                 self.grasp_open_steps = 0
             return
-        if strength < 0.35:
+        if strength < getattr(self, "grasp_pinch_threshold", 0.35):
             self.grasp_candidate_steps = 0
             self.grasp_candidate_key = None
             return
@@ -2786,7 +2792,7 @@ class CameraPolicy:
                     physicsClientId=env.client)
             except p.error:
                 continue
-            if len(contacts) < 2:
+            if len(contacts) < getattr(self, "grasp_min_contacts", 2):
                 continue
             position = np.asarray(p.getBasePositionAndOrientation(
                 body, physicsClientId=env.client)[0], dtype=np.float64)
@@ -2923,6 +2929,9 @@ class CameraPolicy:
                            "table_clearance_m": self.table_clearance_m,
                            "table_guard": self.table_guard_enabled,
                            "grasp_assist": self.grasp_assist_enabled,
+                           "manual_grasp": self.manual_grasp,
+                           "grasp_min_contacts": self.grasp_min_contacts,
+                           "grasp_pinch_threshold": self.grasp_pinch_threshold,
                            "grasp_assist_excluded": sorted(
                                self.grasp_assist_excluded),
                            "arm_force": self.arm_force,
@@ -3861,9 +3870,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--camera-wrist-pose", choices=("on", "off"), default="on",
                         help="--policy camera 是否把操作者手腕/掌面姿态传给 IK"
                              "（default on；off 为只跟位置的旧 A/B 行为）")
-    parser.add_argument("--camera-grasp-assist", choices=("on", "off"), default="on",
-                        help="--policy camera 在手指已产生多处接触且正在握拳时"
-                             "锁定物体到手掌，松手解除（default on）")
+    parser.add_argument("--camera-grasp-assist",
+                        choices=("on", "off", "manual"), default="on",
+                        help="--policy camera 抓取辅助：on=需要真实接触；"
+                             "manual=握拳且物体在掌附近即可锁定（演示用）；off=关闭")
     parser.add_argument("--camera-target-speed-mm-s", type=float, default=600.0,
                         help="--policy camera 腕目标最大跟随速度（default 600 mm/s）")
     parser.add_argument("--camera-startup-hold-frames", type=int, default=12,
@@ -3998,7 +4008,12 @@ def main(argv=None) -> int:
                    "ik_mode": args.camera_ik_mode,
                    "ik_solver": args.camera_ik_solver,
                    "wrist_pose": args.camera_wrist_pose == "on",
-                   "grasp_assist": args.camera_grasp_assist == "on",
+                   "grasp_assist": args.camera_grasp_assist != "off",
+                   "grasp_min_contacts": (
+                       0 if args.camera_grasp_assist == "manual" else 2),
+                   "grasp_pinch_threshold": (
+                       0.15 if args.camera_grasp_assist == "manual" else 0.35),
+                   "manual_grasp": args.camera_grasp_assist == "manual",
                    "target_speed_m_s": max(
                        0.0, float(args.camera_target_speed_mm_s)) / 1000.0,
                    "startup_hold_frames": max(

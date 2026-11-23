@@ -647,6 +647,48 @@ class CameraHandPolicyTests(unittest.TestCase):
             self.assertEqual(1, policy.grasp_release_count)
             remove.assert_called_once()
 
+    def test_manual_grasp_attaches_without_contact_but_stays_near_the_palm(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.grasp_assist_enabled = True
+        policy.manual_grasp = True
+        policy.grasp_min_contacts = 0
+        policy.grasp_pinch_threshold = 0.15
+        policy.grasp_link = 2
+        policy.grasp_assist_excluded = set()
+        policy.grasp_constraint = None
+        policy.grasped_object = None
+        policy.grasp_attach_count = 0
+        policy.grasp_release_count = 0
+        policy.grasp_attach_confirm_steps = 2
+        policy.grasp_release_confirm_steps = 12
+        policy.grasp_max_attach_gap_m = 0.12
+        policy.grasp_candidate_steps = 0
+        policy.grasp_candidate_key = None
+        policy.grasp_open_steps = 0
+        policy.grasp_rejected_distance = 0
+        policy.last_pinch = {"strength": 0.2}
+        policy.last_hand = {"valid": True}
+        env = SimpleNamespace(
+            client=3, robot_id=7,
+            task=SimpleNamespace(objects={"ball": 11}))
+        hand_state = (None, None, None, None,
+                      (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), None)
+
+        with patch.object(EVAL.p, "getDynamicsInfo",
+                          return_value=(0.03,)), \
+                patch.object(EVAL.p, "getContactPoints", return_value=[]), \
+                patch.object(EVAL.p, "getBasePositionAndOrientation",
+                             return_value=((0.05, 0.0, 0.0),
+                                           (0.0, 0.0, 0.0, 1.0))), \
+                patch.object(EVAL.p, "getLinkState", return_value=hand_state), \
+                patch.object(EVAL.p, "createConstraint", return_value=99):
+            for _ in range(2):
+                policy._update_grasp_assist(env)
+
+        self.assertEqual(99, policy.grasp_constraint)
+        self.assertEqual("ball", policy.grasped_object)
+        self.assertTrue(policy.manual_grasp)
+
     def test_a_mediapipe_pinch_drives_native_thumb_and_finger_closure(self):
         from teleoperation.robots.native_hand import map_dofs, pinch_signal
 
