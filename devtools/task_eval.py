@@ -1336,14 +1336,16 @@ class TaskScene:
             activationState=p.ACTIVATION_STATE_WAKE_UP,
             physicsClientId=self.client)
         can_position, can_orientation = body_pose(self.client, can)
-        wall_half = [0.028, 0.008, 0.0675]
-        bottom_half = [0.049, 0.049, 0.0075]
+        # Tangential wall panels around a 67 mm inner radius.  The 60 mm ball
+        # keeps ample clearance while the task still requires it to fall inside.
+        wall_half = [0.008, 0.032, 0.0675]
+        bottom_half = [0.075, 0.075, 0.0075]
         wall_positions = []
         wall_orientations = []
         for angle in np.arange(8) * (np.pi / 4.0):
             wall_positions.append([
-                float(0.049 * np.cos(angle)),
-                float(0.049 * np.sin(angle)),
+                float(0.075 * np.cos(angle)),
+                float(0.075 * np.sin(angle)),
                 0.0])
             wall_orientations.append(
                 p.getQuaternionFromEuler([0.0, 0.0, float(angle)]))

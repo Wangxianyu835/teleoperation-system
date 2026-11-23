@@ -109,7 +109,7 @@ class BallTrashCan(BaseTask):
                          color=[1.0, 0.2, 0.2, 1.0], mass=0.03, friction=0.5)
         # 真正的开口容器；实心圆柱会让球只能落在顶面并滚走。
         self.load_hollow_cylinder(
-            'trashcan', 0.06, 0.15, [0, 0, 0],
+            'trashcan', 0.09, 0.15, [0, 0, 0],
             color=[0.3, 0.3, 0.3, 1.0], mass=0.0, friction=0.5,
             wall_thickness=0.008, bottom_thickness=0.008)
 

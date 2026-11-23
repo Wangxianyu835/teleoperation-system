@@ -988,6 +988,14 @@ test_normalized_dex.py + test_task_audit.py
 60 passed, 5 subtests passed
 ```
 
+垃圾桶几何修正：
+
+- 旧相机场景的八块桶壁采用径向长条姿态，实际有效开口远小于名义直径；
+- 改成切向桶壁后，内径约 `134 mm`、外径约 `150 mm`；
+- 球直径 `60 mm`，放入时保留约 `37 mm` 径向余量；
+- 成功判据未放宽，仍要求球心进入桶中心 `40 mm` 范围；
+- 任务审计 `56 passed, 5 subtests passed`。
+
 相机任务接入：
 
 - `balltrashcan` 的球预放置位置改用 cage 位形对应的掌心球心；
