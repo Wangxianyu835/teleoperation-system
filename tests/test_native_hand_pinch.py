@@ -43,6 +43,15 @@ class NativeHandPinchSignalTests(unittest.TestCase):
         self.assertEqual(strength, 1.0)
         self.assertLess(ratio, 0.10)
 
+    def test_index_pinch_is_not_overridden_by_partially_curled_neighbours(self):
+        from teleoperation.robots.native_hand import pinch_signal_details
+
+        world = self._hand([0.00, 0.50, 0.0], [0.00, 0.50, 0.0])
+        image = self._hand([0.00, 0.50, 0.0], [0.00, 0.50, 0.0])
+        details = pinch_signal_details(world, image)
+        self.assertEqual(details["selected"][0], "index")
+        self.assertNotEqual(details["selected"][0], "fist")
+
     def test_open_image_overrides_a_false_world_fist(self):
         from teleoperation.robots.native_hand import pinch_signal_details
 

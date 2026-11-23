@@ -981,6 +981,18 @@ R_thumb_proximal_pitch_joint   0.244
 - 食指-中指相碰不作为抓取手势；H1-2 没有独立的 MCP 内收/外展自由度，
   无法像人手一样让相邻两指横向贴合。
 
+现场报告中捕获到一次典型误判：
+
+```text
+world = fist, strength 1.000
+image = index, strength 0.858, ratio 0.340
+```
+
+旧实现用四指卷曲中位数且阈值仅 `0.10`，导致食指捏合时其他手指轻微弯曲就被
+覆盖成 fist。现在 fist 判定使用四指卷曲的 25 分位数，并要求 `>=0.65`：
+只有四根手指都实际卷曲时才进入 fist；单指捏合保持 index/middle。对应的
+`sphere_cage_applies()` 仍要求 fist 且球在掌心 `12 cm` 内。
+
 测试：
 
 ```text

@@ -173,8 +173,12 @@ def _pinch_measurement(points, *, allow_fist: bool):
             for mcp, tip in ((5, 8), (9, 12), (13, 16), (17, 20))
         ], dtype=np.float64)
         curl = np.clip((1.0 - spans) / 0.55, 0.0, 1.0)
-        grasp_strength = float(np.median(curl))
-        if grasp_strength >= 0.10 and grasp_strength >= strength:
+        # Fist must require all four fingers to curl.  Median curl is too
+        # permissive: an index pinch with loosely curled neighbours is often
+        # mislabeled as a full fist.  The lower quartile keeps a single-finger
+        # pinch from overriding the explicit thumb/finger signal.
+        grasp_strength = float(np.percentile(curl, 25))
+        if grasp_strength >= 0.65 and grasp_strength >= strength:
             return "fist", grasp_strength, ratio
     if strength <= 0.0:
         return None, 0.0, ratio
@@ -199,7 +203,7 @@ def pinch_signal_details(world_hand, image_hand=None):
     image_fist = _pinch_measurement(image_points, allow_fist=True)
     if (world is not None and world[0] == "fist"
             and image_fist is not None and image_fist[0] == "fist"
-            and float(image_fist[1]) >= 0.75):
+            and float(image_fist[1]) >= 0.50):
         # A full fist needs agreement from both views.  Image-only curl can be
         # caused by a foreshortened pointing hand; world-only fist was the
         # historical false positive that silently prevented all-finger grip.
