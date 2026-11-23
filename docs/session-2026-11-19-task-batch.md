@@ -791,3 +791,17 @@ pickcube, pickplacecube, pottomato, pourwater passed
 下一步第一件事：保持当前已有的 `pushcube` / `pickcube` / `pickplacecube` /
 `uprearcup` 摄像头成功证据，集中攻 `balltrashcan`；不再重跑已经完成的全部历史
 任务来等待一个总表。
+
+### `balltrashcan` 单任务复测（2026-11-23）
+
+在提交 `48d8938` 上分别用左手和右手跑脚本档，各 1 trial：
+
+| 侧别 | 结果 | 仿真结束 | 抓取时的手掌-球心距离 | 报告 |
+|---|---|---:|---:|---|
+| right | 失败 | `9.5 s` | `0.448 m` | `outputs/task_eval/balltrashcan_scripted_continue_20261123.json` |
+| left | 失败 | `12.6 s` | `1.102 m` | `outputs/task_eval/balltrashcan_scripted_left_20261123.json` |
+
+两次运行的腕点到位误差都只有 `3-4 mm`，但手掌到球心仍很远，说明失败点在
+手腕目标与手掌抓取中心之间的几何，而不是场景里的球不可达。后续应先检查
+`balltrashcan` 下 `hand_link`、掌心 link 展开和小球中心是否使用了同一世界帧，
+再用真实摄像头 trial 对照；不能通过放大抓取距离把这两次失败改成成功。
