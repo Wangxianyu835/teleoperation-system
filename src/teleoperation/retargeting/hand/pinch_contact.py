@@ -164,9 +164,11 @@ def independent_sphere_cage_pose(spec, radius=0.03):
         raise ValueError("Sphere cage pose is currently calibrated for H1-2/right")
     if abs(float(radius) - 0.03) > 0.005:
         raise ValueError("H1-2 right sphere cage currently supports radius 0.03 +/- 0.005 m")
+    # Keep index and middle clearly separated instead of collapsing both
+    # fingertips into a pinch-sized cluster.
     positions = np.array(
-        [0.384, 0.678, 0.567, 0.0, 0.0, 0.178], dtype=np.float64)
-    center = np.array([-0.0426, -0.141, -0.0476], dtype=np.float64)
+        [0.478, 0.263, 1.104, 0.268, 0.0, 0.244], dtype=np.float64)
+    center = np.array([-0.0393, -0.143, -0.0328], dtype=np.float64)
     positions.setflags(write=False)
     center.setflags(write=False)
     return positions.copy(), center.copy()

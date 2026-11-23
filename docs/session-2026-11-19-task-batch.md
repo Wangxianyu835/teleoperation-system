@@ -946,9 +946,24 @@ H1-2 右手实际使用了 6 个独立自由度：
 重力: -9.81 m/s^2
 持续时间: 600 个物理步
 最终接触: 4 个不同手部 link
-球相对掌心漂移: 约 13 mm
+食指-中指指尖间距: 约 94.4 mm
+球相对掌心漂移: 约 15 mm
 手-球约束: 未创建
 ```
+
+初版 cage 的拇指-食指间距约 `51 mm`，但食指-中指间距只有 `24.6 mm`，
+现场看起来像三指挤在同一侧。修正后在真实碰撞搜索中保留更宽的三指点阵：
+
+```text
+R_thumb_proximal_yaw_joint     0.478
+R_index_proximal_joint         0.263
+R_middle_proximal_joint        1.104
+R_ring_proximal_joint          0.268
+R_pinky_proximal_joint         0.000
+R_thumb_proximal_pitch_joint   0.244
+```
+
+最终接触包含拇指中/远节、食指近节和中指中节；仍由真实碰撞和摩擦支撑。
 
 相机任务接入：
 
