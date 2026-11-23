@@ -698,3 +698,41 @@ native hand pinch + Dex contact + task policy:
 Full test suite:
 650 passed, 5 skipped, 554 subtests passed
 ```
+
+## 2026-11-23 30 任务实测阶段进度审计
+
+用户指出当前工作已经进入 30 任务实测阶段。此前把“场景可评测性收口”和
+“正式评测尚未开始”分得过开，会低估当前现场进度；本记录据此纠正口径。
+
+当前状态：
+
+- 30 任务实测已经启动，正在逐任务进行真实摄像头 trial、抓取调试和失败原因定位；
+- 当前分支为 `restore/arm-1aaabb2`，审计起点提交
+  `b0c6d2660734516749f9f6b3508d79c16c92b547`，工作树干净；
+- `verify_after_dex_20261123.json` 记录三机器人 `90/90` 可评测，
+  `H1-2`、`GR1-T2`、`G1` 各为 `30/30`；
+- `pickcube`、`pickplacecube`、`uprearcup`、`balltrashcan` 等任务已有多轮
+  真实摄像头报告和修复记录，说明批次已经进入任务执行层；
+- 现有现场记录和最新无辅助 `pickcube` trial 仍可能失败，因此要继续逐项采集，
+  不能用“可评测”或调试成功替代正式成功率。
+
+本次审计验证：
+
+```text
+tests/test_task_audit.py
+tests/test_normalized_dex.py
+tests/test_arm_realtime_bridge.py
+
+241 passed, 3 skipped, 23 subtests passed in 31.48 s
+```
+
+证据边界：
+
+- `gui_mouse_picking_enabled=true`、抓取辅助或 `--demo-keep-open` 的 trial
+  只能用于调试和演示，不能计入论文正式成功率；
+- 无辅助、关闭鼠标 picking 的任务 trial 才进入正式统计；
+- 每个任务的日志至少记录 task、robot、trial、success、completion time、
+  失败原因、手部后端、是否启用辅助和是否启用鼠标 picking。
+
+下一步第一件事：继续当前 30 任务实测，按任务补齐正式 trial 记录和汇总表，
+不要再把当前阶段描述成“评测尚未开始”。
