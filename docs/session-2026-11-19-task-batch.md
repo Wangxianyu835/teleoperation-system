@@ -898,3 +898,28 @@ pickcube, pickplacecube, pottomato, pourwater passed
 `balltrashcan` 的正式摄像头短 trial 已完成 `1200` 帧，其中手部有效 `253`
 帧；最终机器人与球、桶均无接触，因此失败，不能把交互后的成功当成正式结果。
 报告：`outputs/task_eval/camera_balltrashcan_live_20261123.json`。
+
+进一步现场反馈：
+
+- 鼠标必须在调试和操作时持续可用，不能只在标定阶段使用；
+- 球的中心已经位于掌心，但人手握拳后机器人仍抓不起来；
+- H1-2 的拇指与其余手指不能像人手一样完全形成对掌笼状包络，原有真实接触
+  抓取辅助因此不会触发。
+
+新增 `--camera-grasp-assist manual`：
+
+- 适用命令必须显式同时开启 `--allow-gui-mouse-picking`；
+- 握拳/捏合阈值降到 `0.15`；
+- 不要求预先存在两个碰撞接触点；
+- 物体中心距掌心 link 不超过 `12 cm` 且确认握拳后，建立固定抓取约束；
+- 松开手后按原有持续张手逻辑释放；
+- 报告写入 `manual_grasp=true`、`grasp_min_contacts=0` 和
+  `grasp_pinch_threshold=0.15`，只能作为交互/演示证据。
+
+正式模式仍使用 `--camera-grasp-assist on`，要求真实接触，默认不启用 manual。
+
+修复后任务审计：
+
+```text
+54 passed, 5 subtests passed
+```
