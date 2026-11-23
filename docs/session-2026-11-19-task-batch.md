@@ -1088,3 +1088,25 @@ normalized Dex + task audit + hand pinch:
 normalized Dex + task audit: 64 passed, 5 subtests passed
 native hand pinch signals: 10 passed, 6 subtests passed
 ```
+
+### 2026-11-23 腕姿态保持与抽动修复
+
+最新摄像头报告中，右手共 `1039` 帧，但只有约 `381` 帧有有效的绝对掌面姿态；
+其余帧 `hand_frame_target=None`。这会让机械臂在姿态 IK 和位置 IK 之间反复
+切换，表现为腕部不转或抽动。
+
+现在 `RealtimeArmBridge` 会保留最后一个有效绝对掌面姿态：
+
+- 手部 world 关键点短暂丢失时，姿态目标保持最多 `PALM_HOLD_S=0.5 s`；
+- 超时后才退回纯位置模式；
+- 恢复手部数据时重新开始保持计时；
+- 原有姿态角速度和单帧步长限制继续生效。
+
+同时保留本轮的 Dex 关节低通滤波和 `600 N` 手部电机力，避免手指抖动。
+
+验证：
+
+```text
+test_arm_realtime_bridge.py:
+192 passed, 18 subtests passed
+```

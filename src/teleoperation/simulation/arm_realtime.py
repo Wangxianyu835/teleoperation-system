@@ -1277,6 +1277,8 @@ class RealtimeArmBridge:
         #: 这一帧当前手掌几何坐标系（列 = 指向前 / 拇指侧 / 掌面法向），已由
         #: ``AxisMap`` 换到机器人基座轴。``hand_base`` 模式直接消费它。
         self._current_hand_frames = {side: None for side in self.sides}
+        self._current_hand_frame_age = {
+            side: float("inf") for side in self.sides}
         #: 掌面基丢帧时沿用上一次掌面旋转的窗口（秒，见 ``PALM_HOLD_S``）。0 = 立即退回三点基。
         if float(palm_hold_s) < 0.0:
             raise ValueError("palm_hold_s must be >= 0 (0 turns the hold off)")
@@ -1787,7 +1789,19 @@ class RealtimeArmBridge:
                     side, target_quaternion, self.frame_dt)
                 if filtered_quaternion is not None:
                     target_frame = matrix_from_quaternion(filtered_quaternion)
-            self._current_hand_frames[side] = target_frame
+            if target_frame is not None:
+                self._current_hand_frames[side] = target_frame
+                self._current_hand_frame_age[side] = 0.0
+            else:
+                previous_frame = self._current_hand_frames.get(side)
+                age = self._current_hand_frame_age.get(side, float("inf"))
+                age += self.frame_dt
+                if previous_frame is not None and age <= self.palm_hold_s:
+                    target_frame = previous_frame.copy()
+                    self._current_hand_frame_age[side] = age
+                else:
+                    self._current_hand_frames[side] = None
+                    self._current_hand_frame_age[side] = float("inf")
             self._collect_calibration(side, inputs[side])
         self.frames += 1
         self.counts["frames"] = self.frames
@@ -3025,6 +3039,8 @@ class RealtimeArmBridge:
                        "held_reason": {side: {kind: 0 for kind in HOLD_REASONS}
                                        for side in self.sides}}
         self._current_hand_frames = {side: None for side in self.sides}
+        self._current_hand_frame_age = {
+            side: float("inf") for side in self.sides}
         if recalibrate:
             self._samples = {side: [] for side in self.sides}
             self.neutral = {side: _neutral_default() for side in self.sides}
