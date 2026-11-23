@@ -49,6 +49,19 @@ class NormalizedDexTests(unittest.TestCase):
         ).detach().numpy()[0]
         self.assertLess(np.linalg.norm(points[1] - points[2]), 0.001)
 
+    def test_index_pinch_leaves_other_fingers_at_neutral(self):
+        from teleoperation.retargeting.hand.pinch_contact import (
+            independent_pinch_pose,
+        )
+
+        spec = load_hand_spec('h1_2', 'right')
+        pose = independent_pinch_pose(spec, 'index')
+        for index, name in enumerate(spec.independent_joint_names):
+            lower = name.lower()
+            if "thumb" not in lower and "index" not in lower:
+                self.assertAlmostEqual(
+                    float(pose[index]), float(spec.q_reference[index]))
+
     def test_sphere_cage_pose_places_three_tips_on_the_ball_surface(self):
         from teleoperation.retargeting.hand.pinch_contact import (
             independent_sphere_cage_pose,

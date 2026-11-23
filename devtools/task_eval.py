@@ -291,6 +291,17 @@ def sphere_cage_applies(gesture, enabled, near_palm):
     return bool(enabled) and gesture == "fist" and bool(near_palm)
 
 
+def apply_open_guard(positions, reference, joint_names, alpha):
+    """Suppress false four-finger closure without overwriting the thumb."""
+    result = np.asarray(positions, dtype=np.float64).copy()
+    alpha = min(1.0, max(0.0, float(alpha)))
+    for index, name in enumerate(joint_names):
+        if "thumb" in name.lower():
+            continue
+        result[index] += alpha * (reference[index] - result[index])
+    return result
+
+
 def camera_workspace_profile(task_name: str) -> dict:
     return dict(CAMERA_WORKSPACE_PROFILES.get(task_name, {}))
 
@@ -2349,7 +2360,9 @@ class CameraPolicy:
                                if correction_gesture else 0.0)
             bounds = getattr(self.native_hand_spec, "bounds", None)
             if bounds is not None and self.pinch_contact_poses:
-                guard_target = 0.0 if correction_pose is not None else 1.0
+                guard_target = (
+                    1.0 if (correction_pose is None
+                            and float(raw_closure or 0.0) >= 0.20) else 0.0)
                 previous_guard = float(getattr(
                     self, "open_guard_alpha", 0.0))
                 guard_limit = 0.7 if guard_target > previous_guard else 0.35
@@ -2360,9 +2373,10 @@ class CameraPolicy:
                 if self.open_guard_alpha > 0.0:
                     reference = getattr(
                         self.native_hand_spec, "q_reference", positions)
-                    positions = (
-                        positions + self.open_guard_alpha
-                        * (np.asarray(reference, dtype=np.float64) - positions))
+                    positions = apply_open_guard(
+                        positions, np.asarray(reference, dtype=np.float64),
+                        self.native_hand_spec.independent_joint_names,
+                        self.open_guard_alpha)
             if (correction_pose is not None and wanted_strength > 0.0):
                 wanted_alpha = min(1.0, max(0.0, wanted_strength))
                 step = min(0.25, max(-0.70, wanted_alpha

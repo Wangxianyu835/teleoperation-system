@@ -1070,3 +1070,21 @@ Dex + task evaluation: 60 passed, 5 subtests passed
 normalized Dex + task audit + hand pinch:
 72 passed, 11 subtests passed
 ```
+
+局部手势进一步收口：
+
+- `independent_pinch_pose(index/middle)` 完成后，把不参与该 pinch 的三根手指
+  恢复到 `q_reference`，避免拇指—食指或拇指—中指动作带着其他三指一起收缩；
+- `open_guard` 只作用于 index/middle/ring/pinky，不再覆盖任何拇指关节；
+- 只有 Dex 四指误闭合度 `>=0.20` 且没有明确抓取手势时才启动 open guard；
+- H1-2 middle pinch 的最优拇指—中指间隙约 `12.96 mm`，采用 `15 mm`
+  可达容差生成位形，不再跳过 middle pinch；
+- 手部接触参数改写到真实 child link（joint index），并同时提高 robot body
+  的 friction fallback，避免 PyBullet link 参数查询差异。
+
+回归：
+
+```text
+normalized Dex + task audit: 64 passed, 5 subtests passed
+native hand pinch signals: 10 passed, 6 subtests passed
+```

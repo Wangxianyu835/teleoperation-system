@@ -516,6 +516,22 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.sphere_cage_applies("fist", True, False))
         self.assertFalse(EVAL.sphere_cage_applies("fist", False, True))
 
+    def test_open_guard_never_overwrites_the_thumb(self):
+        positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])
+        reference = np.zeros(6)
+        names = (
+            "R_thumb_proximal_yaw_joint",
+            "R_index_proximal_joint",
+            "R_middle_proximal_joint",
+            "R_ring_proximal_joint",
+            "R_pinky_proximal_joint",
+            "R_thumb_proximal_pitch_joint",
+        )
+        result = EVAL.apply_open_guard(positions, reference, names, 1.0)
+        self.assertAlmostEqual(result[0], positions[0])
+        self.assertAlmostEqual(result[5], positions[5])
+        np.testing.assert_allclose(result[1:5], 0.0)
+
     def test_table_guard_only_lifts_targets_over_the_table_footprint(self):
         bounds = (np.array([0.2, -0.4, 0.0]), np.array([1.2, 0.4, 0.5]))
         guarded, active = EVAL.guard_table_target(

@@ -117,6 +117,13 @@ def independent_pinch_pose(spec, finger="index", *, steps=350,
             "(best %.3f mm)" % (
                 finger, float(tolerance_m) * 1000.0,
                 spec.hand_model, spec.side, gap_m * 1000.0))
+    # The optimizer only constrains the thumb and selected finger.  Keep the
+    # other fingers at their neutral targets so an index pinch cannot curl the
+    # middle/ring/pinky fingers as a side effect.
+    for index, name in enumerate(spec.independent_joint_names):
+        lower = name.lower()
+        if "thumb" not in lower and finger not in lower:
+            result[index] = spec.q_reference[index]
     result.setflags(write=False)
     _CACHE[key] = result
     return result.copy()
