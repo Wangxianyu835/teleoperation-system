@@ -735,10 +735,8 @@ def script_rotatefaucet(env, policy) -> list:
     handle = object_position(env, "handle")
     segments = pick(env, policy, "handle") + carry_to(handle + np.array([0.0, 0.0, 0.10]),
                                                       label="handle")
-    joint = _arm_joint(policy, "elbow", "roll")
-    if joint:
-        segments += [Segment(None, steps=260, rotate={joint: 130.0}, label="turn handle"),
-                     Segment(None, steps=SETTLE_STEPS, label="settle turn")]
+    segments += rotate_in_place(
+        policy, 120.0, keyword="yaw", steps=300, label="turn handle")
     return segments + [Segment(None, steps=1, release=True, label="release handle")]
 
 

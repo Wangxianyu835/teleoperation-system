@@ -22,6 +22,16 @@ class RotateFaucet(BaseTask):
             self.objects['handle'], [0.5, 0.3, 0.46],
             p.getQuaternionFromEuler([0, 0, 0]),
             physicsClientId=self.client)
+        # Keep the handle on a real vertical pivot instead of letting a free
+        # box fall off the base while it is being turned.
+        p.createConstraint(
+            self.objects['base'], -1, self.objects['handle'], -1,
+            p.JOINT_POINT2POINT, [0, 0, 0],
+            parentFramePosition=[0.0, 0.0, 0.04],
+            childFramePosition=[0.0, 0.0, 0.0],
+            parentFrameOrientation=[0.0, 0.0, 0.0, 1.0],
+            childFrameOrientation=[0.0, 0.0, 0.0, 1.0],
+            physicsClientId=self.client)
 
     def check_success(self) -> bool:
         _, orn = self.get_object_pose('handle')
