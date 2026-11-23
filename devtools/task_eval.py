@@ -1894,6 +1894,8 @@ class CameraPolicy:
             else None)
         self.arm_force = max(1.0, float(arm_force))
         self.hand_force = max(1.0, float(hand_force))
+        self.hand_smoothing = min(1.0, max(0.0, float(hand_smoothing)))
+        self._last_dex_positions = None
         if ik_mode not in ("position", "pose"):
             raise ValueError("camera ik_mode must be 'position' or 'pose'")
         self.ik_mode = str(ik_mode)
@@ -2287,6 +2289,12 @@ class CameraPolicy:
             )
 
             positions = np.asarray(native_result.positions, dtype=np.float64)
+            smoothing = float(getattr(self, "hand_smoothing", 0.0))
+            previous = getattr(self, "_last_dex_positions", None)
+            if smoothing > 0.0:
+                if previous is not None and previous.shape == positions.shape:
+                    positions = previous + smoothing * (positions - previous)
+                self._last_dex_positions = positions.copy()
             if (hasattr(self.native_hand_spec, "bounds")
                     and hasattr(self.native_hand_spec, "q_reference")):
                 raw_closure = normalized_finger_closure(
@@ -3007,6 +3015,7 @@ class CameraPolicy:
                                self.grasp_assist_excluded),
                            "arm_force": self.arm_force,
                            "hand_force": self.hand_force,
+                           "hand_smoothing": self.hand_smoothing,
                            "ik_mode": self.ik_mode,
                            "ik_solver": self.ik_solver,
                            "wrist_pose": self.wrist_pose,
@@ -3446,7 +3455,8 @@ def disable_robot_object_collision_except_hand(env, key: str,
     return disabled
 
 
-def reinforce_hand_object_contacts(env, side: str = "right") -> dict:
+def reinforce_hand_object_contacts(
+        env, side: str = "right", friction: float = 2.0) -> dict:
     """Enable swept-sphere collision and explicit finger contact settings.
 
     A 4 cm cube can otherwise tunnel through a fast-moving finger link between
@@ -3454,6 +3464,7 @@ def reinforce_hand_object_contacts(env, side: str = "right") -> dict:
     finger collision shapes a swept volume and a non-zero surface margin.
     """
     hand_joints = set(env.robot_loader.hand_joints.get(side, []))
+    friction = max(0.0, float(friction))
     hand_links = []
     for index in range(p.getNumJoints(
             env.robot_id, physicsClientId=env.client)):
@@ -3467,8 +3478,8 @@ def reinforce_hand_object_contacts(env, side: str = "right") -> dict:
             p.changeDynamics(
                 env.robot_id, link,
                 collisionMargin=0.0015,
-                lateralFriction=1.4,
-                spinningFriction=0.01,
+                lateralFriction=friction,
+                spinningFriction=0.05,
                 contactProcessingThreshold=0.0,
                 physicsClientId=env.client)
             hand_links.append(link)
@@ -3491,9 +3502,9 @@ def reinforce_hand_object_contacts(env, side: str = "right") -> dict:
                 body, -1,
                 ccdSweptSphereRadius=radius,
                 collisionMargin=0.001,
-                lateralFriction=1.2,
-                spinningFriction=0.01,
-                rollingFriction=0.0,
+                lateralFriction=friction,
+                spinningFriction=0.05,
+                rollingFriction=0.01,
                 restitution=0.0,
                 contactProcessingThreshold=0.0,
                 physicsClientId=env.client)
@@ -3501,6 +3512,7 @@ def reinforce_hand_object_contacts(env, side: str = "right") -> dict:
         except p.error:
             continue
     details = {"side": side, "hand_links": len(hand_links),
+               "lateral_friction": friction,
                "objects": objects}
     if hand_links or objects:
         print("[contact] hand collision reinforced: %d finger links, %s"

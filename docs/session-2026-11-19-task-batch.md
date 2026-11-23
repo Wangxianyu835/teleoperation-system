@@ -1033,3 +1033,23 @@ test_normalized_dex.py + test_task_audit.py
 
 统一接口应是“物体几何 -> 期望接触点 -> 关节空间优化 -> 接触柔顺控制”，
 而不是按任务名维护互不相关的 fist 位形。
+
+### 2026-11-23 摄像头手部抖动与接触摩擦 A/B
+
+现场反馈 Dex 手整体抖动明显，且单指捏合仍会被握拳覆盖。修复：
+
+- Dex 原始独立关节位置进入 pinch correction 前增加低通滤波，
+  `--hand-smoothing 0.25` 现在对 Dex 路径实际生效；
+- fist 使用四指卷曲 25 分位并要求 `>=0.65`，单指捏合不会被部分卷曲覆盖；
+- 球笼只允许 `fist + 球在掌心 12 cm 内`；index/middle 使用各自 pinch；
+- 相机手部电机力从 `1000` 降为 `600`，减少位置控制抖动；
+- 手部碰撞 link 横向摩擦提高到 `2.0`；
+- 可动物体横向摩擦提高到 `2.0`，旋转摩擦 `0.05`，滚动摩擦 `0.01`；
+- 恢复系数保持 `0`，仍然不创建手—物体约束。
+
+验证：
+
+```text
+hand pinch signal tests: 10 passed, 6 subtests passed
+Dex + task evaluation: 60 passed, 5 subtests passed
+```
