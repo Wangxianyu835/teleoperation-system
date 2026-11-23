@@ -133,6 +133,11 @@ SCENE_UNSUPPORTED = {}
 SCENE_CONTAINERS = {
     "pottomatoout": {("pot", "tomato")},
 }
+#: Separate task bodies that form one rigid assembly during scene setup.  The
+#: generic overlap resolver and gravity must not detach a pot from its handles.
+SCENE_RIGID_PAIRS = {
+    "potbimanual": (("pot", "handle_l"), ("pot", "handle_r")),
+}
 #: 判据里写死绝对 z、但任务本身还能救的：改用"把机器人降到作业高度"（桌面保持作者写的
 #: 0.42 m），这样判据的原意不变。``rotatehearth`` / ``breadtoaster`` 不在这里 ——
 #: 它们要求把旋钮/按钮按到桌面以下（按进台面里），降机器人也救不了。
@@ -428,11 +433,13 @@ class TaskScene:
         self.robot_id = robot_id
         self.mode = SCENE_MODE.get(self.name, "raise")
         self.extra_bodies = []
+        self.extra_constraints = []
         self.report = {"task": self.name, "robot": robot, "shift": {},
                        "bench_top_m": None, "rest_on_table": {}, "ops": [],
                        "clamped": {}, "compressed": {}, "separated": [],
                        "settle": {}, "criteria_at_reset": None, "in_reach": {},
-                       "ik_reach": {}, "notes": []}
+                       "ik_reach": {}, "table_cover": {},
+                       "rigid_bindings": [], "notes": []}
 
 
     # -- 查询 ---------------------------------------------------------------
@@ -680,8 +687,11 @@ class TaskScene:
                 pen = hi - lo
                 if float(pen.min()) > 1e-4:
                     pairs = SCENE_CONTAINERS.get(self.name, set())
+                    rigid_pairs = SCENE_RIGID_PAIRS.get(self.name, ())
                     if ((key_a, key_b) in pairs
-                            or (key_b, key_a) in pairs):
+                            or (key_b, key_a) in pairs
+                            or (key_a, key_b) in rigid_pairs
+                            or (key_b, key_a) in rigid_pairs):
                         continue
                     out.append((key_a, key_b, pen))
         return out
@@ -1454,6 +1464,60 @@ class TaskScene:
                 p.resetJointState(self.robot_id, index, value,
                                   physicsClientId=self.client)
 
+    def _cover_objects_with_table(self, margin: float = 0.01) -> None:
+        """Keep every task body over the support slab without moving the slab inward."""
+        table = self.task.objects.get(TABLE_KEY)
+        if table is None:
+            return
+        table_low, table_high = aabb(self.client, table)
+        shifts = {}
+        for group in self._touch_groups():
+            points = np.stack([body_pose(self.client, self.task.objects[key])[0]
+                               for key in group])
+            group_low = np.min(points, axis=0)
+            group_high = np.max(points, axis=0)
+            delta = np.zeros(3)
+            for axis in (0, 1):
+                low = float(table_low[axis]) + float(margin)
+                high = float(table_high[axis]) - float(margin)
+                if float(group_low[axis]) < low:
+                    delta[axis] = low - float(group_low[axis])
+                elif float(group_high[axis]) > high:
+                    delta[axis] = high - float(group_high[axis])
+            if float(np.linalg.norm(delta[:2])) <= 1e-9:
+                continue
+            for key in group:
+                move_body(self.client, self.task.objects[key], delta)
+            shifts["+".join(group)] = [
+                round(float(delta[0]), 4), round(float(delta[1]), 4)]
+        if shifts:
+            self.report["table_cover"] = {"object_shifts_xy_m": shifts}
+
+    def _bind_rigid_parts(self) -> None:
+        """Attach task-authored rigid sub-bodies at their current transforms."""
+        for parent_key, child_key in SCENE_RIGID_PAIRS.get(self.name, ()):
+            parent = self.task.objects.get(parent_key)
+            child = self.task.objects.get(child_key)
+            if parent is None or child is None:
+                continue
+            parent_pos, parent_orn = body_pose(self.client, parent)
+            child_pos, child_orn = body_pose(self.client, child)
+            inverse_pos, inverse_orn = p.invertTransform(parent_pos, parent_orn)
+            rel_pos, rel_orn = p.multiplyTransforms(
+                inverse_pos, inverse_orn, child_pos, child_orn)
+            constraint = p.createConstraint(
+                parent, -1, child, -1, p.JOINT_FIXED, [0, 0, 0],
+                parentFramePosition=[0.0, 0.0, 0.0],
+                childFramePosition=[float(value) for value in rel_pos],
+                parentFrameOrientation=[0.0, 0.0, 0.0, 1.0],
+                childFrameOrientation=[float(value) for value in rel_orn],
+                physicsClientId=self.client)
+            p.setCollisionFilterPair(
+                parent, child, -1, -1, 0, physicsClientId=self.client)
+            self.extra_constraints.append(constraint)
+            self.report["rigid_bindings"].append(
+                {"parent": parent_key, "child": child_key})
+
 
     # -- 对外 ---------------------------------------------------------------
     def prepare(self, settle_steps: int = SETTLE_STEPS, shift: bool = True,
@@ -1502,6 +1566,8 @@ class TaskScene:
                 side=side, comfort_fraction=float(ik_comfort_fraction),
                 group_touch=(0.0 if (camera_pickplace_spacing
                                      or camera_cube_pre_grasp) else 0.08))
+        self._cover_objects_with_table()
+        self._bind_rigid_parts()
 
 
         # Camera/replay actions only address arm + hand joints. Without holding the
@@ -1535,6 +1601,12 @@ class TaskScene:
         return self.report
 
     def cleanup(self) -> None:
+        for constraint in self.extra_constraints:
+            try:
+                p.removeConstraint(constraint, physicsClientId=self.client)
+            except p.error:
+                pass
+        self.extra_constraints = []
         for body in self.extra_bodies:
             try:
                 p.removeBody(body, physicsClientId=self.client)
@@ -3023,6 +3095,7 @@ def build_actions(policy: str, env, path: str = None, steps: int = None,
         return live, dict({"policy": "camera", "source": "mediapipe_pose"}, **live.meta())
     if policy == "scripted":
         from task_scripted import ScriptedPolicy
+        options.pop("camera_view_path", None)
         live = ScriptedPolicy(env, task_name=env.task_name, **options)
         return live, dict({"policy": "scripted", "source": "waypoint+ik"}, **live.meta())
 

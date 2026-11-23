@@ -20,6 +20,7 @@
 """
 
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,6 +54,30 @@ def load_eval():
 
 AUDIT = load_audit()
 EVAL = load_eval()
+
+
+class PolicyOptionTests(unittest.TestCase):
+    """摄像头专用参数不能泄漏到无人脚本策略。"""
+
+    def test_scripted_policy_ignores_camera_view_option(self):
+        captured = {}
+
+        class _ScriptedPolicy:
+            def __init__(self, _env, task_name=None, **options):
+                captured.update(options)
+                captured["task_name"] = task_name
+
+            def meta(self):
+                return {}
+
+        fake_module = SimpleNamespace(ScriptedPolicy=_ScriptedPolicy)
+        env = SimpleNamespace(task_name="pushcube")
+        with patch.dict(sys.modules, {"task_scripted": fake_module}):
+            EVAL.build_actions(
+                "scripted", env, camera_view_path="camera_view_h1_2.json")
+
+        self.assertEqual("pushcube", captured["task_name"])
+        self.assertNotIn("camera_view_path", captured)
 
 
 class CameraHandPolicyTests(unittest.TestCase):
@@ -937,6 +962,52 @@ class SceneLayerTests(unittest.TestCase):
             self.assertGreater(report["bench_top_m"], 0.9)
         finally:
             task._clear_objects()
+
+    def test_pot_handles_are_bound_before_the_scripted_settle(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="potbimanual", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        env.reset(randomize=False)
+        task = env.task
+        scene = EVAL.TaskScene(
+            env.client, task, robot="h1_2",
+            shoulder=self.arm["shoulder_m"], reach=self.arm["reach_m"],
+            name="potbimanual", robot_id=env.robot_id)
+        try:
+            report = scene.prepare(EVAL.SETTLE_STEPS, ik_workspace=True)
+            self.assertEqual(
+                {("pot", "handle_l"), ("pot", "handle_r")},
+                {(item["parent"], item["child"])
+                 for item in report["rigid_bindings"]})
+            self.assertIn("object_shifts_xy_m", report["table_cover"])
+            pot = task.get_object_position("pot")
+            for key in ("handle_l", "handle_r"):
+                handle = task.get_object_position(key)
+                self.assertLess(
+                    float(np.linalg.norm(handle[:2] - pot[:2])), 0.15,
+                    (key, handle, pot))
+                self.assertGreater(handle[2], report["bench_top_m"] - 0.03)
+        finally:
+            env.close()
+
+    def test_ballbimanual_does_not_succeed_only_because_the_table_was_raised(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="ballbimanual", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        env.reset(randomize=False)
+        scene = EVAL.TaskScene(
+            env.client, env.task, robot="h1_2",
+            shoulder=self.arm["shoulder_m"], reach=self.arm["reach_m"],
+            name="ballbimanual", robot_id=env.robot_id)
+        try:
+            report = scene.prepare(EVAL.SETTLE_STEPS, ik_workspace=True)
+            self.assertFalse(report["criteria_at_reset"], report)
+        finally:
+            env.close()
 
     def test_pickcube_uses_the_native_hand_pre_grasp_region(self):
         from teleoperation.simulation.environment import SimulationEnv

@@ -18,7 +18,11 @@ class BallBimanual(BaseTask):
     def check_success(self) -> bool:
         # 球在中间位置且高度足够（被传递中）
         pos = self.get_object_position('ball')
-        return abs(pos[1]) < 0.1 and pos[2] > 0.6
+        table = self.objects.get('table')
+        if table is None:
+            return False
+        _table_low, table_high = p.getAABB(table, physicsClientId=self.client)
+        return abs(pos[1]) < 0.1 and pos[2] > float(table_high[2]) + 0.15
 
 
 @register_task('potbimanual')

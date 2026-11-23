@@ -736,3 +736,58 @@ tests/test_arm_realtime_bridge.py
 
 下一步第一件事：继续当前 30 任务实测，按任务补齐正式 trial 记录和汇总表，
 不要再把当前阶段描述成“评测尚未开始”。
+
+## 2026-11-23 任务实测继续：入口、场景支撑与前置动作
+
+本轮不再重复从零跑 30 个环境，改为以已有摄像头成功报告为基线，只修复当前任务
+执行会直接影响的问题。
+
+已有真实摄像头成功证据：
+
+- `pushcube`：`7.97 s`，`pushcube_camera_live_v4_labeled.json`；
+- `pickcube`：`37.03 s`、`21.38 s`、`33.75 s`，见三份
+  `pickcube_camera_*.json`；
+- `pickplacecube`：`17.46 s`、`24.63 s`、`232.05 s`，见三份
+  `pickplacecube_*.json`；
+- `uprearcup`：`43.11 s`，`uprearcup_camera_physicalpregrasp_20261119.json`；
+- `balltrashcan`：目前尚未成功，继续作为 Level 1 剩余项。
+
+本轮修复：
+
+1. `task_eval.py` 的 `scripted` 模式不再接收摄像头专用的
+   `camera_view_path`，修复全量批次在第一个任务前退出的问题；
+2. 场景静置前检查物体中心是否仍在桌面水平范围内，避免 IK 布局把锅手柄、
+   盘子和书等物体放到桌沿外；
+3. `potbimanual` 的锅体与两个手柄在场景层绑定为同一装配体并关闭内部碰撞，
+   避免重力或分离步骤把手柄拆掉；
+4. `ballbimanual` 的成功高度改为相对桌面，避免场景层抬高整张桌子后在 reset
+   时直接判成功；
+5. `scripted` 的抓取距离改为按物体尺寸计算，不再用固定 `10 cm` 中心距拒绝
+   锅、平底锅和水壶；
+6. `panhearth`、`pottomatoout`、`pottomatoplate` 的脚本先移开盖子再抓取内容物。
+
+验证：
+
+```text
+tests/test_task_audit.py:
+52 passed, 5 subtests passed
+
+task evaluation + Dex + realtime arm:
+244 passed, 3 skipped, 23 subtests passed
+
+full suite under E:\python3.11.7:
+646 passed, 11 skipped; 1 Dex-native test failed only because pinocchio is absent
+
+same Dex-native test under F:\conda-envs\teleop-dex:
+1 passed
+
+targeted scripted validation:
+pickcube, pickplacecube, pottomato, pourwater passed
+```
+
+证据边界：`potbimanual` 在场景支撑修复后曾成功，但继续调整桌面覆盖规则时出现
+装配体滑落；该项在正式记录中仍标记为不稳定，不能只引用单次成功。
+
+下一步第一件事：保持当前已有的 `pushcube` / `pickcube` / `pickplacecube` /
+`uprearcup` 摄像头成功证据，集中攻 `balltrashcan`；不再重跑已经完成的全部历史
+任务来等待一个总表。

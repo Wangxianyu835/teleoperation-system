@@ -39,6 +39,10 @@ import pybullet as p
 
 #: 手腕到物体的「抓取容差」（米）：进这个圈内才允许挂约束。
 GRASP_TOLERANCE_M = 0.10
+#: Extra clearance is measured from the object surface, not its centre.  A
+#: fixed centre-distance gate rejects large pots, pans and kettles even when
+#: the palm is physically close to a graspable surface.
+GRASP_SURFACE_CLEARANCE_M = 0.06
 #: 每多少个物理步解一次 IK（8 步 = 30 Hz；每步都解太慢，且和 20 fps 的相机同量级）
 IK_EVERY_STEPS = 8
 #: 规划用的默认末端速度（米/秒），决定每段走多少步
@@ -228,6 +232,15 @@ class ScriptedPolicy:
             for index in self.palm_links]
         return min(dists) if dists else float("inf")
 
+    def grasp_tolerance(self, key: str) -> float:
+        """Distance to the centre that still means the hand reached the object."""
+        body = self.env.task.objects.get(key)
+        if body is None:
+            return GRASP_TOLERANCE_M
+        low, high = object_aabb(self.env, key)
+        radius = 0.5 * float(np.linalg.norm(high - low))
+        return max(GRASP_TOLERANCE_M, GRASP_SURFACE_CLEARANCE_M + radius)
+
 
     def wrist_world(self) -> np.ndarray:
         return np.asarray(self.ik.arm_points(self.side)["wrist"], dtype=np.float64)
@@ -261,10 +274,11 @@ class ScriptedPolicy:
         if self.constraint is not None:
             self._release()
         gap = self.hand_distance(key)
-        if gap > GRASP_TOLERANCE_M:
+        tolerance = self.grasp_tolerance(key)
+        if gap > tolerance:
             # 够不着就不许挂：宁可这条失败，也不要「隔空抓物」把成功率做成假的
             self._note("grasp MISSED %s: hand gap %.3f m > tol %.3f m"
-                       % (key, gap, GRASP_TOLERANCE_M))
+                       % (key, gap, tolerance))
             return False
         link = p.getLinkState(self.env.robot_id, self.hand_link,
                               computeForwardKinematics=True,
@@ -347,7 +361,7 @@ class ScriptedPolicy:
 
 
     def _grasp_ready(self, key: str) -> bool:
-        return self.hand_distance(key) <= GRASP_TOLERANCE_M
+        return self.hand_distance(key) <= self.grasp_tolerance(key)
 
 
 
@@ -587,7 +601,7 @@ def script_ballmug(env, policy) -> list:
 
 def script_ballbimanual(env, policy) -> list:
     ball = object_position(env, "ball")
-    return pick(env, policy, "ball") + carry_to(ball + np.array([0.0, -ball[1], 0.22]),
+    return pick(env, policy, "ball") + carry_to(ball + np.array([0.0, -ball[1], 0.45]),
                                                 label="ball center")
 
 
@@ -608,7 +622,11 @@ def script_stackboxes(env, policy) -> list:
 
 
 def script_panhearth(env, policy) -> list:
-    return _pick_place(env, policy, "pan", _onto(env, "hearth", 0.06), label="hearth")
+    lid = object_position(env, "lid")
+    lid_side = lid + np.array([0.16, -0.10, 0.02])
+    return (_pick_place(env, policy, "lid", lid_side, label="lid")
+            + _pick_place(env, policy, "pan", _onto(env, "hearth", 0.06),
+                          label="hearth"))
 
 
 def script_tidyuptable(env, policy) -> list:
@@ -619,8 +637,12 @@ def script_tidyuptable(env, policy) -> list:
 
 def script_pottomatoout(env, policy) -> list:
     pot = object_position(env, "pot")
-    return _pick_place(env, policy, "tomato", pot + np.array([0.16, 0.0, 0.03]),
-                       label="beside pot")
+    lid = object_position(env, "lid")
+    lid_side = lid + np.array([0.16, -0.10, 0.02])
+    return (_pick_place(env, policy, "lid", lid_side, label="lid")
+            + _pick_place(env, policy, "tomato",
+                          pot + np.array([0.16, 0.0, 0.03]),
+                          label="beside pot"))
 
 
 def script_plateoven(env, policy) -> list:
@@ -628,7 +650,11 @@ def script_plateoven(env, policy) -> list:
 
 
 def script_pottomatoplate(env, policy) -> list:
-    return _pick_place(env, policy, "tomato", _onto(env, "plate", 0.04), label="plate")
+    lid = object_position(env, "lid")
+    lid_side = lid + np.array([0.16, -0.10, 0.02])
+    return (_pick_place(env, policy, "lid", lid_side, label="lid")
+            + _pick_place(env, policy, "tomato", _onto(env, "plate", 0.04),
+                          label="plate"))
 
 
 def script_penbrushpot(env, policy) -> list:
@@ -680,7 +706,7 @@ def script_rotatefaucet(env, policy) -> list:
                                                       label="handle")
     joint = _arm_joint(policy, "elbow", "roll")
     if joint:
-        segments += [Segment(None, steps=220, rotate={joint: 100.0}, label="turn handle"),
+        segments += [Segment(None, steps=260, rotate={joint: 130.0}, label="turn handle"),
                      Segment(None, steps=SETTLE_STEPS, label="settle turn")]
     return segments + [Segment(None, steps=1, release=True, label="release handle")]
 
