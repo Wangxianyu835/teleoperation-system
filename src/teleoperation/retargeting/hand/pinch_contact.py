@@ -143,3 +143,30 @@ def independent_fist_pose(spec):
     result.setflags(write=False)
     _CACHE[key] = result
     return result.copy()
+
+
+def independent_sphere_cage_pose(spec, radius=0.03):
+    """Return a contact-validated tripod pose and its palm-frame sphere center.
+
+    The H1-2 thumb cannot reproduce a human opposition across the whole palm.
+    The useful contact set for a 30 mm sphere therefore uses the thumb
+    intermediate/distal pads together with the index proximal/intermediate
+    pads.  This pose was selected in the actual PyBullet collision model: four
+    distinct hand links remain in contact with the sphere under gravity without
+    creating a hand-object constraint.
+
+    Coordinates are in the right-hand base link frame.  Other morphologies need
+    their own contact search; returning the H1-2 pose for them would be invalid.
+    """
+    if not np.isfinite(float(radius)) or float(radius) <= 0.0:
+        raise ValueError("Sphere radius must be positive and finite")
+    if spec.hand_model != "h1_2" or spec.side != "right":
+        raise ValueError("Sphere cage pose is currently calibrated for H1-2/right")
+    if abs(float(radius) - 0.03) > 0.005:
+        raise ValueError("H1-2 right sphere cage currently supports radius 0.03 +/- 0.005 m")
+    positions = np.array(
+        [0.384, 0.678, 0.567, 0.0, 0.0, 0.178], dtype=np.float64)
+    center = np.array([-0.0426, -0.141, -0.0476], dtype=np.float64)
+    positions.setflags(write=False)
+    center.setflags(write=False)
+    return positions.copy(), center.copy()

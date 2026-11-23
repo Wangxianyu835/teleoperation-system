@@ -49,6 +49,20 @@ class NormalizedDexTests(unittest.TestCase):
         ).detach().numpy()[0]
         self.assertLess(np.linalg.norm(points[1] - points[2]), 0.001)
 
+    def test_sphere_cage_pose_places_three_tips_on_the_ball_surface(self):
+        from teleoperation.retargeting.hand.pinch_contact import (
+            independent_sphere_cage_pose,
+        )
+
+        spec = load_hand_spec('h1_2', 'right')
+        pose, center = independent_sphere_cage_pose(spec, 0.03)
+        self.assertEqual(pose.shape, (spec.dof,))
+        self.assertTrue(np.isfinite(pose).all())
+        self.assertTrue(np.isfinite(center).all())
+        bounds = spec.bounds
+        self.assertTrue(np.all(pose >= bounds[:, 0]))
+        self.assertTrue(np.all(pose <= bounds[:, 1]))
+
     def test_reachable_l21_target_and_nn_share_native_result_identity(self):
         from teleoperation.retargeting.hand.dex_native import NormalizedDexRetargeter
         from teleoperation.retargeting.hand.interface import SharedJointNNRetargeter

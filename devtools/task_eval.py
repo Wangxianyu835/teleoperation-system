@@ -1142,6 +1142,7 @@ class TaskScene:
             prefix + "middle_intermediate",
         }
         positions = {}
+        orientations = {}
         for index in range(p.getNumJoints(self.robot_id, physicsClientId=self.client)):
             info = p.getJointInfo(self.robot_id, index,
                                   physicsClientId=self.client)
@@ -1150,11 +1151,11 @@ class TaskScene:
             link = int(info[16])
             if link < 0 or link_name not in wanted:
                 continue
-            positions[link_name] = np.asarray(
-                p.getLinkState(
-                    self.robot_id, link, computeForwardKinematics=True,
-                    physicsClientId=self.client)[4],
-                dtype=np.float64)
+            state = p.getLinkState(
+                self.robot_id, link, computeForwardKinematics=True,
+                physicsClientId=self.client)
+            positions[link_name] = np.asarray(state[4], dtype=np.float64)
+            orientations[link_name] = np.asarray(state[5], dtype=np.float64)
         if len(positions) != len(wanted):
             return {}
         palm = positions[prefix + "hand_base_link"]
@@ -1193,6 +1194,7 @@ class TaskScene:
             prefix + "middle_intermediate",
         }
         positions = {}
+        orientations = {}
         for index in range(p.getNumJoints(self.robot_id, physicsClientId=self.client)):
             info = p.getJointInfo(self.robot_id, index,
                                   physicsClientId=self.client)
@@ -1200,11 +1202,11 @@ class TaskScene:
             link = int(info[16])
             if link < 0 or link_name not in wanted:
                 continue
-            positions[link_name] = np.asarray(
-                p.getLinkState(
-                    self.robot_id, link, computeForwardKinematics=True,
-                    physicsClientId=self.client)[4],
-                dtype=np.float64)
+            state = p.getLinkState(
+                self.robot_id, link, computeForwardKinematics=True,
+                physicsClientId=self.client)
+            positions[link_name] = np.asarray(state[4], dtype=np.float64)
+            orientations[link_name] = np.asarray(state[5], dtype=np.float64)
         if len(positions) != len(wanted):
             return {}
         palm = positions[prefix + "hand_base_link"]
@@ -1257,6 +1259,7 @@ class TaskScene:
             prefix + "middle_intermediate",
         }
         positions = {}
+        orientations = {}
         for index in range(p.getNumJoints(self.robot_id, physicsClientId=self.client)):
             info = p.getJointInfo(self.robot_id, index,
                                   physicsClientId=self.client)
@@ -1264,11 +1267,11 @@ class TaskScene:
             link = int(info[16])
             if link < 0 or link_name not in wanted:
                 continue
-            positions[link_name] = np.asarray(
-                p.getLinkState(
-                    self.robot_id, link, computeForwardKinematics=True,
-                    physicsClientId=self.client)[4],
-                dtype=np.float64)
+            state = p.getLinkState(
+                self.robot_id, link, computeForwardKinematics=True,
+                physicsClientId=self.client)
+            positions[link_name] = np.asarray(state[4], dtype=np.float64)
+            orientations[link_name] = np.asarray(state[5], dtype=np.float64)
         if len(positions) != len(wanted):
             return {}
         palm = positions[prefix + "hand_base_link"]
@@ -1281,9 +1284,37 @@ class TaskScene:
             0.5 * (palm[1] + fingertip_center[1]),
             self._table_top() + 0.02,
         ])
+        sphere_cage = {}
+        if side == "right":
+            try:
+                from teleoperation.retargeting.hand.pinch_contact import (
+                    independent_sphere_cage_pose,
+                )
+                from teleoperation.robots.hand_spec import load_hand_spec
+
+                _cage_q, local_center = independent_sphere_cage_pose(
+                    load_hand_spec(self.robot, side), 0.03)
+                target, _ = p.multiplyTransforms(
+                    palm, orientations[prefix + "hand_base_link"],
+                    local_center, [0, 0, 0, 1],
+                    physicsClientId=self.client)
+                target = np.asarray(target, dtype=np.float64)
+                sphere_cage = {
+                    "radius_m": 0.03,
+                    "local_center_m": local_center.tolist(),
+                    "source": "independent_sphere_cage_pose",
+                }
+            except (ImportError, ValueError, KeyError, p.error):
+                sphere_cage = {}
         table = self.task.objects.get(TABLE_KEY)
         if table is not None:
-            low, _high = aabb(self.client, table)
+            low, high = aabb(self.client, table)
+            margin = 0.06
+            target[0] = min(max(target[0], float(low[0]) + margin),
+                            float(high[0]) - margin)
+            target[1] = min(max(target[1], float(low[1]) + margin),
+                            float(high[1]) - margin)
+            target[2] = float(high[2]) + 0.03
             support_edge = float(target[0] - 0.06)
             if float(low[0]) > support_edge:
                 move_body(self.client, table,
@@ -1346,6 +1377,7 @@ class TaskScene:
             "trashcan_fixed": True,
             "trashcan_hollow": True,
             "wall_count": 8,
+            "sphere_cage": sphere_cage,
         }
         self.report["camera_balltrashcan_setup"] = details
         print("[scene] camera balltrashcan: ball pre-grasp %s; trashcan fixed"
@@ -1975,6 +2007,7 @@ class CameraPolicy:
         self.hand_retargeter = None
         self.native_hand_spec = None
         self.pinch_contact_poses = {}
+        self.sphere_cage_pose = None
         self.pinch_correction_alpha = 0.0
         self.pinch_correction_frames = 0
         self.open_guard_alpha = 0.0
@@ -2028,6 +2061,15 @@ class CameraPolicy:
                             continue
                     self.pinch_contact_poses["fist"] = (
                         independent_fist_pose(self.native_hand_spec))
+                    if (task_name in ("balltrashcan", "ballmug", "ballbimanual")
+                            and env.robot_type == "h1_2"
+                            and self.side == "right"):
+                        from teleoperation.retargeting.hand.pinch_contact import (
+                            independent_sphere_cage_pose,
+                        )
+
+                        self.sphere_cage_pose, _ = independent_sphere_cage_pose(
+                            self.native_hand_spec, 0.03)
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
                 self.hand_retargeter, self.hand_backend_name, self.hand_backend_note = \
@@ -2262,6 +2304,9 @@ class CameraPolicy:
                     correction_gesture = pinch[0]
             correction_pose = getattr(
                 self, "pinch_contact_poses", {}).get(correction_gesture)
+            if (correction_gesture is not None
+                    and getattr(self, "sphere_cage_pose", None) is not None):
+                correction_pose = self.sphere_cage_pose
             previous_alpha = float(getattr(
                 self, "pinch_correction_alpha", 0.0))
             wanted_strength = (max(float(pinch[1]), raw_closure or 0.0)

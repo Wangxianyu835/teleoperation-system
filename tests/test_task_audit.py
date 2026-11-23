@@ -1215,6 +1215,57 @@ class SceneLayerTests(unittest.TestCase):
         finally:
             env.close()
 
+    def test_sphere_cage_pose_forms_multiple_physical_contacts(self):
+        from teleoperation.simulation.environment import SimulationEnv
+        from teleoperation.robots.hand_spec import load_hand_spec
+        from teleoperation.retargeting.hand.pinch_contact import (
+            independent_sphere_cage_pose,
+        )
+        from teleoperation.simulation.hand_mount import find_hand_base_link
+
+        spec = load_hand_spec("h1_2", "right")
+        pose, center = independent_sphere_cage_pose(spec, 0.03)
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="balltrashcan", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            for name, value in spec.expand(pose).items():
+                joint = env.robot_loader.all_joints.get(name)
+                if joint is None:
+                    continue
+                EVAL.p.resetJointState(
+                    env.robot_id, joint, float(value),
+                    physicsClientId=env.client)
+                EVAL.p.setJointMotorControl2(
+                    env.robot_id, joint, EVAL.p.POSITION_CONTROL,
+                    targetPosition=float(value), force=500,
+                    physicsClientId=env.client)
+            hand_link, _name = find_hand_base_link(
+                env.robot_id, "h1_2", "right", env.client)
+            hand = EVAL.p.getLinkState(
+                env.robot_id, hand_link, computeForwardKinematics=True,
+                physicsClientId=env.client)
+            world_center, _ = EVAL.p.multiplyTransforms(
+                hand[4], hand[5], center, [0, 0, 0, 1],
+                physicsClientId=env.client)
+            ball = env.task.objects["ball"]
+            EVAL.p.resetBasePositionAndOrientation(
+                ball, world_center, [0, 0, 0, 1],
+                physicsClientId=env.client)
+            EVAL.p.changeDynamics(
+                ball, -1, mass=0.03, lateralFriction=1.2,
+                physicsClientId=env.client)
+            for _ in range(120):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            contacts = EVAL.p.getContactPoints(
+                bodyA=env.robot_id, bodyB=ball,
+                physicsClientId=env.client)
+            links = {int(contact[3]) for contact in contacts}
+            self.assertGreaterEqual(len(links), 2, contacts)
+        finally:
+            env.close()
+
     def test_trial_runner_scores_idle_as_failure(self):
         report = EVAL.evaluate_task("h1_2", "pushcube", trials=1, policy="idle",
                                     max_steps=240, settle_steps=120,
