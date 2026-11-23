@@ -509,6 +509,13 @@ class CameraHandPolicyTests(unittest.TestCase):
             "pickplacecube")))
         self.assertEqual(set(), set(EVAL.grasp_assist_excluded("pickcube")))
 
+    def test_sphere_cage_requires_fist_and_a_nearby_ball(self):
+        self.assertTrue(EVAL.sphere_cage_applies("fist", True, True))
+        self.assertFalse(EVAL.sphere_cage_applies("index", True, True))
+        self.assertFalse(EVAL.sphere_cage_applies("middle", True, True))
+        self.assertFalse(EVAL.sphere_cage_applies("fist", True, False))
+        self.assertFalse(EVAL.sphere_cage_applies("fist", False, True))
+
     def test_table_guard_only_lifts_targets_over_the_table_footprint(self):
         bounds = (np.array([0.2, -0.4, 0.0]), np.array([1.2, 0.4, 0.5]))
         guarded, active = EVAL.guard_table_target(

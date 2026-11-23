@@ -970,6 +970,24 @@ R_thumb_proximal_pitch_joint   0.244
 `open_guard` 把机器人手拉回张开。现在明确 fist 手势在 `>=0.45` 且 Dex 闭手度
 `>=0.10` 时即切换模型对应的握拳/球形包络位形，放松条件不再覆盖明确握拳。
 
+现场进一步发现：初版的球笼覆盖写成了“任意 correction gesture 都换成球笼”，
+导致握拳、拇指-食指、中指捏合全部显示成同一个拇指—中指姿态。现已改为严格
+手势分派：
+
+- `fist` + 球在掌心 `12 cm` 内 -> 球形 cage；
+- `fist` 且球不在附近 -> 普通全手握拳；
+- `index` -> 拇指-食指 pinch；
+- `middle` -> 拇指-中指 pinch；
+- 食指-中指相碰不作为抓取手势；H1-2 没有独立的 MCP 内收/外展自由度，
+  无法像人手一样让相邻两指横向贴合。
+
+测试：
+
+```text
+test_normalized_dex.py + test_task_audit.py
+60 passed, 5 subtests passed
+```
+
 相机任务接入：
 
 - `balltrashcan` 的球预放置位置改用 cage 位形对应的掌心球心；

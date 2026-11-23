@@ -286,6 +286,11 @@ def grasp_assist_excluded(task_name: str) -> frozenset:
     return frozenset()
 
 
+def sphere_cage_applies(gesture, enabled, near_palm):
+    """Only an explicit fist near the ball may select the sphere cage."""
+    return bool(enabled) and gesture == "fist" and bool(near_palm)
+
+
 def camera_workspace_profile(task_name: str) -> dict:
     return dict(CAMERA_WORKSPACE_PROFILES.get(task_name, {}))
 
@@ -2305,8 +2310,26 @@ class CameraPolicy:
                     correction_gesture = pinch[0]
             correction_pose = getattr(
                 self, "pinch_contact_poses", {}).get(correction_gesture)
-            if (correction_gesture is not None
+            sphere_near = False
+            if (correction_gesture == "fist"
                     and getattr(self, "sphere_cage_pose", None) is not None):
+                try:
+                    ball = self.env.task.objects.get("ball")
+                    hand_state = p.getLinkState(
+                        self.env.robot_id, self.grasp_link,
+                        computeForwardKinematics=True,
+                        physicsClientId=self.env.client)
+                    ball_position = p.getBasePositionAndOrientation(
+                        ball, physicsClientId=self.env.client)[0]
+                    sphere_near = float(np.linalg.norm(
+                        np.asarray(hand_state[4], dtype=np.float64)
+                        - np.asarray(ball_position, dtype=np.float64))) <= 0.12
+                except (AttributeError, TypeError, p.error):
+                    sphere_near = False
+            if sphere_cage_applies(
+                    correction_gesture,
+                    getattr(self, "sphere_cage_pose", None) is not None,
+                    sphere_near):
                 correction_pose = self.sphere_cage_pose
             previous_alpha = float(getattr(
                 self, "pinch_correction_alpha", 0.0))
