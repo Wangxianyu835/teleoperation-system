@@ -1132,3 +1132,29 @@ allowed_distance = ||cage_center|| + 50 mm
 tests.test_task_audit.CameraHandPolicyTests:
 23 passed
 ```
+
+### 2026-11-23 球体碰撞安全壳与双手启动修复
+
+现场反馈手指仍可能穿过可见球面。确定性物理探针显示，当前 H1-2 cage 在重力下
+能形成 1-5 个真实手指接触点，但 Bullet 接触求解在负载下会允许约 `4 mm` 的
+几何穿透。继续提高摩擦系数不会解决这个问题。
+
+现在 `balltrashcan` 的球保持 `30 mm` 可见半径，同时重建为带 `5 mm` 不可见碰
+撞安全壳的球体（碰撞半径 `35 mm`）。这层壳体只参与真实接触，不创建手—球约束
+或吸附；其目的是让求解器允许的接触穿透仍发生在可见球面之外。
+
+同时修正两处诊断/启动问题：
+
+- 球形 cage 的“球在掌心附近”判断改为手当前位姿下的实际 cage 球心，不再拿
+  手掌基座位置代替抓取中心；
+- 双手 Dex 控制入口在导入摄像头坐标模块前显式加载 PyTorch，修复 Windows 上
+  `torch/lib/shm.dll` 的 `WinError 127`，该错误会让双手窗口启动后立即退出。
+
+验证：
+
+```text
+tests.test_task_audit: 59 passed
+tests.test_application_entrypoints: 7 passed
+full unittest discovery (with torch preloaded): 669 passed, 5 skipped
+dual-hand H1-2 Dex selection: left + right ready
+```

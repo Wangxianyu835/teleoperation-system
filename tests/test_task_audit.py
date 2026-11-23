@@ -519,6 +519,31 @@ class CameraHandPolicyTests(unittest.TestCase):
             EVAL.sphere_cage_distance_limit([0.05, 0.10, 0.02]), 0.163578,
             places=5)
 
+    def test_sphere_collision_shell_stays_outside_the_visible_ball(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="balltrashcan", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            old_ball = env.task.objects["ball"]
+            before = EVAL.p.getCollisionShapeData(
+                old_ball, -1, physicsClientId=env.client)[0]
+            details = EVAL.add_sphere_collision_shell(
+                env.client, old_ball, padding_m=0.005)
+            self.assertIsNotNone(details)
+            new_ball = int(details["body"])
+            after = EVAL.p.getCollisionShapeData(
+                new_ball, -1, physicsClientId=env.client)[0]
+            visible = float(np.asarray(before[3]).reshape(-1)[0])
+            collision = float(np.asarray(after[3]).reshape(-1)[0])
+            self.assertAlmostEqual(visible, details["visible_radius_m"])
+            self.assertAlmostEqual(collision, details["collision_radius_m"])
+            self.assertGreater(collision, visible + 0.0049)
+        finally:
+            env.close()
+
     def test_open_guard_never_overwrites_the_thumb(self):
         positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])
         reference = np.zeros(6)
@@ -1219,6 +1244,14 @@ class SceneLayerTests(unittest.TestCase):
                 float(EVAL.p.getDynamicsInfo(
                     env.task.objects["ball"], -1,
                     physicsClientId=env.client)[6]), 0.10)
+            shell = report["camera_balltrashcan_setup"][
+                "ball_collision_shell"]
+            self.assertIsNotNone(shell)
+            self.assertGreater(
+                shell["collision_radius_m"], shell["visible_radius_m"])
+            self.assertIn(
+                "center_world_m",
+                report["camera_balltrashcan_setup"]["sphere_cage"])
             low, _high = EVAL.aabb(env.client, env.task.objects["table"])
             self.assertGreaterEqual(float(ball[0]) - float(low[0]), 0.05)
 

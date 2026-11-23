@@ -356,6 +356,80 @@ def body_mass(client: int, body: int) -> float:
     return float(p.getDynamicsInfo(body, -1, physicsClientId=client)[0])
 
 
+def add_sphere_collision_shell(client: int, body: int, padding_m: float = 0.005):
+    """Rebuild a simple sphere with a slightly larger invisible collision hull.
+
+    Bullet contact solvers may report a few millimetres of penetration under
+    load. A collision hull slightly outside the visible sphere keeps the
+    rendered finger mesh from crossing the rendered ball surface without
+    adding any hand-object constraint or changing the ball's displayed size.
+    """
+    padding = max(0.0, float(padding_m))
+    collision_shapes = p.getCollisionShapeData(
+        body, -1, physicsClientId=client)
+    spheres = [
+        shape for shape in collision_shapes
+        if int(shape[2]) == int(p.GEOM_SPHERE)
+    ]
+    if len(collision_shapes) != 1 or len(spheres) != 1:
+        return None
+    radius = float(np.asarray(spheres[0][3], dtype=np.float64).reshape(-1)[0])
+    if not np.isfinite(radius) or radius <= 0.0 or padding <= 0.0:
+        return None
+
+    position, orientation = body_pose(client, body)
+    linear, angular = p.getBaseVelocity(body, physicsClientId=client)
+    dynamics = p.getDynamicsInfo(body, -1, physicsClientId=client)
+    visual_data = p.getVisualShapeData(body, physicsClientId=client)
+    visual = visual_data[0] if visual_data else None
+    if visual is not None and int(visual[2]) == int(p.GEOM_SPHERE):
+        visual_radius = float(
+            np.asarray(visual[3], dtype=np.float64).reshape(-1)[0])
+        visual_frame_position = list(visual[5])
+        visual_frame_orientation = list(visual[6])
+        rgba = list(visual[7])
+    else:
+        visual_radius = radius
+        visual_frame_position = [0.0, 0.0, 0.0]
+        visual_frame_orientation = [0.0, 0.0, 0.0, 1.0]
+        rgba = [1.0, 0.2, 0.2, 1.0]
+
+    collision = p.createCollisionShape(
+        p.GEOM_SPHERE, radius=radius + padding,
+        physicsClientId=client)
+    new_visual = p.createVisualShape(
+        p.GEOM_SPHERE, radius=visual_radius, rgbaColor=rgba,
+        visualFramePosition=visual_frame_position,
+        visualFrameOrientation=visual_frame_orientation,
+        physicsClientId=client)
+    replacement = p.createMultiBody(
+        baseMass=float(dynamics[0]),
+        baseCollisionShapeIndex=collision,
+        baseVisualShapeIndex=new_visual,
+        basePosition=[float(value) for value in position],
+        baseOrientation=[float(value) for value in orientation],
+        physicsClientId=client)
+    p.changeDynamics(
+        replacement, -1,
+        lateralFriction=float(dynamics[1]),
+        restitution=float(dynamics[5]),
+        linearDamping=float(dynamics[6]),
+        angularDamping=float(dynamics[7]),
+        contactStiffness=float(dynamics[8]),
+        contactDamping=float(dynamics[9]),
+        physicsClientId=client)
+    p.resetBaseVelocity(
+        replacement, linearVelocity=linear, angularVelocity=angular,
+        physicsClientId=client)
+    p.removeBody(body, physicsClientId=client)
+    return {
+        "body": int(replacement),
+        "visible_radius_m": round(float(visual_radius), 6),
+        "collision_radius_m": round(float(radius + padding), 6),
+        "padding_m": round(float(padding), 6),
+    }
+
+
 def solve_shift(shoulder, points, reach, table_min_x=None, forward=0.66,
                 target=0.80, clearance=0.24, margin=0.02, step=0.02) -> dict:
     """纯 numpy：算出"把物体挪到手臂够得着的地方"要平移多少。
@@ -1307,6 +1381,7 @@ class TaskScene:
             self._table_top() + 0.02,
         ])
         sphere_cage = {}
+        collision_shell = None
         if side == "right":
             try:
                 from teleoperation.retargeting.hand.pinch_contact import (
@@ -1324,6 +1399,8 @@ class TaskScene:
                 sphere_cage = {
                     "radius_m": 0.03,
                     "local_center_m": local_center.tolist(),
+                    "center_world_m": [
+                        round(float(value), 6) for value in target],
                     "source": "independent_sphere_cage_pose",
                 }
             except (ImportError, ValueError, KeyError, p.error):
@@ -1343,6 +1420,11 @@ class TaskScene:
                           np.array([support_edge - float(low[0]), 0.0, 0.0]))
         current, orientation = body_pose(self.client, ball)
         move_body(self.client, ball, target - current)
+        collision_shell = add_sphere_collision_shell(
+            self.client, ball, padding_m=0.005)
+        if collision_shell is not None:
+            ball = int(collision_shell["body"])
+            self.task.objects["ball"] = ball
         p.changeDynamics(
             ball, -1,
             rollingFriction=0.12,
@@ -1402,6 +1484,7 @@ class TaskScene:
             "trashcan_hollow": True,
             "wall_count": 8,
             "sphere_cage": sphere_cage,
+            "ball_collision_shell": collision_shell,
         }
         self.report["camera_balltrashcan_setup"] = details
         print("[scene] camera balltrashcan: ball pre-grasp %s; trashcan fixed"
@@ -2034,6 +2117,7 @@ class CameraPolicy:
         self.native_hand_spec = None
         self.pinch_contact_poses = {}
         self.sphere_cage_pose = None
+        self.sphere_cage_center_local = None
         self.sphere_cage_gap_m = 0.12
         self.pinch_correction_alpha = 0.0
         self.pinch_correction_frames = 0
@@ -2100,6 +2184,8 @@ class CameraPolicy:
                         self.sphere_cage_pose, cage_center = \
                             independent_sphere_cage_pose(
                             self.native_hand_spec, 0.03)
+                        self.sphere_cage_center_local = np.asarray(
+                            cage_center, dtype=np.float64)
                         self.sphere_cage_gap_m = sphere_cage_distance_limit(
                             cage_center)
             else:
@@ -2354,8 +2440,20 @@ class CameraPolicy:
                         physicsClientId=self.env.client)
                     ball_position = p.getBasePositionAndOrientation(
                         ball, physicsClientId=self.env.client)[0]
+                    cage_center_local = getattr(
+                        self, "sphere_cage_center_local", None)
+                    if cage_center_local is None:
+                        reference_position = np.asarray(
+                            hand_state[4], dtype=np.float64)
+                    else:
+                        reference_position, _ = p.multiplyTransforms(
+                            hand_state[4], hand_state[5],
+                            cage_center_local, [0.0, 0.0, 0.0, 1.0],
+                            physicsClientId=self.env.client)
+                        reference_position = np.asarray(
+                            reference_position, dtype=np.float64)
                     sphere_near = float(np.linalg.norm(
-                        np.asarray(hand_state[4], dtype=np.float64)
+                        reference_position
                         - np.asarray(ball_position, dtype=np.float64))) <= float(
                             getattr(self, "sphere_cage_gap_m", 0.12))
                 except (AttributeError, TypeError, p.error):
