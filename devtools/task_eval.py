@@ -2296,8 +2296,9 @@ class CameraPolicy:
                     and float(pinch[2]) <= 0.45
                     and selected_finger_closure >= 0.25)
                 strong_fist = (
-                    pinch[0] == "fist" and float(pinch[1]) >= 0.65)
-                if (strong_fist and raw_closure >= 0.55) or (
+                    pinch[0] == "fist" and float(pinch[1]) >= 0.45
+                    and raw_closure >= 0.10)
+                if strong_fist or (
                         strong_index_pinch and raw_closure >= 0.85):
                     correction_gesture = "fist"
                 elif strong_index_pinch:
