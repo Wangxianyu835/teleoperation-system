@@ -1273,6 +1273,29 @@ class SceneLayerTests(unittest.TestCase):
         finally:
             env.close()
 
+    def test_hand_contact_reinforcement_targets_finger_child_links(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="balltrashcan", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            details = EVAL.reinforce_hand_object_contacts(
+                env, side="right", friction=2.0)
+            joint = env.robot_loader.all_joints["R_index_intermediate_joint"]
+            friction = float(EVAL.p.getDynamicsInfo(
+                env.robot_id, -1, physicsClientId=env.client)[1])
+            ball_friction = float(EVAL.p.getDynamicsInfo(
+                env.task.objects["ball"], -1,
+                physicsClientId=env.client)[1])
+            self.assertGreaterEqual(friction, 1.9)
+            self.assertGreaterEqual(ball_friction, 1.9)
+            self.assertGreaterEqual(details["hand_links"], 10)
+            self.assertIn(int(joint), details["hand_link_indices"])
+        finally:
+            env.close()
+
     def test_trial_runner_scores_idle_as_failure(self):
         report = EVAL.evaluate_task("h1_2", "pushcube", trials=1, policy="idle",
                                     max_steps=240, settle_steps=120,

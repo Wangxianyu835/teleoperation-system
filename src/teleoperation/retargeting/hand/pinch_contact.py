@@ -52,7 +52,8 @@ def normalized_joint_closure(spec, positions, finger):
     return float(np.clip(excursion.max(), 0.0, 1.0))
 
 
-def independent_pinch_pose(spec, finger="index", *, steps=350):
+def independent_pinch_pose(spec, finger="index", *, steps=350,
+                           tolerance_m=0.001):
     """Return bounded independent joints minimizing thumb-to-finger distance.
 
     Dex optimizes all target fingertips together.  On the H1-2 and GR1-T2
@@ -110,11 +111,12 @@ def independent_pinch_pose(spec, finger="index", *, steps=350):
         best = int(torch.argmin(gaps))
         result = positions[best].detach().cpu().numpy()
         gap_m = float(gaps[best])
-    if gap_m > 0.001:
+    if gap_m > float(tolerance_m):
         raise RuntimeError(
-            "Could not find a sub-millimetre %s pinch pose for %s/%s "
+            "Could not find a %s pinch pose within %.3f mm for %s/%s "
             "(best %.3f mm)" % (
-                finger, spec.hand_model, spec.side, gap_m * 1000.0))
+                finger, float(tolerance_m) * 1000.0,
+                spec.hand_model, spec.side, gap_m * 1000.0))
     result.setflags(write=False)
     _CACHE[key] = result
     return result.copy()

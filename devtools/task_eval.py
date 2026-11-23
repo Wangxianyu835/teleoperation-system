@@ -1153,7 +1153,7 @@ class TaskScene:
                                   physicsClientId=self.client)
             joint_name = info[1].decode("utf-8", errors="ignore")
             link_name = info[12].decode("utf-8", errors="ignore")
-            link = int(info[16])
+            link = int(index)
             if link < 0 or link_name not in wanted:
                 continue
             state = p.getLinkState(
@@ -1204,7 +1204,7 @@ class TaskScene:
             info = p.getJointInfo(self.robot_id, index,
                                   physicsClientId=self.client)
             link_name = info[12].decode("utf-8", errors="ignore")
-            link = int(info[16])
+            link = int(index)
             if link < 0 or link_name not in wanted:
                 continue
             state = p.getLinkState(
@@ -1269,7 +1269,7 @@ class TaskScene:
             info = p.getJointInfo(self.robot_id, index,
                                   physicsClientId=self.client)
             link_name = info[12].decode("utf-8", errors="ignore")
-            link = int(info[16])
+            link = int(index)
             if link < 0 or link_name not in wanted:
                 continue
             state = p.getLinkState(
@@ -2062,7 +2062,9 @@ class CameraPolicy:
                         try:
                             self.pinch_contact_poses[finger] = (
                                 independent_pinch_pose(
-                                    self.native_hand_spec, finger))
+                                    self.native_hand_spec, finger,
+                                    tolerance_m=(
+                                        0.001 if finger == "index" else 0.015)))
                         except RuntimeError:
                             # Index opposition is the required pick gesture.
                             # A nonconverged auxiliary pose must not prevent
@@ -3437,7 +3439,7 @@ def disable_robot_object_collision_except_hand(env, key: str,
         info = p.getJointInfo(env.robot_id, index,
                               physicsClientId=env.client)
         joint_name = info[1].decode("utf-8", errors="ignore")
-        link_index = int(info[16])
+        link_index = int(index)
         all_links.append(link_index)
         if joint_name in hand_names:
             keep_links.add(link_index)
@@ -3465,6 +3467,14 @@ def reinforce_hand_object_contacts(
     """
     hand_joints = set(env.robot_loader.hand_joints.get(side, []))
     friction = max(0.0, float(friction))
+    # Link-specific friction is not reported consistently by every PyBullet
+    # build.  Keep the body-level fallback high as well.
+    p.changeDynamics(
+        env.robot_id, -1,
+        lateralFriction=friction,
+        spinningFriction=0.05,
+        contactProcessingThreshold=0.0,
+        physicsClientId=env.client)
     hand_links = []
     for index in range(p.getNumJoints(
             env.robot_id, physicsClientId=env.client)):
@@ -3473,7 +3483,7 @@ def reinforce_hand_object_contacts(
         joint_name = info[1].decode("utf-8", errors="ignore")
         if joint_name not in hand_joints:
             continue
-        link = int(info[16])
+        link = int(index)
         try:
             p.changeDynamics(
                 env.robot_id, link,
@@ -3512,6 +3522,7 @@ def reinforce_hand_object_contacts(
         except p.error:
             continue
     details = {"side": side, "hand_links": len(hand_links),
+               "hand_link_indices": [int(link) for link in hand_links],
                "lateral_friction": friction,
                "objects": objects}
     if hand_links or objects:

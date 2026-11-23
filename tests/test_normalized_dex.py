@@ -63,6 +63,21 @@ class NormalizedDexTests(unittest.TestCase):
         self.assertTrue(np.all(pose >= bounds[:, 0]))
         self.assertTrue(np.all(pose <= bounds[:, 1]))
 
+    def test_h1_middle_pinch_uses_the_best_available_limited_pose(self):
+        from teleoperation.retargeting.hand.pinch_contact import (
+            independent_pinch_pose,
+        )
+
+        spec = load_hand_spec('h1_2', 'right')
+        pose = independent_pinch_pose(
+            spec, 'middle', tolerance_m=0.015)
+        model = DifferentiableHandModel(spec)
+        points = model.positions(
+            torch.tensor(pose[None], dtype=torch.float64),
+            (spec.tip_frames[0], spec.tip_frames[2]),
+        ).detach().numpy()[0]
+        self.assertLess(np.linalg.norm(points[0] - points[1]), 0.015)
+
     def test_reachable_l21_target_and_nn_share_native_result_identity(self):
         from teleoperation.retargeting.hand.dex_native import NormalizedDexRetargeter
         from teleoperation.retargeting.hand.interface import SharedJointNNRetargeter

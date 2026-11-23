@@ -1053,3 +1053,20 @@ test_normalized_dex.py + test_task_audit.py
 hand pinch signal tests: 10 passed, 6 subtests passed
 Dex + task evaluation: 60 passed, 5 subtests passed
 ```
+
+后续现场复核又发现两个底层问题：
+
+1. `getJointInfo()[16]` 是 parent link，不是 child link。此前预抓取位置、
+   手—物体碰撞过滤和高摩擦被写到了掌根/父连杆，真正的手指碰撞 link 没有
+   得到设置。现在统一使用 `child_link = joint_index`，并增加回归测试。
+2. H1-2 的拇指—中指最优位形仍有约 `12.96 mm` 间隙，原优化器以 `1 mm`
+   为成功判据，因此直接丢弃 middle pinch 位形，表现为“拇指—中指相碰时手不动”。
+   middle pinch 现在接受 H1-2 可达到的 `15 mm` 最优接触位形；这是机器人
+   关节限位决定的最小间隙，不是忽略手势。
+
+本轮重新验证：
+
+```text
+normalized Dex + task audit + hand pinch:
+72 passed, 11 subtests passed
+```
