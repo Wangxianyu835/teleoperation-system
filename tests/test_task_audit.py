@@ -992,6 +992,30 @@ class SceneLayerTests(unittest.TestCase):
         finally:
             env.close()
 
+    def test_scripted_pre_grasp_freeze_restores_object_mass(self):
+        from teleoperation.simulation.environment import SimulationEnv
+        import task_scripted
+
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="balltrashcan", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        env.reset(randomize=False)
+        try:
+            policy = task_scripted.ScriptedPolicy(
+                env, task_name="balltrashcan", side="right", grasp_assist=True)
+            ball = env.task.objects["ball"]
+            self.assertIn("ball", policy.frozen_masses)
+            self.assertEqual(
+                0.0, EVAL.p.getDynamicsInfo(
+                    ball, -1, physicsClientId=env.client)[0])
+            policy._restore_grasp_mass("ball")
+            self.assertAlmostEqual(
+                0.03, EVAL.p.getDynamicsInfo(
+                    ball, -1, physicsClientId=env.client)[0], places=6)
+            self.assertNotIn("ball", policy.frozen_masses)
+        finally:
+            env.close()
+
     def test_ballbimanual_does_not_succeed_only_because_the_table_was_raised(self):
         from teleoperation.simulation.environment import SimulationEnv
 

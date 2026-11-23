@@ -805,3 +805,34 @@ pickcube, pickplacecube, pottomato, pourwater passed
 手腕目标与手掌抓取中心之间的几何，而不是场景里的球不可达。后续应先检查
 `balltrashcan` 下 `hand_link`、掌心 link 展开和小球中心是否使用了同一世界帧，
 再用真实摄像头 trial 对照；不能通过放大抓取距离把这两次失败改成成功。
+
+继续定位后发现，抓取时刻的球已经被接近路径从
+`[0.285, -0.099, 1.104] m` 碰到 `[0.631, 0.093, 1.104] m`；手掌本身并没有
+离开初始球 `0.448 m`。因此新增脚本档的预抓取冻结：
+
+- 规划 `pick` 时先保存小球质量并把物体临时设为静态；
+- 手腕完成下降和停稳后，在建立抓取约束前恢复原质量；
+- 若抓取失败或环境关闭，仍然恢复质量，避免污染后续任务。
+
+实测效果：
+
+| 阶段 | 手掌-球心距离 | 结果 |
+|---|---:|---|
+| 冻结前 | `0.448 m` | 抓取 MISSED |
+| 冻结后 | `0.075 m` | 抓取约束成功 |
+
+同时把 `balltrashcan` 的容器改为空心、固定基座，避免球落在实心圆柱顶面后
+滚走。最终球已能保持在桶口高度，但横向位置仍距桶中心约 `6 cm`，未达到
+`4 cm` 判据，因此 `balltrashcan` 仍记为失败。
+
+报告：
+
+- `outputs/task_eval/balltrashcan_geometry_debug_20261123.json`；
+- `outputs/task_eval/balltrashcan_pregrasp_freeze_20261123.json`；
+- `outputs/task_eval/balltrashcan_hollow_20261123.json`；
+- `outputs/task_eval/balltrashcan_fixed_20261123.json`；
+- `outputs/task_eval/balltrashcan_lower_target_20261123.json`。
+
+下一步第一件事：修 `balltrashcan` 的落点闭环，把最终球中心从约
+`[0.292, 0.070] m` 调到桶中心 `[0.304, 0.129] m` 的 `4 cm` 范围内，再做
+真实摄像头 trial。

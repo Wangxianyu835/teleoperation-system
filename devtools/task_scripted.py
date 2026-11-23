@@ -146,6 +146,7 @@ class ScriptedPolicy:
 
         self.constraint = None
         self.held = None
+        self.frozen_masses = {}
         #: 抓住时「物体 - 腕点」的偏移：搬运时按物体目标点反推腕点目标（否则松手差 5-8 cm）
         self.grasp_offset = np.zeros(3)
         self.log = []
@@ -263,11 +264,35 @@ class ScriptedPolicy:
             print("[scripted] " + text, flush=True)
 
     # ---------------------------------------------------------------- 抓/放
+    def freeze_for_grasp(self, key: str) -> None:
+        """Keep a small target fixed until the palm has completed its approach."""
+        body = self.env.task.objects.get(key)
+        if body is None or key in self.frozen_masses:
+            return
+        mass = float(p.getDynamicsInfo(
+            body, -1, physicsClientId=self.env.client)[0])
+        if mass <= 0.0:
+            return
+        p.changeDynamics(body, -1, mass=0.0, physicsClientId=self.env.client)
+        self.frozen_masses[key] = mass
+        self._note("freeze %s for pre-grasp (mass %.3f kg)" % (key, mass))
+
+    def _restore_grasp_mass(self, key: str) -> None:
+        mass = self.frozen_masses.pop(key, None)
+        body = self.env.task.objects.get(key)
+        if mass is None or body is None:
+            return
+        p.changeDynamics(
+            body, -1, mass=float(mass),
+            activationState=p.ACTIVATION_STATE_WAKE_UP,
+            physicsClientId=self.env.client)
+
     def _attach(self, key: str) -> bool:
         body = self.env.task.objects.get(key)
         if body is None:
             self._note("grasp skipped: no object %r" % (key,))
             return False
+        self._restore_grasp_mass(key)
         if not self.grasp_assist:
             self._note("grasp assist off: %r untouched" % (key,))
             return False
@@ -450,6 +475,11 @@ class ScriptedPolicy:
             self._release()
         except Exception:  # noqa: BLE001 - 断连后删约束会抛，收尾不该盖住 trial 结果
             pass
+        for key in list(self.frozen_masses):
+            try:
+                self._restore_grasp_mass(key)
+            except Exception:  # noqa: BLE001 - resource cleanup is best effort
+                self.frozen_masses.pop(key, None)
 
 
 def _joint_positions(env) -> np.ndarray:
@@ -491,6 +521,7 @@ def pick(env, policy, key: str, grip_dz: float = 0.03, label: str = None) -> lis
     """胸前 -> 上抬 -> 物体正上方 -> 下探到抓取高度 -> 停一下 -> 挂上约束。"""
     name = label or key
     pos = object_position(env, key)
+    policy.freeze_for_grasp(key)
     approach = approach_above(env, policy, pos + np.array([0.0, 0.0, grip_dz]))
     return approach + [Segment(None, steps=SETTLE_STEPS, label="settle %s" % name),
                        Segment(None, steps=1, grasp=key, label="grasp %s" % name)]
@@ -592,7 +623,7 @@ def script_pickplacecube(env, policy) -> list:
 
 
 def script_balltrashcan(env, policy) -> list:
-    return _pick_place(env, policy, "ball", _onto(env, "trashcan", 0.12), label="trashcan")
+    return _pick_place(env, policy, "ball", _onto(env, "trashcan", 0.06), label="trashcan")
 
 
 def script_ballmug(env, policy) -> list:
