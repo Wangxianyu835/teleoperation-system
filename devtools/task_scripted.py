@@ -740,6 +740,12 @@ def script_rotatefaucet(env, policy) -> list:
     return segments + [Segment(None, steps=1, release=True, label="release handle")]
 
 
+def script_rotatehearth(env, policy) -> list:
+    """Grasp the stove knob and turn it while keeping the robot attached."""
+    return pick(env, policy, "knob") + rotate_in_place(
+        policy, 120.0, keyword="yaw", steps=300, label="turn knob")
+
+
 def script_pourwater(env, policy) -> list:
     """提起水壶并倾倒（判据：roll > 60° 且 z > 0.5）。"""
     kettle = object_position(env, "kettle")
@@ -774,6 +780,7 @@ SCRIPT_BUILDERS = {
     "stacktoyblocks": script_stacktoyblocks,
     "uprearcup": script_uprearcup,
     "rotatefaucet": script_rotatefaucet,
+    "rotatehearth": script_rotatehearth,
     "pourwater": script_pourwater,
 }
 
