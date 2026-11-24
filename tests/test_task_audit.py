@@ -563,6 +563,14 @@ class CameraHandPolicyTests(unittest.TestCase):
             EVAL.sphere_cage_distance_limit([0.05, 0.10, 0.02]), 0.163578,
             places=5)
 
+    def test_fist_hysteresis_bridges_a_short_classification_dropout(self):
+        self.assertEqual(
+            ("fist", 8), EVAL.hold_fist_gesture("fist", 0.3, 0))
+        self.assertEqual(
+            ("fist", 3), EVAL.hold_fist_gesture("index", 0.4, 4))
+        self.assertEqual(
+            ("index", 0), EVAL.hold_fist_gesture("index", 0.19, 4))
+
     def test_sphere_collision_shell_stays_outside_the_visible_ball(self):
         from teleoperation.simulation.environment import SimulationEnv
 

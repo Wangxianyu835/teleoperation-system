@@ -300,6 +300,18 @@ def sphere_cage_distance_limit(center, clearance_m=0.05):
         0.0, float(clearance_m))
 
 
+def hold_fist_gesture(gesture, raw_closure, remaining, hold_frames=8,
+                      min_closure=0.20):
+    """Bridge brief classification dropouts while an actual fist remains closed."""
+    remaining = max(0, int(remaining))
+    closure = 0.0 if raw_closure is None else float(raw_closure)
+    if gesture == "fist":
+        return "fist", max(1, int(hold_frames))
+    if remaining > 0 and closure >= float(min_closure):
+        return "fist", remaining - 1
+    return gesture, 0
+
+
 def apply_open_guard(positions, reference, joint_names, alpha):
     """Suppress false four-finger closure without overwriting the thumb."""
     result = np.asarray(positions, dtype=np.float64).copy()
@@ -2132,13 +2144,14 @@ class CameraPolicy:
         self.pinch_correction_frames = 0
         self.open_guard_alpha = 0.0
         self._last_correction_gesture = None
+        self._fist_hold_frames = 0
         self.max_dex_raw_closure = 0.0
         self.max_dex_corrected_closure = 0.0
         self.hand_backend_name = "off"
         self.hand_backend_note = "hand mapping disabled"
         self._pinch_signal = pinch_signal_details
         self._pinch_stabilizer = PinchSignalStabilizer(
-            hold_frames=3, decay=0.75, confirm_frames=4)
+            hold_frames=8, decay=0.85, confirm_frames=3)
         self.hand_valid_frames = 0
         self.hand_invalid_frames = 0
         self.hand_clipped = 0
@@ -2426,6 +2439,10 @@ class CameraPolicy:
                     correction_gesture = "fist"
                 elif strong_index_pinch:
                     correction_gesture = pinch[0]
+                correction_gesture, self._fist_hold_frames = (
+                    hold_fist_gesture(
+                        correction_gesture, raw_closure,
+                        getattr(self, "_fist_hold_frames", 0)))
             correction_pose = getattr(
                 self, "pinch_contact_poses", {}).get(correction_gesture)
             if (correction_gesture == "fist"
@@ -2508,8 +2525,9 @@ class CameraPolicy:
             clipped = 0
             if (getattr(self, "_last_correction_gesture", None)
                     != correction_gesture):
-                print("[camera] dex grip -> %s  raw=%.2f corrected=%.2f"
-                      % ("open" if correction_gesture is None
+                print("[camera:%s] dex grip -> %s  raw=%.2f corrected=%.2f"
+                      % (self.side,
+                         "open" if correction_gesture is None
                          else correction_gesture,
                          float(raw_closure or 0.0),
                          float(corrected_closure or 0.0)), flush=True)
@@ -2554,6 +2572,8 @@ class CameraPolicy:
             "pinch_correction_alpha": round(
                 float(getattr(self, "pinch_correction_alpha", 0.0)), 3),
             "pinch_correction_gesture": correction_gesture,
+            "fist_hold_frames_remaining": int(
+                getattr(self, "_fist_hold_frames", 0)),
             "sphere_cage_triggered": bool(sphere_cage_triggered),
             "sphere_ball_gap_mm": (
                 None if sphere_ball_gap_m is None
@@ -2959,8 +2979,8 @@ class CameraPolicy:
         self.contact_grip_links = list(names)
         self.contact_grip_count += 1
         self.contact_grip_open_steps = 0
-        print("[camera] contact grip stop: %s on %d hand links"
-              % (key, len(links)), flush=True)
+        print("[camera:%s] contact grip stop: %s on %d hand links"
+              % (getattr(self, "side", "?"), key, len(links)), flush=True)
         action = np.array(self.action, dtype=np.float64, copy=True)
         for name, value in self.contact_grip_targets.items():
             slot = self.names.get(name)

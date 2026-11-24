@@ -178,7 +178,7 @@ def _pinch_measurement(points, *, allow_fist: bool):
         # mislabeled as a full fist.  The lower quartile keeps a single-finger
         # pinch from overriding the explicit thumb/finger signal.
         grasp_strength = float(np.percentile(curl, 25))
-        if grasp_strength >= 0.65 and grasp_strength >= strength:
+        if grasp_strength >= 0.50 and grasp_strength >= strength:
             return "fist", grasp_strength, ratio
     if strength <= 0.0:
         return None, 0.0, ratio
@@ -203,7 +203,7 @@ def pinch_signal_details(world_hand, image_hand=None):
     image_fist = _pinch_measurement(image_points, allow_fist=True)
     if (world is not None and world[0] == "fist"
             and image_fist is not None and image_fist[0] == "fist"
-            and float(image_fist[1]) >= 0.50):
+            and float(image_fist[1]) >= 0.65):
         # A full fist needs agreement from both views.  Image-only curl can be
         # caused by a foreshortened pointing hand; world-only fist was the
         # historical false positive that silently prevented all-finger grip.
@@ -214,7 +214,7 @@ def pinch_signal_details(world_hand, image_hand=None):
         )
         source = "world+image"
     elif (world is not None and world[0] == "fist"
-            and float(world[1]) >= 0.85
+            and float(world[1]) >= 0.75
             and image is not None and image[0] in ("index", "middle")):
         # When the palm faces the camera, a closed fist foreshortens the thumb
         # and index into what looks like a pinch in image space. A strong world

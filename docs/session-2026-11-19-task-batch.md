@@ -1289,3 +1289,28 @@ explicit-fist contact-stop guard: 2 passed
 paper IK 探针显示再往前 `10-12 cm` 会把右侧残差从约 `155 mm` 提高到
 `231-250 mm`，垃圾桶将更难到达。验证：`balltrashcan` 场景测试通过，球落入
 新位置垃圾桶的任务判据仍能触发。
+
+### 2026-11-24 遮挡握拳识别与手势保持
+
+现场从桌下取出并托住小球时，球和桌面遮挡手指，MediaPipe 的 fist 在
+`0.1-0.8` 之间跳动；Dex 四指闭手值也多次短暂下降，导致机器人拳形在完整闭合
+前被撤销。
+
+调整：
+
+- 四指卷曲 fist 的下四分位门槛从 `0.65` 降到 `0.50`，允许球遮挡造成的轻度
+  弯曲损失；
+- world fist 覆盖 image 假捏合的强度门槛从 `0.85` 降到 `0.75`；
+- world+image fist 一致时，image fist 仍要求 `>=0.65`，图像明确张开时继续否决
+  world-only false fist；
+- 已确认 fist 后保持 8 个摄像头帧，只要四指 raw closure 仍 `>=0.20`，短暂
+  分类掉帧不会切回 index/open；
+- Dex 手势日志加入 `camera:left/right` 侧别；
+- 显式 fist 继续绕过 contact grip 的接触停车，手指不会因碰到球而停在半握。
+
+验证：
+
+```text
+NativeHandPinchSignalTests: 10 passed
+CameraHandPolicyTests: 28 passed
+```
