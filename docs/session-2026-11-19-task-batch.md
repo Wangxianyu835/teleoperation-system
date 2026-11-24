@@ -1426,3 +1426,17 @@ CameraHandPolicyTests: 30 passed
 CameraHandPolicyTests: 31 passed
 test_arm_realtime_bridge (torch preloaded): 192 passed
 ```
+
+第二轮现场日志显示 2.2% / 1.8% 的静止门控仍被 MediaPipe 的漂移穿过，因此进一步：
+
+- 手部静止阈值提高到 `4.0%` 手掌尺度，连续 3 帧冻结；
+- 臂部静止阈值提高到 `2.5%` 臂长尺度，连续 3 帧冻结；
+- 只要肩/肘/腕静止，就冻结机械臂笛卡尔位置；手仍在动时继续解算腕姿态；
+- fist 四指卷曲入门阈值恢复为 `0.65`，并要求连续 4 帧确认，强 fist 连续 2 帧；
+- 静止且此前不是 fist 时，`<0.90` 的突发 fist 继续直接抑制。
+
+验证：
+
+```text
+NativeHandPinchSignalTests + CameraHandPolicyTests: 41 passed
+```

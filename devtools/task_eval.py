@@ -2228,9 +2228,9 @@ class CameraPolicy:
         self._fist_target_strength = 0.0
         self._stabilized_hand_positions = None
         self._hand_motion_gate = LandmarkStationaryGate(
-            threshold=0.022, frames=3)
+            threshold=0.040, frames=3)
         self._arm_motion_gate = LandmarkStationaryGate(
-            threshold=0.018, frames=3)
+            threshold=0.025, frames=3)
         self._raw_fist_streak = 0
         self._hand_stationary = False
         self._arm_stationary = False
@@ -2934,8 +2934,13 @@ class CameraPolicy:
                                     if self.delayed_physics_object else None))
         start_base = (None if actual_before is None
                       else self.adapter.to_base(actual_before))
-        wanted, target_slew_limited = self._slew_target(
-            target.position, start_position=start_base)
+        if (self._arm_stationary
+                and self.last_commanded_target is not None):
+            wanted = tuple(float(value) for value in self.last_commanded_target)
+            target_slew_limited = False
+        else:
+            wanted, target_slew_limited = self._slew_target(
+                target.position, start_position=start_base)
         wanted, table_guarded = self._guard_target_above_table(wanted)
         if table_guarded:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)

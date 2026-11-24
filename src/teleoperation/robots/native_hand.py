@@ -178,7 +178,7 @@ def _pinch_measurement(points, *, allow_fist: bool):
         # mislabeled as a full fist.  The lower quartile keeps a single-finger
         # pinch from overriding the explicit thumb/finger signal.
         grasp_strength = float(np.percentile(curl, 25))
-        if grasp_strength >= 0.50 and grasp_strength >= strength:
+        if grasp_strength >= 0.65 and grasp_strength >= strength:
             return "fist", grasp_strength, ratio
     if strength <= 0.0:
         return None, 0.0, ratio
