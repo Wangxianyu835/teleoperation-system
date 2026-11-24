@@ -1269,4 +1269,8 @@ thumb proximal pitch    = 0 rad
 ```text
 test_normalized_dex: 6 passed
 CameraHandPolicyTests + balltrashcan scene: 27 passed
+explicit-fist contact-stop guard: 2 passed
 ```
+
+`contact_grip` 的接触停车只保留给食指/中指捏合。显式 fist 不再因为手碰到
+垃圾桶、球或桌面而停在半握状态，四指会持续闭合到目标位形。

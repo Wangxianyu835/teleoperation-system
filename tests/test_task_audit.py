@@ -430,6 +430,18 @@ class CameraHandPolicyTests(unittest.TestCase):
             policy._update_contact_grip(env)
         self.assertFalse(policy.contact_grip_active)
 
+    def test_explicit_fist_never_freezes_at_a_partial_contact_pose(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.last_pinch = {"finger": "fist", "strength": 1.0}
+        policy.contact_grip_active = True
+        policy.contact_grip_object = "ball"
+        policy.contact_grip_targets = {"R_index_proximal_joint": 0.4}
+        policy.contact_grip_links = ["R_thumb_distal", "R_index_intermediate"]
+        policy.contact_grip_open_steps = 0
+        policy._update_contact_grip(object())
+        self.assertFalse(policy.contact_grip_active)
+        self.assertEqual({}, policy.contact_grip_targets)
+
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):
         self.assertFalse(EVAL.camera_objects_frozen("on", True))
         self.assertTrue(EVAL.camera_objects_frozen("on", False))

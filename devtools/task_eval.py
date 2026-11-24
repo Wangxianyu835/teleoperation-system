@@ -2871,7 +2871,17 @@ class CameraPolicy:
         last_pinch = getattr(self, "last_pinch", None) or {}
         finger = last_pinch.get("finger")
         strength = float(last_pinch.get("strength") or 0.0)
-        pinching = finger is not None and strength >= 0.25
+        if finger == "fist":
+            # An explicit fist must keep closing all four fingers. Contact
+            # stopping is a pinch-compliance aid, not a way to freeze a fist
+            # halfway closed against the ball or an obstacle.
+            self.contact_grip_active = False
+            self.contact_grip_object = None
+            self.contact_grip_targets = {}
+            self.contact_grip_links = []
+            self.contact_grip_open_steps = 0
+            return
+        pinching = finger in ("index", "middle") and strength >= 0.25
 
         if getattr(self, "contact_grip_active", False):
             if pinching:
