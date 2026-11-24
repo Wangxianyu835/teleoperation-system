@@ -252,10 +252,10 @@ MAX_ORIENTATION_RATE_DEG_S = 540.0
 MAX_ORIENTATION_STEP_DEG = 30.0
 #: 操作者 3D 手臂点的自适应低通（One-Euro 形式）：慢速/静止时多滤，快速运动时
 #: 截止频率随速度上升，避免固定强滤波造成明显拖影。
-ARM_INPUT_FILTER_MIN_CUTOFF_HZ = 1.0
-ARM_INPUT_FILTER_BETA = 8.0
+ARM_INPUT_FILTER_MIN_CUTOFF_HZ = 0.6
+ARM_INPUT_FILTER_BETA = 3.0
 #: 手掌目标旋转的自适应低通。这里的速度单位是度/秒，所以 beta 比米制位置小。
-HAND_TARGET_FILTER_MIN_CUTOFF_HZ = 0.8
+HAND_TARGET_FILTER_MIN_CUTOFF_HZ = 0.5
 HAND_TARGET_FILTER_BETA = 0.01
 #: 目标超出行程上限后的做法：``clip`` = 逐轴剪断（**默认**）；``scale`` = 整条位移等比缩到上限。
 #: 2026-10-13 单轴隔离 + 正弦跟随实测（E:\cache\tmp\probe_axis_response.py / probe_sine.py，

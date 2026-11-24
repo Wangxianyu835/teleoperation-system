@@ -1377,3 +1377,26 @@ NativeHandPinchSignalTests: 10 passed
 Camera policy + contact reinforcement: 31 passed
 dense-contact physics settings: OK
 ```
+
+### 2026-11-24 摄像头静止帧仍导致机器人移动
+
+现场双手已经保持静止，但摄像头预览里的手节点和肩/肘/腕节点仍持续变化，说明
+MediaPipe 原始关键点噪声被当成了控制动作。
+
+本轮在控制链前后同时处理：
+
+- 手臂关键点静止截止频率从 `1.0 Hz` 降到 `0.6 Hz`；
+- 速度对滤波带宽的增益从 `8.0` 降到 `3.0`，减少噪声被误判成快速动作；
+- 腕姿态静止截止频率从 `0.8 Hz` 降到 `0.5 Hz`；
+- Dex 关节目标前增加死区、无手势开手锁定和关节级限速；
+- 实时窗口把腕目标死区提高到 `5 mm`。
+
+预览窗口仍显示 MediaPipe **原始**关键点，所以肉眼仍可能看到轻微点抖动；控制端
+使用滤波后的目标，两者不再等价。
+
+验证：
+
+```text
+tests.test_arm_realtime_bridge (torch preloaded): 192 passed
+CameraHandPolicyTests: 30 passed
+```
