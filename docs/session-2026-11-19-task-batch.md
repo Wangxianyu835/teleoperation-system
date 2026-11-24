@@ -1158,3 +1158,20 @@ tests.test_application_entrypoints: 7 passed
 full unittest discovery (with torch preloaded): 669 passed, 5 skipped
 dual-hand H1-2 Dex selection: left + right ready
 ```
+
+### 2026-11-24 球体接触与穿透复测
+
+使用当前 `a4d70b7` 重新执行 H1-2 右手球形 cage 的确定性物理测试，共
+`960` 个物理步：
+
+```text
+真实接触帧：960/960
+最少接触连杆：2
+碰撞壳最大穿透：4.104 mm
+可见球面最大穿透：0 mm
+静置漂移：87.05 mm
+```
+
+安全壳测试通过，手指没有进入可见球体；静置漂移仍不合格，说明 cage 尚未形成
+稳定的抗重力支撑。随后启动 `balltrashcan` 实时摄像头/鼠标交互窗口做现场复核，
+未启用吸附或抓取约束。
