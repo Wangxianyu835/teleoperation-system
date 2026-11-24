@@ -83,6 +83,9 @@ import audit_tasks as audit  # noqa: E402  量具复用：fresh / poses / set_po
 ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
+# Distinguishes "read the next frame from the source" from a legitimate empty
+# temporal window supplied by a shared dual-side camera owner.
+_FRAME_UNSET = object()
 #: 落地支撑（bench）在 x 上的起点（米）：桌子可能伸到机器人胸前，支撑要留在腿前
 BENCH_MIN_X = 0.18
 #: 空转多少步算"稳"（600 步 = 2.5 s，与 audit 默认一致）
@@ -994,7 +997,7 @@ class TaskScene:
         best = (float("inf"), "")
         try:
             for name in ik.arm:
-                if side and name != side:
+                if side in ("left", "right") and name != side:
                     continue
                 ik.solve(name, tuple(float(v) for v in point), source="world")
                 value = float(ik.residual_mm(name))
@@ -1124,6 +1127,7 @@ class TaskScene:
         plate = self.task.objects.get("plate")
         if cube is None or plate is None or self.shoulder is None:
             return {}
+        side = "right" if side == "both" else side
         sign = -1.0 if side == "right" else 1.0
         shoulder = np.asarray(self.shoulder, dtype=np.float64)
         cube_wanted = np.array([
@@ -1230,6 +1234,7 @@ class TaskScene:
         cup = self.task.objects.get("cup")
         if cup is None or self.robot_id is None:
             return {}
+        side = "right" if side == "both" else side
         prefix = "R_" if side == "right" else "L_"
         wanted = {
             prefix + "hand_base_link",
@@ -1282,6 +1287,7 @@ class TaskScene:
         cube = self.task.objects.get("cube")
         if cube is None or self.robot_id is None:
             return {}
+        side = "right" if side == "both" else side
         prefix = "R_" if side == "right" else "L_"
         wanted = {
             prefix + "hand_base_link",
@@ -1347,6 +1353,7 @@ class TaskScene:
         can = self.task.objects.get("trashcan")
         if ball is None or can is None or self.robot_id is None:
             return {}
+        side = "right" if side == "both" else side
         prefix = "R_" if side == "right" else "L_"
         wanted = {
             prefix + "hand_base_link",
@@ -1924,6 +1931,7 @@ class CameraPolicy:
 
     def __init__(self, env, side: str = "right", camera_index: int = 0,
                  input_npz: str = None,
+                 source=None,
                  substeps: int = CAMERA_SUBSTEPS, calibrate_frames: int = 30,
                  arm_map: str = "posture", hand_model=None, pose_model=None,
                  preview: bool = False, hand_enabled: bool = True,
@@ -1970,6 +1978,7 @@ class CameraPolicy:
 
         self.env = env
         self.side = str(side)
+        self.owns_source = source is None
         self.substeps = max(1, int(substeps))
         self.input_npz = None if input_npz is None else str(input_npz)
         self.arm_map = str(arm_map)
@@ -2034,7 +2043,9 @@ class CameraPolicy:
             from teleoperation.contracts.native_coordinates import PALM_LENGTH_PROFILE
 
             hand_input_profile = PALM_LENGTH_PROFILE
-        if self.input_npz is not None:
+        if source is not None:
+            self.source = source
+        elif self.input_npz is not None:
             self.source = ReplayFrameSource(
                 self.input_npz, "world",
                 hand_input_profile=hand_input_profile)
@@ -2675,7 +2686,7 @@ class CameraPolicy:
             self.tracking_started = True
         return self.tracking_started, displacement
 
-    def _read_frame(self) -> None:
+    def _read_frame(self, window=_FRAME_UNSET, upper=None, raw=None) -> None:
         """读一帧摄像头 -> 重定向 -> IK -> 写进 ``self.action``。"""
         actual_before = None
         try:
@@ -2684,7 +2695,10 @@ class CameraPolicy:
                 self.adapter.measure(self.side)[0], dtype=np.float64)
         except Exception:  # noqa: BLE001 - disconnect / first frame
             pass
-        window = self.source.next_frame()
+        if window is _FRAME_UNSET:
+            window = self.source.next_frame()
+            upper = self.source.arms()
+            raw = self.source.last_raw_frame or {}
         if getattr(self.source, "exhausted", False):
             self.stopped = True
         self.frames += 1
@@ -2694,8 +2708,7 @@ class CameraPolicy:
                     self.env, str(self.env.robot_type),
                     self.camera_view_path)):
             self._camera_view_save_count += 1
-        upper = self.source.arms()
-        raw = self.source.last_raw_frame or {}
+        raw = raw or {}
         self._update_hand(window)
         for side in ("left", "right"):
             self.hand_frames[side] += int(raw.get(side) is not None)
@@ -3300,9 +3313,146 @@ class CameraPolicy:
 
                 cv2.destroyAllWindows()
                 cv2.waitKey(1)
-            self.source.release(close_landmarker=False)
+            if self.owns_source:
+                self.source.release(close_landmarker=False)
         except Exception:  # noqa: BLE001 - 关摄像头失败不该盖住 trial 结果
             pass
+
+
+class DualCameraPolicy:
+    """Run the verified single-side camera policy independently on both arms.
+
+    Both sides consume the same camera/pose observation and each keeps the
+    exact ``RealtimeArmBridge``, wrist-orientation, IK, smoothing and command
+    limits used by the already validated right-side task policy. Only the final
+    joint targets are merged.
+    """
+
+    def __init__(self, env, **options):
+        options = dict(options)
+        options.pop("side", None)
+        self.env = env
+        right_options = dict(options)
+        self.right = CameraPolicy(env, side="right", **right_options)
+        left_options = dict(options)
+        left_options.update(
+            source=self.right.source,
+            preview=False,
+            camera_view_path=None,
+            freeze_objects=False,
+            mouse_setup=False,
+        )
+        self.left = CameraPolicy(env, side="left", **left_options)
+        self.source = self.right.source
+        self.substeps = max(1, min(self.left.substeps, self.right.substeps))
+        self.steps = 0
+        self.frames = 0
+        self.stopped = False
+        self.action = joint_positions(env)
+        self.names = dict(self.right.names)
+        self.last_hand = {}
+        self.last_info = {}
+        self.last_target = None
+        self.mouse_setup = self.right.mouse_setup
+        self.mouse_picking_closed = False
+
+    @property
+    def tracking_started(self):
+        return bool(self.left.tracking_started and self.right.tracking_started)
+
+    @property
+    def calibrated(self):
+        return bool(self.left.calibrated and self.right.calibrated)
+
+    def _merged_action(self) -> np.ndarray:
+        merged = np.asarray(self.action, dtype=np.float64).copy()
+        for policy in (self.left, self.right):
+            names = set(policy.arm_names) | set(policy.hand_names)
+            for name in names:
+                slot = policy.names.get(name)
+                if slot is not None and slot < merged.size:
+                    merged[slot] = float(policy.action[slot])
+        return merged
+
+    def __call__(self, step: int):
+        self.steps = int(step) + 1
+        if (int(step) % self.substeps) == 0:
+            window = self.source.next_frame()
+            if getattr(self.source, "exhausted", False):
+                self.stopped = True
+            upper = self.source.arms()
+            raw = self.source.last_raw_frame or {}
+            self.left._read_frame(window=window, upper=upper, raw=raw)
+            self.right._read_frame(window=window, upper=upper, raw=raw)
+            self.frames = max(self.left.frames, self.right.frames)
+            self.stopped = bool(
+                self.stopped or self.left.stopped or self.right.stopped)
+            self.last_hand = {
+                "left": dict(self.left.last_hand),
+                "right": dict(self.right.last_hand),
+            }
+            self.last_info = {
+                "left": dict(self.left.last_info),
+                "right": dict(self.right.last_info),
+            }
+            self.last_target = {
+                "left": self.left.last_target,
+                "right": self.right.last_target,
+            }
+            self.action = self._merged_action()
+        return self.action
+
+    def apply_action(self, env) -> None:
+        if self.left.tracking_started:
+            self.left._update_contact_grip(env)
+        if self.right.tracking_started:
+            self.right._update_contact_grip(env)
+        self.action = self._merged_action()
+        for slot, (name, joint) in enumerate(zip(
+                env.action_joint_names, env.action_joint_indices)):
+            if slot >= len(self.action):
+                break
+            owner = None
+            if name in self.left.arm_names or name in self.left.hand_names:
+                owner = self.left
+            elif name in self.right.arm_names or name in self.right.hand_names:
+                owner = self.right
+            if owner is None or not owner.tracking_started:
+                force = 2000.0
+            elif name in owner.arm_names:
+                force = owner.arm_force
+            else:
+                force = owner.hand_force
+            p.setJointMotorControl2(
+                env.robot_id, int(joint), p.POSITION_CONTROL,
+                targetPosition=float(self.action[slot]), force=force,
+                physicsClientId=env.client)
+        if self.left.tracking_started:
+            self.left._update_grasp_assist(env)
+        if self.right.tracking_started:
+            self.right._update_grasp_assist(env)
+
+    def post_step(self, env) -> None:
+        self.left.post_step(env)
+        self.right.post_step(env)
+
+    def meta(self) -> dict:
+        right = self.right.meta()["camera"]
+        left = self.left.meta()["camera"]
+        return {"camera": dict(
+            right, side="both", sides=("left", "right"),
+            left=left, right=right, dual_policy=True)}
+
+    def report(self) -> dict:
+        right = self.right.report()
+        left = self.left.report()
+        return dict(
+            right, side="both", dual_policy=True,
+            sides={"left": left, "right": right})
+
+    def close(self) -> None:
+        self.left.close()
+        self.right.close()
 
 
 def build_actions(policy: str, env, path: str = None, steps: int = None,
@@ -3315,7 +3465,9 @@ def build_actions(policy: str, env, path: str = None, steps: int = None,
     if policy == "idle":
         return None, {"policy": "idle"}
     if policy == "camera":
-        live = CameraPolicy(env, **options)
+        live = (DualCameraPolicy(env, **options)
+                if options.get("side") == "both"
+                else CameraPolicy(env, **options))
         return live, dict({"policy": "camera", "source": "mediapipe_pose"}, **live.meta())
     if policy == "scripted":
         from task_scripted import ScriptedPolicy
@@ -3565,7 +3717,11 @@ def disable_robot_object_collision_except_hand(env, key: str,
     obj = env.task.objects.get(key)
     if obj is None:
         return 0
-    hand_names = set(env.robot_loader.hand_joints.get(side, []))
+    sides = ("left", "right") if side == "both" else (side,)
+    hand_names = {
+        name for selected in sides
+        for name in env.robot_loader.hand_joints.get(selected, [])
+    }
     keep_links = set()
     all_links = []
     for index in range(p.getNumJoints(env.robot_id, physicsClientId=env.client)):
@@ -3598,7 +3754,11 @@ def reinforce_hand_object_contacts(
     two 240 Hz steps.  This does not attach the object: it only gives the real
     finger collision shapes a swept volume and a non-zero surface margin.
     """
-    hand_joints = set(env.robot_loader.hand_joints.get(side, []))
+    sides = ("left", "right") if side == "both" else (side,)
+    hand_joints = {
+        name for selected in sides
+        for name in env.robot_loader.hand_joints.get(selected, [])
+    }
     friction = max(0.0, float(friction))
     # Link-specific friction is not reported consistently by every PyBullet
     # build.  Keep the body-level fallback high as well.
@@ -3777,7 +3937,9 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                              layout_lateral=(
                                                  0.15 if policy == "camera" else 0.02),
                                              layout_side_bias=(
-                                                 (-0.06 if options.get("side") == "right"
+                                                 (0.0 if options.get("side") == "both"
+                                                  else -0.06
+                                                  if options.get("side") == "right"
                                                   else 0.06)
                                                  if policy == "camera" else 0.0),
                                              layout_table_min_x=(
@@ -4041,7 +4203,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--camera-index", type=int, default=0, help="--policy camera 的相机编号")
     parser.add_argument("--camera-input-npz", default=None,
                         help="--policy camera 用录制帧代替摄像头做可复现回放")
-    parser.add_argument("--side", default="right", choices=["left", "right"],
+    parser.add_argument("--side", default="right", choices=["left", "right", "both"],
                         help="--policy camera 驱动哪一侧手臂（默认 right）")
     parser.add_argument("--arm-map", default="posture",
                         choices=["chain", "segments", "posture"],

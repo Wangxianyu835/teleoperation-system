@@ -435,6 +435,38 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertTrue(EVAL.camera_objects_frozen("on", False))
         self.assertFalse(EVAL.camera_objects_frozen("off", False))
 
+    def test_dual_camera_policy_merges_each_side_by_joint_name(self):
+        from types import SimpleNamespace
+
+        dual = object.__new__(EVAL.DualCameraPolicy)
+        dual.action = np.zeros(4, dtype=np.float64)
+        dual.left = SimpleNamespace(
+            arm_names={"left_arm"}, hand_names={"left_hand"},
+            names={"left_arm": 0, "left_hand": 2},
+            action=np.array([0.3, 9.0, 0.7, 9.0]))
+        dual.right = SimpleNamespace(
+            arm_names={"right_arm"}, hand_names={"right_hand"},
+            names={"right_arm": 1, "right_hand": 3},
+            action=np.array([8.0, 0.4, 8.0, 0.8]))
+        np.testing.assert_allclose(
+            dual._merged_action(), [0.3, 0.4, 0.7, 0.8])
+
+    def test_camera_task_accepts_both_sides_and_routes_dual_policy(self):
+        from types import SimpleNamespace
+
+        args = EVAL.build_parser().parse_args(["--side", "both"])
+        self.assertEqual("both", args.side)
+        fake = SimpleNamespace(meta=lambda: {"camera": {"side": "both"}})
+        with patch.object(
+                EVAL, "DualCameraPolicy", return_value=fake) as dual, \
+                patch.object(EVAL, "CameraPolicy") as single:
+            actions, metadata = EVAL.build_actions(
+                "camera", object(), side="both")
+        self.assertIs(fake, actions)
+        self.assertEqual("both", metadata["camera"]["side"])
+        dual.assert_called_once()
+        single.assert_not_called()
+
     def test_native_hand_targets_are_written_by_joint_name(self):
         class _Angles:
             values = np.zeros(18, dtype=np.float64)

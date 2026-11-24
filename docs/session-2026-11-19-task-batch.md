@@ -1210,3 +1210,34 @@ CameraHandPolicyTests: 24 passed
 
 普通握拳已由新增仲裁规则正确识别为 fist；只有球实际位于 cage 附近时，才把
 fist 替换为该球形接触位形。
+
+### 2026-11-24 任务窗口复用右手链路驱动双手
+
+此前启动的 `teleoperation robot control` 双手入口使用另一套统一命令管线，与
+`task_eval` 已经调好的右手 `CameraPolicy`、`RealtimeArmBridge`、paper IK 和手腕
+姿态逻辑不同，因此现场表现不能代表已验收的右手链路。
+
+现在 `task_eval --side both` 直接创建左右两个独立 `CameraPolicy`：
+
+- 两侧共用同一路摄像头帧和同一个 `world hand` 观测，只采集一次；
+- 每侧分别运行原来右手使用的 `RealtimeArmBridge`、手腕 `hand_base` 目标、
+  jitter filter、每帧 20 度腕关节限制和 paper IK；
+- 每侧只合并自己手臂和手指的动作，再统一写回 38 维原生动作；
+- `balltrashcan` 场景仍以右手作为抓球侧，左手可同步运动；
+- 碰撞增强和任务场景的 `side=both` 处理现在覆盖 24 个手部连杆。
+
+离线双侧回放 `outputs/tmp_probe/frames_hold3.npz`，400 帧结果：
+
+```text
+left  bridge valid=213, hand_frame_source=hand_base,
+      hand_frame_error=0.39 deg, IK residual=8.25 mm
+right bridge valid=353, hand_frame_source=hand_base,
+      hand_frame_error=0.22 deg, IK residual=6.80 mm
+```
+
+验证：
+
+```text
+CameraHandPolicyTests: 26 passed
+NativeHandPinchSignalTests: 9 passed
+```
