@@ -1419,17 +1419,25 @@ class TaskScene:
             physicsClientId=self.client)
         can_position, can_orientation = body_pose(self.client, can)
         requested_left_shift = 0.10
+        requested_forward_shift = 0.06
         previous_can_y = float(can_position[1])
+        previous_can_x = float(can_position[0])
         target_can_y = previous_can_y + requested_left_shift
+        target_can_x = previous_can_x + requested_forward_shift
         if table is not None:
             low, high = aabb(self.client, table)
             margin = 0.09
             target_can_y = min(
                 max(target_can_y, float(low[1]) + margin),
                 float(high[1]) - margin)
+            target_can_x = min(
+                max(target_can_x, float(low[0]) + margin),
+                float(high[0]) - margin)
         can_position = np.asarray(can_position, dtype=np.float64).copy()
+        can_position[0] = target_can_x
         can_position[1] = target_can_y
         actual_left_shift = float(target_can_y - previous_can_y)
+        actual_forward_shift = float(target_can_x - previous_can_x)
         # Tangential wall panels around a 67 mm inner radius.  The 60 mm ball
         # keeps ample clearance while the task still requires it to fall inside.
         wall_half = [0.008, 0.032, 0.0675]
@@ -1479,6 +1487,7 @@ class TaskScene:
             "trashcan_hollow": True,
             "wall_count": 8,
             "trashcan_left_shift_m": round(actual_left_shift, 4),
+            "trashcan_forward_shift_m": round(actual_forward_shift, 4),
             "grasp_pose": "true_fist",
             "ball_collision_shell": collision_shell,
         }

@@ -1296,6 +1296,8 @@ class SceneLayerTests(unittest.TestCase):
             setup = report["camera_balltrashcan_setup"]
             self.assertEqual("true_fist", setup["grasp_pose"])
             self.assertGreaterEqual(setup["trashcan_left_shift_m"], 0.08)
+            self.assertGreaterEqual(
+                setup["trashcan_forward_shift_m"], 0.05)
             low, _high = EVAL.aabb(env.client, env.task.objects["table"])
             self.assertGreaterEqual(float(ball[0]) - float(low[0]), 0.05)
 
