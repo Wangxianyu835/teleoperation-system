@@ -83,6 +83,7 @@ import audit_tasks as audit  # noqa: E402  量具复用：fresh / poses / set_po
 ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
+BALL_COLLISION_PADDING_M = 0.012
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -320,6 +321,29 @@ def fist_target_strength(pinch_strength, raw_closure):
     if confidence >= 0.82 and closure >= 0.12:
         return min(1.0, max(0.88, blended))
     return min(0.82, max(0.0, blended))
+
+
+def stabilize_hand_targets(previous, desired, raw_closure, gesture,
+                           reference, *, deadband=0.008, max_step=0.125,
+                           open_alpha=0.10, follow_alpha=0.25):
+    """Low-pass and rate-limit Dex targets while keeping open hands open."""
+    wanted = np.asarray(desired, dtype=np.float64).copy()
+    if previous is None:
+        return wanted
+    prior = np.asarray(previous, dtype=np.float64).copy()
+    if prior.shape != wanted.shape:
+        return wanted
+    closure = 0.0 if raw_closure is None else float(raw_closure)
+    if gesture is None and closure < 0.12:
+        wanted = prior + float(open_alpha) * (
+            np.asarray(reference, dtype=np.float64) - prior)
+    elif gesture is None:
+        wanted = wanted
+    delta = wanted - prior
+    delta[np.abs(delta) < float(deadband)] = 0.0
+    limit = float(max_step) * (4.0 if gesture is not None else 1.0)
+    delta = np.clip(delta, -limit, limit)
+    return prior + delta
 
 
 def apply_open_guard(positions, reference, joint_names, alpha):
@@ -1426,7 +1450,7 @@ class TaskScene:
         current, orientation = body_pose(self.client, ball)
         move_body(self.client, ball, target - current)
         collision_shell = add_sphere_collision_shell(
-            self.client, ball, padding_m=0.005)
+            self.client, ball, padding_m=BALL_COLLISION_PADDING_M)
         if collision_shell is not None:
             ball = int(collision_shell["body"])
             self.task.objects["ball"] = ball
@@ -2156,6 +2180,7 @@ class CameraPolicy:
         self._last_correction_gesture = None
         self._fist_hold_frames = 0
         self._fist_target_strength = 0.0
+        self._stabilized_hand_positions = None
         self.max_dex_raw_closure = 0.0
         self.max_dex_corrected_closure = 0.0
         self.hand_backend_name = "off"
@@ -2538,6 +2563,12 @@ class CameraPolicy:
                 self.pinch_correction_alpha = max(
                     0.0, previous_alpha - 0.70)
             if bounds is not None:
+                reference = getattr(
+                    self.native_hand_spec, "q_reference", positions)
+                positions = stabilize_hand_targets(
+                    getattr(self, "_stabilized_hand_positions", None),
+                    positions, raw_closure, pinch[0], reference)
+                self._stabilized_hand_positions = positions.copy()
                 positions = np.clip(positions, *bounds.T)
                 corrected_closure = normalized_finger_closure(
                     self.native_hand_spec, positions)
@@ -3721,6 +3752,22 @@ def robot_contact_summary(env) -> dict:
     return out
 
 
+def enable_precise_contact_physics(env) -> dict:
+    """Increase contact robustness for fast motorized finger links."""
+    p.setPhysicsEngineParameter(
+        numSubSteps=2,
+        numSolverIterations=80,
+        allowedCcdPenetration=1e-5,
+        contactBreakingThreshold=0.02,
+        physicsClientId=env.client)
+    params = p.getPhysicsEngineParameters(physicsClientId=env.client)
+    return {
+        "num_substeps": int(params.get("numSubSteps", 1)),
+        "num_solver_iterations": int(params.get("numSolverIterations", 0)),
+        "allowed_ccd_penetration_m": 1e-5,
+    }
+
+
 def disable_robot_table_collision(env, key: str = TABLE_KEY,
                                   extra_bodies=()) -> int:
     """Keep task supports load-bearing without letting scene proxies trap the robot.
@@ -3817,7 +3864,9 @@ def reinforce_hand_object_contacts(
         try:
             p.changeDynamics(
                 env.robot_id, link,
-                collisionMargin=0.0015,
+                collisionMargin=0.003,
+                ccdSweptSphereRadius=0.004,
+                jointDamping=0.35,
                 lateralFriction=friction,
                 spinningFriction=0.05,
                 contactProcessingThreshold=0.0,
@@ -3924,6 +3973,8 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
         task_scene = None
         try:
             env.reset(randomize=False)
+            precise_contact = enable_precise_contact_physics(env)
+            report["meta"]["precise_contact"] = precise_contact
             if render:
                 # GUI picking can teleport task objects outside robot control.
                 # Evaluation must accept only robot/contact-driven state changes.

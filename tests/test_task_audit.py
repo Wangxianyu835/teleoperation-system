@@ -352,7 +352,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.last_pinch = None
         policy.last_raw_pinch = None
 
-        for _ in range(4):
+        for _ in range(10):
             policy._update_hand(object())
         index = policy.names["R_index_proximal_joint"]
         self.assertIsNone(policy.last_hand["pinch_correction_gesture"])
@@ -577,6 +577,17 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertLess(half, 0.60)
         self.assertGreaterEqual(strong, 0.88)
 
+    def test_hand_targets_stay_open_and_are_rate_limited(self):
+        reference = np.zeros(6, dtype=np.float64)
+        previous = np.zeros(6, dtype=np.float64)
+        noisy = np.full(6, 0.5, dtype=np.float64)
+        held = EVAL.stabilize_hand_targets(
+            previous, noisy, 0.05, None, reference)
+        np.testing.assert_allclose(held, 0.0)
+        moved = EVAL.stabilize_hand_targets(
+            previous, np.ones(6), 0.8, "fist", reference)
+        np.testing.assert_allclose(moved, 0.50)
+
     def test_sphere_collision_shell_stays_outside_the_visible_ball(self):
         from teleoperation.simulation.environment import SimulationEnv
 
@@ -589,7 +600,7 @@ class CameraHandPolicyTests(unittest.TestCase):
             before = EVAL.p.getCollisionShapeData(
                 old_ball, -1, physicsClientId=env.client)[0]
             details = EVAL.add_sphere_collision_shell(
-                env.client, old_ball, padding_m=0.005)
+                env.client, old_ball, padding_m=0.012)
             self.assertIsNotNone(details)
             new_ball = int(details["body"])
             after = EVAL.p.getCollisionShapeData(
@@ -598,7 +609,7 @@ class CameraHandPolicyTests(unittest.TestCase):
             collision = float(np.asarray(after[3]).reshape(-1)[0])
             self.assertAlmostEqual(visible, details["visible_radius_m"])
             self.assertAlmostEqual(collision, details["collision_radius_m"])
-            self.assertGreater(collision, visible + 0.0049)
+            self.assertGreater(collision, visible + 0.0119)
         finally:
             env.close()
 

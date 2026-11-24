@@ -1341,3 +1341,39 @@ fist_target = 0.10 + 0.55 * fist_confidence + 0.35 * dex_closure
 CameraHandPolicyTests: 29 passed
 NativeHandPinchSignalTests: 10 passed
 ```
+
+### 2026-11-24 手指穿透、无意图收缩和手抖的物理修复
+
+用户现场再次确认球仍会穿过手指，同时两只手准备托球时会出现无意图收缩和抖动。
+
+球体碰撞：
+
+- 可见球半径仍为 `30 mm`；
+- 不可见碰撞壳由 `5 mm` 增加到 `12 mm`，碰撞半径变为 `42 mm`；
+- 所有手指连杆设置 `ccdSweptSphereRadius=4 mm`、
+  `collisionMargin=3 mm`、`jointDamping=0.35`；
+- 相机任务启用每物理步 `2` 个子步、`80` 次求解迭代和
+  `allowedCcdPenetration=1e-5`。
+
+高速“张开到全部握拳”物理测试 720 步：
+
+```text
+碰撞壳最大求解穿透：10.785 mm
+12 mm 安全壳扣除后可见球面穿透：0 mm
+```
+
+手抖与无意图收缩：
+
+- Dex 目标增加关节死区 `0.008 rad`；
+- 无明确手势时每摄像头帧最多变化 `0.125 rad`；
+- 明确 pinch/fist 时允许 `0.5 rad/帧`，避免正常动作变迟钝；
+- 无手势且 Dex 闭手值 `<0.12` 时，目标拉回开手参考姿态，而不是跟随
+  MediaPipe 的微量闭合噪声；
+- 手指连杆增加关节阻尼。
+
+验证：
+
+```text
+Camera policy + contact reinforcement: 31 passed
+dense-contact physics settings: OK
+```
