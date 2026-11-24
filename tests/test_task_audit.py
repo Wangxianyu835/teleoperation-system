@@ -571,6 +571,12 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(
             ("index", 0), EVAL.hold_fist_gesture("index", 0.19, 4))
 
+    def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
+        half = EVAL.fist_target_strength(0.50, 0.30)
+        strong = EVAL.fist_target_strength(0.90, 0.30)
+        self.assertLess(half, 0.60)
+        self.assertGreaterEqual(strong, 0.88)
+
     def test_sphere_collision_shell_stays_outside_the_visible_ball(self):
         from teleoperation.simulation.environment import SimulationEnv
 

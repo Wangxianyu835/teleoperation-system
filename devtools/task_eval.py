@@ -312,6 +312,16 @@ def hold_fist_gesture(gesture, raw_closure, remaining, hold_frames=8,
     return gesture, 0
 
 
+def fist_target_strength(pinch_strength, raw_closure):
+    """Map a detected fist to a proportional target instead of a binary snap."""
+    confidence = min(1.0, max(0.0, float(pinch_strength)))
+    closure = min(1.0, max(0.0, float(raw_closure or 0.0)))
+    blended = 0.10 + 0.55 * confidence + 0.35 * closure
+    if confidence >= 0.82 and closure >= 0.12:
+        return min(1.0, max(0.88, blended))
+    return min(0.82, max(0.0, blended))
+
+
 def apply_open_guard(positions, reference, joint_names, alpha):
     """Suppress false four-finger closure without overwriting the thumb."""
     result = np.asarray(positions, dtype=np.float64).copy()
@@ -2145,6 +2155,7 @@ class CameraPolicy:
         self.open_guard_alpha = 0.0
         self._last_correction_gesture = None
         self._fist_hold_frames = 0
+        self._fist_target_strength = 0.0
         self.max_dex_raw_closure = 0.0
         self.max_dex_corrected_closure = 0.0
         self.hand_backend_name = "off"
@@ -2479,8 +2490,21 @@ class CameraPolicy:
             # a thumb/index pinch and did not represent the operator's gesture.
             previous_alpha = float(getattr(
                 self, "pinch_correction_alpha", 0.0))
-            wanted_strength = (max(float(pinch[1]), raw_closure or 0.0)
-                               if correction_gesture else 0.0)
+            if correction_gesture == "fist":
+                wanted_strength = fist_target_strength(
+                    pinch[1], raw_closure)
+                if pinch[0] != "fist":
+                    wanted_strength = max(
+                        wanted_strength,
+                        0.85 * float(getattr(
+                            self, "_fist_target_strength", 0.0)))
+                self._fist_target_strength = wanted_strength
+            elif correction_gesture:
+                wanted_strength = max(float(pinch[1]), raw_closure or 0.0)
+                self._fist_target_strength = 0.0
+            else:
+                wanted_strength = 0.0
+                self._fist_target_strength = 0.0
             bounds = getattr(self.native_hand_spec, "bounds", None)
             if bounds is not None and self.pinch_contact_poses:
                 guard_target = (
@@ -2574,6 +2598,8 @@ class CameraPolicy:
             "pinch_correction_gesture": correction_gesture,
             "fist_hold_frames_remaining": int(
                 getattr(self, "_fist_hold_frames", 0)),
+            "fist_target_strength": round(float(getattr(
+                self, "_fist_target_strength", 0.0)), 3),
             "sphere_cage_triggered": bool(sphere_cage_triggered),
             "sphere_ball_gap_mm": (
                 None if sphere_ball_gap_m is None

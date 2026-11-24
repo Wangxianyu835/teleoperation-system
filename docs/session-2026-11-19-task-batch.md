@@ -1314,3 +1314,30 @@ paper IK 探针显示再往前 `10-12 cm` 会把右侧残差从约 `155 mm` 提�
 NativeHandPinchSignalTests: 10 passed
 CameraHandPolicyTests: 28 passed
 ```
+
+### 2026-11-24 半握连续映射与双手托球稳定性
+
+现场两只手半握时，机器人会跳到完整拳形。根因是 fist correction 仍把识别结果
+当作二值：只要进入 fist，目标强度就取 `max(pinch_strength, raw_closure)`，
+半握也容易达到 1.0。
+
+现在 fist correction 改为连续映射：
+
+```text
+fist_target = 0.10 + 0.55 * fist_confidence + 0.35 * dex_closure
+```
+
+仅当 fist 置信度 `>=0.82`、Dex 闭手 `>=0.12` 时，目标才提升到 `>=0.88`；
+例如置信度 `0.50`、Dex 闭手 `0.30` 时目标约 `0.48`，保持半握。掉帧保持期间
+会沿用上一次目标强度的 85%，而不是直接拉满。
+
+托球不稳定不是球太重：任务球质量仅 `30 g`。现场日志显示主要是球形物体接触点少、
+左右机器人手可能同时挤球，加上手部 600 N 位置电机上限过硬。交互测试改用
+`350 N` 手部电机上限，减少完全握拳时的挤球，不改变物体质量、摩擦或吸附规则。
+
+验证：
+
+```text
+CameraHandPolicyTests: 29 passed
+NativeHandPinchSignalTests: 10 passed
+```
