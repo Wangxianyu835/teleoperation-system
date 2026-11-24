@@ -1175,3 +1175,29 @@ dual-hand H1-2 Dex selection: left + right ready
 安全壳测试通过，手指没有进入可见球体；静置漂移仍不合格，说明 cage 尚未形成
 稳定的抗重力支撑。随后启动 `balltrashcan` 实时摄像头/鼠标交互窗口做现场复核，
 未启用吸附或抓取约束。
+
+### 2026-11-24 掌面朝镜头握拳被误判为食指捏合
+
+现场日志显示用户完整握拳时：
+
+```text
+world fist strength = 0.994
+image index pinch   = 0.736
+selected gesture    = index
+```
+
+掌面正对镜头时，拇指和食指在图像空间严重缩短，容易被误判为捏合；世界坐标中的
+四指卷曲仍然完整。此前要求 world/image 都判定为 fist，导致真正握拳只持续一帧，
+Dex fist 目标只插值到约 `0.36`，所以视觉上只有轻微弯曲。
+
+现在增加有约束的仲裁规则：world 四指 fist 强度 `>= 0.85`，且 image 是
+index/middle 捏合时，采用 world fist；图像明确张开时仍会否决 world-only
+false fist。报告同时记录 `sphere_cage_triggered` 与
+`sphere_ball_gap_mm`，用于区分普通 fist 与球在掌心时的球形 cage。
+
+验证：
+
+```text
+NativeHandPinchSignalTests: 9 passed
+CameraHandPolicyTests: 24 passed
+```

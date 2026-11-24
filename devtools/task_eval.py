@@ -2391,6 +2391,10 @@ class CameraPolicy:
         correction_gesture = None
         raw_closure = None
         corrected_closure = None
+        selected_finger_closure = None
+        sphere_near = False
+        sphere_cage_triggered = False
+        sphere_ball_gap_m = None
         if self.hand_backend_name == "dex":
             from teleoperation.retargeting.hand.pinch_contact import (
                 normalized_finger_closure,
@@ -2429,7 +2433,6 @@ class CameraPolicy:
                     correction_gesture = pinch[0]
             correction_pose = getattr(
                 self, "pinch_contact_poses", {}).get(correction_gesture)
-            sphere_near = False
             if (correction_gesture == "fist"
                     and getattr(self, "sphere_cage_pose", None) is not None):
                 try:
@@ -2452,9 +2455,10 @@ class CameraPolicy:
                             physicsClientId=self.env.client)
                         reference_position = np.asarray(
                             reference_position, dtype=np.float64)
-                    sphere_near = float(np.linalg.norm(
+                    sphere_ball_gap_m = float(np.linalg.norm(
                         reference_position
-                        - np.asarray(ball_position, dtype=np.float64))) <= float(
+                        - np.asarray(ball_position, dtype=np.float64)))
+                    sphere_near = sphere_ball_gap_m <= float(
                             getattr(self, "sphere_cage_gap_m", 0.12))
                 except (AttributeError, TypeError, p.error):
                     sphere_near = False
@@ -2463,6 +2467,7 @@ class CameraPolicy:
                     getattr(self, "sphere_cage_pose", None) is not None,
                     sphere_near):
                 correction_pose = self.sphere_cage_pose
+                sphere_cage_triggered = True
             previous_alpha = float(getattr(
                 self, "pinch_correction_alpha", 0.0))
             wanted_strength = (max(float(pinch[1]), raw_closure or 0.0)
@@ -2557,6 +2562,10 @@ class CameraPolicy:
             "pinch_correction_alpha": round(
                 float(getattr(self, "pinch_correction_alpha", 0.0)), 3),
             "pinch_correction_gesture": correction_gesture,
+            "sphere_cage_triggered": bool(sphere_cage_triggered),
+            "sphere_ball_gap_mm": (
+                None if sphere_ball_gap_m is None
+                else round(float(sphere_ball_gap_m) * 1000.0, 2)),
             "open_guard_alpha": round(
                 float(getattr(self, "open_guard_alpha", 0.0)), 3),
             "dex_raw_finger_closure": (

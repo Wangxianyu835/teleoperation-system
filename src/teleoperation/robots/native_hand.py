@@ -213,6 +213,16 @@ def pinch_signal_details(world_hand, image_hand=None):
             world[2],
         )
         source = "world+image"
+    elif (world is not None and world[0] == "fist"
+            and float(world[1]) >= 0.85
+            and image is not None and image[0] in ("index", "middle")):
+        # When the palm faces the camera, a closed fist foreshortens the thumb
+        # and index into what looks like a pinch in image space. A strong world
+        # fist requires all four finger chains to curl, so it is the safer
+        # interpretation here; genuinely open image hands still veto a weak or
+        # ambiguous world-only fist in the branch below.
+        selected = ("fist", float(world[1]), world[2])
+        source = "world-fist-over-image-pinch"
     elif image is not None:
         selected = image
         source = "image" if image[0] is not None else "image-open"

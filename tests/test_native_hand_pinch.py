@@ -75,6 +75,19 @@ class NativeHandPinchSignalTests(unittest.TestCase):
         self.assertEqual(details["selected"][0], "fist")
         self.assertGreater(details["selected"][1], 0.5)
 
+    def test_strong_world_fist_survives_an_image_space_false_pinch(self):
+        from teleoperation.robots.native_hand import pinch_signal_details
+
+        world = self._hand([0.00, 0.50, 0.0], [0.00, 0.49, 0.0],
+                           curled=True)
+        image = self._hand([0.00, 0.50, 0.0], [0.00, 0.50, 0.0])
+        details = pinch_signal_details(world, image)
+        self.assertEqual(details["world"]["finger"], "fist")
+        self.assertEqual(details["image"]["finger"], "index")
+        self.assertEqual(details["source"], "world-fist-over-image-pinch")
+        self.assertEqual(details["selected"][0], "fist")
+        self.assertGreaterEqual(details["selected"][1], 0.85)
+
     def test_contact_hold_bridges_occlusion_then_releases(self):
         from teleoperation.robots.native_hand import PinchSignalStabilizer
 
