@@ -1400,3 +1400,29 @@ MediaPipe 原始关键点噪声被当成了控制动作。
 tests.test_arm_realtime_bridge (torch preloaded): 192 passed
 CameraHandPolicyTests: 30 passed
 ```
+
+### 2026-11-24 静止关键点门控与握拳确认
+
+进一步对比现场行为后确认：仅做低通仍会把“连续小幅漂移”当作缓慢动作，而且
+球遮住手时单帧 fist 可能误触发。
+
+新增：
+
+- `LandmarkStationaryGate` 分别监视 21 点手关键点和肩/肘/腕三点；
+- 相对手掌尺度的手点帧间变化 `<=2.2%` 连续 3 帧，冻结上一帧 Dex 手指目标；
+- 相对臂长的臂点帧间变化 `<=1.8%` 连续 3 帧，并且手也静止时，冻结上一帧双臂 IK
+  输出；
+- 只冻结手、不冻结臂或相反的情况仍允许跟随，因此单独拧腕不会被误冻结；
+- fist 必须连续 4 帧确认，强 fist（`>=0.85`）也要连续 2 帧；
+- 手已经静止且此前不是 fist 时，强度 `<0.90` 的突发 fist 直接抑制，避免球遮挡
+  导致误握。
+
+报告新增 `hand_landmark_stationary/motion`、`arm_landmark_stationary/motion`
+和 `suppressed_fist`，用于现场区分真实动作与静止噪声。
+
+验证：
+
+```text
+CameraHandPolicyTests: 31 passed
+test_arm_realtime_bridge (torch preloaded): 192 passed
+```

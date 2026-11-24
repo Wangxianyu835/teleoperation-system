@@ -346,6 +346,52 @@ def stabilize_hand_targets(previous, desired, raw_closure, gesture,
     return prior + delta
 
 
+class LandmarkStationaryGate:
+    """Detect several consecutive near-static landmark frames."""
+
+    def __init__(self, *, threshold=0.02, frames=3):
+        self.threshold = max(0.0, float(threshold))
+        self.frames = max(1, int(frames))
+        self.previous = None
+        self.streak = 0
+        self.motion = None
+
+    def reset(self):
+        self.previous = None
+        self.streak = 0
+        self.motion = None
+
+    def update(self, points):
+        values = None if points is None else np.asarray(points, dtype=np.float64)
+        if (values is None or values.ndim != 2 or values.shape[-1] != 3
+                or len(values) < 2 or not np.isfinite(values).all()):
+            self.reset()
+            return False
+        previous = self.previous
+        self.previous = values.copy()
+        if previous is None or previous.shape != values.shape:
+            self.streak = 0
+            self.motion = None
+            return False
+        pair_distances = [
+            float(np.linalg.norm(values[index] - values[other]))
+            for index in range(len(values))
+            for other in range(index + 1, len(values))
+        ]
+        scale = float(np.median(pair_distances)) if pair_distances else 0.0
+        if scale <= 1e-9:
+            self.streak = 0
+            self.motion = None
+            return False
+        self.motion = float(np.median(
+            np.linalg.norm(values - previous, axis=1))) / scale
+        if self.motion <= self.threshold:
+            self.streak += 1
+        else:
+            self.streak = 0
+        return self.streak >= self.frames
+
+
 def apply_open_guard(positions, reference, joint_names, alpha):
     """Suppress false four-finger closure without overwriting the thumb."""
     result = np.asarray(positions, dtype=np.float64).copy()
@@ -2181,6 +2227,13 @@ class CameraPolicy:
         self._fist_hold_frames = 0
         self._fist_target_strength = 0.0
         self._stabilized_hand_positions = None
+        self._hand_motion_gate = LandmarkStationaryGate(
+            threshold=0.022, frames=3)
+        self._arm_motion_gate = LandmarkStationaryGate(
+            threshold=0.018, frames=3)
+        self._raw_fist_streak = 0
+        self._hand_stationary = False
+        self._arm_stationary = False
         self.max_dex_raw_closure = 0.0
         self.max_dex_corrected_closure = 0.0
         self.hand_backend_name = "off"
@@ -2420,17 +2473,37 @@ class CameraPolicy:
                      or {})
         raw_hand = raw_frame.get(f"world_{self.side}")
         image_hand = raw_frame.get(self.side)
+        hand_gate = getattr(self, "_hand_motion_gate", None)
+        self._hand_stationary = (
+            bool(hand_gate.update(raw_hand)) if hand_gate is not None else False)
         raw_details = self._pinch_signal(raw_hand, image_hand)
-        raw_pinch = raw_details["selected"]
+        measured_pinch = raw_details["selected"]
+        raw_pinch = measured_pinch
+        suppressed_fist = False
+        if raw_pinch[0] == "fist":
+            self._raw_fist_streak = int(getattr(
+                self, "_raw_fist_streak", 0)) + 1
+            required = 2 if float(raw_pinch[1]) >= 0.85 else 4
+            previous_finger = (getattr(self, "last_pinch", None) or {}).get("finger")
+            if (self._hand_stationary and previous_finger != "fist"
+                    and float(raw_pinch[1]) < 0.90):
+                suppressed_fist = True
+            elif self._raw_fist_streak < required:
+                suppressed_fist = True
+        else:
+            self._raw_fist_streak = 0
+        if suppressed_fist:
+            raw_pinch = (None, 0.0, raw_pinch[2])
         pinch = self._pinch_stabilizer.update(raw_pinch)
         self.last_raw_pinch = {
-            "finger": raw_pinch[0],
-            "strength": round(float(raw_pinch[1]), 3),
-            "ratio": (None if raw_pinch[2] is None
-                      else round(float(raw_pinch[2]), 3)),
+            "finger": measured_pinch[0],
+            "strength": round(float(measured_pinch[1]), 3),
+            "ratio": (None if measured_pinch[2] is None
+                      else round(float(measured_pinch[2]), 3)),
             "source": raw_details["source"],
             "world": raw_details["world"],
             "image": raw_details["image"],
+            "suppressed_fist": bool(suppressed_fist),
         }
         correction_gesture = None
         raw_closure = None
@@ -2452,6 +2525,11 @@ class CameraPolicy:
                 if previous is not None and previous.shape == positions.shape:
                     positions = previous + smoothing * (positions - previous)
                 self._last_dex_positions = positions.copy()
+            if (getattr(self, "_hand_stationary", False)
+                    and getattr(self, "_stabilized_hand_positions", None)
+                    is not None):
+                positions = np.asarray(
+                    self._stabilized_hand_positions, dtype=np.float64).copy()
             if (hasattr(self.native_hand_spec, "bounds")
                     and hasattr(self.native_hand_spec, "q_reference")):
                 raw_closure = normalized_finger_closure(
@@ -2631,6 +2709,12 @@ class CameraPolicy:
                 getattr(self, "_fist_hold_frames", 0)),
             "fist_target_strength": round(float(getattr(
                 self, "_fist_target_strength", 0.0)), 3),
+            "hand_landmark_stationary": bool(
+                getattr(self, "_hand_stationary", False)),
+            "hand_landmark_motion": (
+                None if getattr(self, "_hand_motion_gate", None) is None
+                or self._hand_motion_gate.motion is None
+                else round(float(self._hand_motion_gate.motion), 5)),
             "sphere_cage_triggered": bool(sphere_cage_triggered),
             "sphere_ball_gap_mm": (
                 None if sphere_ball_gap_m is None
@@ -2784,6 +2868,28 @@ class CameraPolicy:
         if target.position is None:
             self.bad_sides += 1
             return
+        arm_world = getattr(upper, "world_arms", {}) or {}
+        arm_gate = getattr(self, "_arm_motion_gate", None)
+        self._arm_stationary = (
+            bool(arm_gate.update(arm_world.get(self.side)))
+            if arm_gate is not None else False)
+        if (self.tracking_started and self._arm_stationary
+                and getattr(self, "_hand_stationary", False)
+                and self.last_commanded_target is not None):
+            # Hand targets were updated above; keep the arm joints exactly where
+            # they are while the operator's shoulder/elbow/wrist points only jitter.
+            self.last_info = {
+                "valid": True, "held": True,
+                "reason": "stationary arm landmarks",
+                "source": target.source,
+                "hand_valid": bool(self.last_hand.get("valid")),
+                "stationary_motion": round(float(
+                    getattr(arm_gate, "motion", 0.0) or 0.0), 5),
+                "stationary_frames": int(
+                    getattr(arm_gate, "streak", 0)),
+                "unmapped_joints": list(self.unmapped),
+            }
+            return
         if self.calibrated:
             self.tracking_frames += 1
             was_tracking = self.tracking_started
@@ -2885,6 +2991,12 @@ class CameraPolicy:
         self.last_info = {
             "valid": bool(target.valid), "held": bool(target.held),
             "reason": target.reason, "source": target.source,
+            "arm_landmark_stationary": bool(
+                getattr(self, "_arm_stationary", False)),
+            "arm_landmark_motion": (
+                None if getattr(self, "_arm_motion_gate", None) is None
+                or self._arm_motion_gate.motion is None
+                else round(float(self._arm_motion_gate.motion), 5)),
             "left_ratio": round(self.hand_frames["left"] / max(self.frames, 1), 3),
             "right_ratio": round(self.hand_frames["right"] / max(self.frames, 1), 3),
             "hand_valid": bool(self.last_hand.get("valid")),

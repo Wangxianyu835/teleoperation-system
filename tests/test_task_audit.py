@@ -588,6 +588,17 @@ class CameraHandPolicyTests(unittest.TestCase):
             previous, np.ones(6), 0.8, "fist", reference)
         np.testing.assert_allclose(moved, 0.50)
 
+    def test_stationary_landmark_gate_ignores_small_jitter_but_not_motion(self):
+        gate = EVAL.LandmarkStationaryGate(threshold=0.02, frames=3)
+        points = np.zeros((21, 3), dtype=np.float64)
+        points[:, 1] = np.linspace(0.0, 0.2, 21)
+        self.assertFalse(gate.update(points))
+        self.assertFalse(gate.update(points + [0.0005, 0.0, 0.0]))
+        self.assertFalse(gate.update(points + [0.0008, 0.0, 0.0]))
+        self.assertTrue(gate.update(points + [0.0006, 0.0, 0.0]))
+        self.assertFalse(gate.update(points + [0.03, 0.0, 0.0]))
+        self.assertEqual(0, gate.streak)
+
     def test_sphere_collision_shell_stays_outside_the_visible_ball(self):
         from teleoperation.simulation.environment import SimulationEnv
 
