@@ -37,8 +37,8 @@ class NormalizedDexTests(unittest.TestCase):
 
         spec = load_hand_spec('h1_2', 'right')
         pose = independent_fist_pose(spec)
-        self.assertGreater(normalized_finger_closure(spec, pose), 0.45)
-        self.assertGreater(normalized_joint_closure(spec, pose, 'index'), 0.4)
+        self.assertGreater(normalized_finger_closure(spec, pose), 0.95)
+        self.assertGreater(normalized_joint_closure(spec, pose, 'index'), 0.95)
         self.assertGreater(
             normalized_finger_closure(spec, pose),
             normalized_finger_closure(spec, spec.q_reference))
@@ -47,7 +47,7 @@ class NormalizedDexTests(unittest.TestCase):
             torch.tensor(pose[None], dtype=torch.float64),
             (spec.root_link, spec.tip_frames[0], spec.tip_frames[1]),
         ).detach().numpy()[0]
-        self.assertLess(np.linalg.norm(points[1] - points[2]), 0.001)
+        self.assertGreater(np.linalg.norm(points[1] - points[2]), 0.005)
 
     def test_index_pinch_leaves_other_fingers_at_neutral(self):
         from teleoperation.retargeting.hand.pinch_contact import (

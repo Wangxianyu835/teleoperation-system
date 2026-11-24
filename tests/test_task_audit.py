@@ -1281,9 +1281,9 @@ class SceneLayerTests(unittest.TestCase):
             self.assertIsNotNone(shell)
             self.assertGreater(
                 shell["collision_radius_m"], shell["visible_radius_m"])
-            self.assertIn(
-                "center_world_m",
-                report["camera_balltrashcan_setup"]["sphere_cage"])
+            setup = report["camera_balltrashcan_setup"]
+            self.assertEqual("true_fist", setup["grasp_pose"])
+            self.assertGreaterEqual(setup["trashcan_left_shift_m"], 0.08)
             low, _high = EVAL.aabb(env.client, env.task.objects["table"])
             self.assertGreaterEqual(float(ball[0]) - float(low[0]), 0.05)
 

@@ -1387,31 +1387,7 @@ class TaskScene:
             0.5 * (palm[1] + fingertip_center[1]),
             self._table_top() + 0.02,
         ])
-        sphere_cage = {}
         collision_shell = None
-        if side == "right":
-            try:
-                from teleoperation.retargeting.hand.pinch_contact import (
-                    independent_sphere_cage_pose,
-                )
-                from teleoperation.robots.hand_spec import load_hand_spec
-
-                _cage_q, local_center = independent_sphere_cage_pose(
-                    load_hand_spec(self.robot, side), 0.03)
-                target, _ = p.multiplyTransforms(
-                    palm, orientations[prefix + "hand_base_link"],
-                    local_center, [0, 0, 0, 1],
-                    physicsClientId=self.client)
-                target = np.asarray(target, dtype=np.float64)
-                sphere_cage = {
-                    "radius_m": 0.03,
-                    "local_center_m": local_center.tolist(),
-                    "center_world_m": [
-                        round(float(value), 6) for value in target],
-                    "source": "independent_sphere_cage_pose",
-                }
-            except (ImportError, ValueError, KeyError, p.error):
-                sphere_cage = {}
         table = self.task.objects.get(TABLE_KEY)
         if table is not None:
             low, high = aabb(self.client, table)
@@ -1442,6 +1418,18 @@ class TaskScene:
             activationState=p.ACTIVATION_STATE_WAKE_UP,
             physicsClientId=self.client)
         can_position, can_orientation = body_pose(self.client, can)
+        requested_left_shift = 0.10
+        previous_can_y = float(can_position[1])
+        target_can_y = previous_can_y + requested_left_shift
+        if table is not None:
+            low, high = aabb(self.client, table)
+            margin = 0.09
+            target_can_y = min(
+                max(target_can_y, float(low[1]) + margin),
+                float(high[1]) - margin)
+        can_position = np.asarray(can_position, dtype=np.float64).copy()
+        can_position[1] = target_can_y
+        actual_left_shift = float(target_can_y - previous_can_y)
         # Tangential wall panels around a 67 mm inner radius.  The 60 mm ball
         # keeps ample clearance while the task still requires it to fall inside.
         wall_half = [0.008, 0.032, 0.0675]
@@ -1490,7 +1478,8 @@ class TaskScene:
             "trashcan_fixed": True,
             "trashcan_hollow": True,
             "wall_count": 8,
-            "sphere_cage": sphere_cage,
+            "trashcan_left_shift_m": round(actual_left_shift, 4),
+            "grasp_pose": "true_fist",
             "ball_collision_shell": collision_shell,
         }
         self.report["camera_balltrashcan_setup"] = details
@@ -2185,20 +2174,6 @@ class CameraPolicy:
                             continue
                     self.pinch_contact_poses["fist"] = (
                         independent_fist_pose(self.native_hand_spec))
-                    if (task_name in ("balltrashcan", "ballmug", "ballbimanual")
-                            and env.robot_type == "h1_2"
-                            and self.side == "right"):
-                        from teleoperation.retargeting.hand.pinch_contact import (
-                            independent_sphere_cage_pose,
-                        )
-
-                        self.sphere_cage_pose, cage_center = \
-                            independent_sphere_cage_pose(
-                            self.native_hand_spec, 0.03)
-                        self.sphere_cage_center_local = np.asarray(
-                            cage_center, dtype=np.float64)
-                        self.sphere_cage_gap_m = sphere_cage_distance_limit(
-                            cage_center)
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
                 self.hand_retargeter, self.hand_backend_name, self.hand_backend_note = \
@@ -2473,12 +2448,9 @@ class CameraPolicy:
                             getattr(self, "sphere_cage_gap_m", 0.12))
                 except (AttributeError, TypeError, p.error):
                     sphere_near = False
-            if sphere_cage_applies(
-                    correction_gesture,
-                    getattr(self, "sphere_cage_pose", None) is not None,
-                    sphere_near):
-                correction_pose = self.sphere_cage_pose
-                sphere_cage_triggered = True
+            # Explicit fist always means the true four-finger fist.  The old
+            # sphere cage is intentionally not substituted here: it looked like
+            # a thumb/index pinch and did not represent the operator's gesture.
             previous_alpha = float(getattr(
                 self, "pinch_correction_alpha", 0.0))
             wanted_strength = (max(float(pinch[1]), raw_closure or 0.0)

@@ -130,11 +130,31 @@ def independent_pinch_pose(spec, finger="index", *, steps=350,
 
 
 def independent_fist_pose(spec):
-    """Return a power-grip pose with thumb/index contact and curled fingers."""
+    """Return a full four-finger fist without a thumb/index pinch."""
     key = (spec.hand_model, spec.side, spec.spec_hash, "fist")
     cached = _CACHE.get(key)
     if cached is not None:
         return cached.copy()
+
+    if spec.hand_model == "h1_2":
+        # H1-2's previous fist was grown from the thumb/index pinch pose, so the
+        # thumb stayed parked against the index even after the other fingers
+        # curled.  A true fist curls all four finger chains to their stops and
+        # keeps the thumb on the opposite yaw stop with minimal pitch.  The
+        # verified PyBullet separation to the index is about 9 mm.
+        result = np.asarray(spec.q_reference, dtype=np.float64).copy()
+        for index, name in enumerate(spec.independent_joint_names):
+            lower = name.lower()
+            if any(finger in lower for finger in
+                   ("index", "middle", "ring", "pinky")):
+                result[index] = spec.bounds[index, 1]
+            elif "thumb_proximal_yaw" in lower:
+                result[index] = min(1.2, float(spec.bounds[index, 1]))
+            elif "thumb_proximal_pitch" in lower:
+                result[index] = float(spec.bounds[index, 0])
+        result.setflags(write=False)
+        _CACHE[key] = result
+        return result.copy()
 
     result = independent_pinch_pose(spec, "index").copy()
     reference = spec.q_reference

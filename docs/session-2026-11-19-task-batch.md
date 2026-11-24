@@ -1241,3 +1241,32 @@ right bridge valid=353, hand_frame_source=hand_base,
 CameraHandPolicyTests: 26 passed
 NativeHandPinchSignalTests: 9 passed
 ```
+
+### 2026-11-24 真握拳替代球形 cage，垃圾桶左移
+
+现场要求明确握拳行为：球位于掌心时也执行真正的四指握拳，不再自动切换成
+拇指—中指/食指的球形 cage。此前 `independent_fist_pose()` 从 index pinch 派生，
+因此即使其余三指卷到限位，拇指仍停在食指旁。
+
+H1-2 fist 现改为独立位形：
+
+```text
+index/middle/ring/pinky = 1.7 rad（关节上限）
+thumb proximal yaw      = 1.2 rad
+thumb proximal pitch    = 0 rad
+归一化四指闭手程度      = 1.0
+拇指—食指最小网格距离   = 约 9 mm
+```
+
+`CameraPolicy` 不再用 `independent_sphere_cage_pose()` 替换显式 fist；球形 cage
+代码保留为物理诊断工具，但不参与相机握拳控制。
+
+`balltrashcan` 场景中的垃圾桶沿机器人自身左侧（`+y`）移动 `10 cm`，避免挡住
+左手工作空间。报告新增 `trashcan_left_shift_m` 和 `grasp_pose=true_fist`。
+
+验证：
+
+```text
+test_normalized_dex: 6 passed
+CameraHandPolicyTests + balltrashcan scene: 27 passed
+```
