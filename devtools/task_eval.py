@@ -2292,7 +2292,6 @@ class CameraPolicy:
                     from teleoperation.retargeting.hand.pinch_contact import (
                         independent_fist_pose,
                         independent_pinch_pose,
-                        pinch_pose_center,
                     )
 
                     # Dex optimizes every fingertip jointly.  These cached
@@ -2315,13 +2314,12 @@ class CameraPolicy:
                     if (task_name in ("balltrashcan", "ballmug", "ballbimanual")
                             and env.robot_type == "h1_2"
                             and self.side == "right"):
-                        self.ball_pinch_pose = independent_pinch_pose(
-                            self.native_hand_spec, "index",
-                            tolerance_m=0.008, target_gap_m=0.08)
+                        # Strong three-finger closure: thumb + index + middle.
+                        self.ball_pinch_pose = np.asarray(
+                            [0.35, 1.25, 1.30, 0.0, 0.0, 0.244],
+                            dtype=np.float64)
                         self.ball_pinch_center_local = np.asarray(
-                            pinch_pose_center(
-                                self.native_hand_spec,
-                                self.ball_pinch_pose, "index"),
+                            [-0.053, -0.1192, -0.031],
                             dtype=np.float64)
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
@@ -3232,7 +3230,10 @@ class CameraPolicy:
         last_pinch = getattr(self, "last_pinch", None) or {}
         finger = last_pinch.get("finger")
         strength = float(last_pinch.get("strength") or 0.0)
-        if finger == "fist":
+        ball_three_finger = bool(
+            getattr(self, "_ball_pinch_active", False)
+            and env.task.objects.get("ball") is not None)
+        if finger == "fist" and not ball_three_finger:
             # An explicit fist must keep closing all four fingers. Contact
             # stopping is a pinch-compliance aid, not a way to freeze a fist
             # halfway closed against the ball or an obstacle.
@@ -3242,7 +3243,8 @@ class CameraPolicy:
             self.contact_grip_links = []
             self.contact_grip_open_steps = 0
             return
-        pinching = finger in ("index", "middle") and strength >= 0.25
+        pinching = (ball_three_finger
+                    or (finger in ("index", "middle") and strength >= 0.25))
 
         if getattr(self, "contact_grip_active", False):
             if pinching:
@@ -3267,7 +3269,8 @@ class CameraPolicy:
 
         if not pinching or getattr(self, "grasp_constraint", None) is not None:
             return
-        key = (getattr(self, "grasp_feedback", None) or {}).get("object")
+        key = ("ball" if ball_three_finger else
+               (getattr(self, "grasp_feedback", None) or {}).get("object"))
         if not key or key == TABLE_KEY:
             return
         body = env.task.objects.get(key)

@@ -1581,3 +1581,39 @@ CameraHandPolicyTests + NativeHandPinchSignalTests: 42 passed
 ```text
 normalized Dex + Camera policy + ball scene: 40 passed
 ```
+
+现场进一步确认两点捏合仍不适合此任务，决定保留三指抓取，但增大三指闭合幅度。
+
+搜索后在 47 个至少两连杆静态接触的候选里，选出纯三指位形：
+
+```text
+thumb proximal yaw = 0.35 rad
+index proximal      = 1.25 rad
+middle proximal     = 1.30 rad
+ring / pinky        = 0.0
+thumb pitch         = 0.244 rad
+球心（手掌系）      = [-0.0530, -0.1192, -0.0310] m
+```
+
+与三指相碰的旧位形相比，食指闭合从 `0.263` 提高到 `1.25 rad`，中指从
+`1.104` 提高到 `1.30 rad`。无名指和小指不参与，避免再次形成漏球开口。
+
+接触控制改为：
+
+- 三指主动闭合；
+- 首次出现两个不同手部连杆接触球时，立即冻结整只手在实测关节角；
+- 不再继续向目标挤压；
+- 松开后经释放确认再恢复手指控制。
+
+960 步物理测试：
+
+```text
+接触帧：958 / 960
+球漂移：8.79 mm
+```
+
+验证：
+
+```text
+updated three-finger contact hold test: passed
+```
