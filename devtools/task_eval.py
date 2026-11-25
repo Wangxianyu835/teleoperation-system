@@ -3059,8 +3059,15 @@ class CameraPolicy:
                                     if self.delayed_physics_object else None))
         start_base = (None if actual_before is None
                       else self.adapter.to_base(actual_before))
-        if (self._arm_stationary
+        arm_target_held = bool(
+            getattr(target, "held", False)
+            or not getattr(target, "valid", True))
+        if ((self._arm_stationary or arm_target_held)
                 and self.last_commanded_target is not None):
+            # The bridge reports a diagnostic position for invalid/held frames,
+            # but that position can retain partial mapping state and drift far
+            # outside the robot workspace.  The last accepted command is the
+            # only safe arm target until this side provides fresh landmarks.
             wanted = tuple(float(value) for value in self.last_commanded_target)
             target_slew_limited = False
         else:
@@ -3231,10 +3238,20 @@ class CameraPolicy:
         last_pinch = getattr(self, "last_pinch", None) or {}
         finger = last_pinch.get("finger")
         strength = float(last_pinch.get("strength") or 0.0)
+        task_objects = getattr(getattr(env, "task", None), "objects", {})
+        ball_grasp_requested = bool(
+            task_objects.get("ball") is not None
+            and finger in ("fist", "index", "middle")
+            and strength >= 0.25)
         ball_three_finger = bool(
             getattr(self, "_ball_pinch_active", False)
-            and env.task.objects.get("ball") is not None)
-        if finger == "fist" and not ball_three_finger:
+            and task_objects.get("ball") is not None)
+        # Real ball contact is stronger evidence than the coarse palm-to-ball
+        # alignment gate.  A fist may land slightly outside the special-pose
+        # trigger distance, then close against the object; the previous branch
+        # kept driving it into the fingertips and threw the ball out.
+        ball_contact_grip = ball_grasp_requested or ball_three_finger
+        if finger == "fist" and not ball_contact_grip:
             # An explicit fist must keep closing all four fingers. Contact
             # stopping is a pinch-compliance aid, not a way to freeze a fist
             # halfway closed against the ball or an obstacle.
@@ -3244,7 +3261,7 @@ class CameraPolicy:
             self.contact_grip_links = []
             self.contact_grip_open_steps = 0
             return
-        pinching = (ball_three_finger
+        pinching = (ball_contact_grip
                     or (finger in ("index", "middle") and strength >= 0.25))
 
         if getattr(self, "contact_grip_active", False):
@@ -3270,7 +3287,7 @@ class CameraPolicy:
 
         if not pinching or getattr(self, "grasp_constraint", None) is not None:
             return
-        key = ("ball" if ball_three_finger else
+        key = ("ball" if ball_contact_grip else
                (getattr(self, "grasp_feedback", None) or {}).get("object"))
         if not key or key == TABLE_KEY:
             return
@@ -3301,7 +3318,7 @@ class CameraPolicy:
 
         targets = {}
         for name in self.hand_names:
-            if (ball_three_finger
+            if (ball_contact_grip
                     and not any(finger in name.lower() for finger in
                                 ("thumb", "index", "middle"))):
                 # Ring and little fingers complete the five-finger enclosure
