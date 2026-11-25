@@ -90,6 +90,8 @@ MEASURED_BALL_CAGE_CENTER = (
     -0.050285, -0.134736, -0.004541)
 BALL_LIFT_SLOW_STEP_M = 0.004
 BALL_LIFT_CLEARANCE_M = 0.030
+HAND_COLLISION_MARGIN_M = 0.006
+HAND_CCD_RADIUS_M = 0.008
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -4372,8 +4374,8 @@ def reinforce_hand_object_contacts(
         try:
             p.changeDynamics(
                 env.robot_id, link,
-                collisionMargin=0.003,
-                ccdSweptSphereRadius=0.004,
+                collisionMargin=HAND_COLLISION_MARGIN_M,
+                ccdSweptSphereRadius=HAND_CCD_RADIUS_M,
                 jointDamping=0.35,
                 lateralFriction=friction,
                 spinningFriction=0.05,
@@ -4410,6 +4412,8 @@ def reinforce_hand_object_contacts(
             continue
     details = {"side": side, "hand_links": len(hand_links),
                "hand_link_indices": [int(link) for link in hand_links],
+               "hand_collision_margin_m": HAND_COLLISION_MARGIN_M,
+               "hand_ccd_radius_m": HAND_CCD_RADIUS_M,
                "lateral_friction": friction,
                "objects": objects}
     if hand_links or objects:

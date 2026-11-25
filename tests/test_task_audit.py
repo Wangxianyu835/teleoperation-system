@@ -1622,6 +1622,12 @@ class SceneLayerTests(unittest.TestCase):
             self.assertGreaterEqual(ball_friction, 1.9)
             self.assertGreaterEqual(details["hand_links"], 10)
             self.assertIn(int(joint), details["hand_link_indices"])
+            self.assertEqual(
+                EVAL.HAND_COLLISION_MARGIN_M,
+                details["hand_collision_margin_m"])
+            self.assertEqual(
+                EVAL.HAND_CCD_RADIUS_M,
+                details["hand_ccd_radius_m"])
         finally:
             env.close()
 
