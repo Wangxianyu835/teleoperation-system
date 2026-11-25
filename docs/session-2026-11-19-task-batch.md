@@ -1967,3 +1967,24 @@ thumb + index + middle + ring + pinky
 - 张开手仍然立即取消低速阶段。
 
 该限制只作用于已经形成五指接触的球，不改变空手移动、预抓取和其他任务速度。
+
+### 2026-11-25 H1-2 小指侧摆自由度检查
+
+检查 H1-2 右手 URDF 的全部手指关节后确认：
+
+```text
+R_index_proximal/intermediate  axis=(0, 0, 1)
+R_middle_proximal/intermediate axis=(0, 0, 1)
+R_ring_proximal/intermediate   axis=(0, 0, 1)
+R_pinky_proximal/intermediate  axis=(0, 0, 1)
+R_thumb_proximal_yaw           axis=(0, 0, -1)
+R_thumb_proximal_pitch         axis=(0, 0, 1)
+```
+
+四根非拇指手指都只有同轴屈伸自由度，没有横向侧摆关节。因此小指无法在
+现有关节约束下“从侧边横向靠向拇指”。通过软件继续增大手指角不能改变小指与
+无名指、中指、食指的横向相对位置，只能改变各手指的弯曲深度。
+
+当前能够验证的是五指在特定掌内球心与腕向下同时接触；视觉上的三指承力来自
+拇指对掌能力不足，以及不同手指接触先后。若要求人手式五面对掌，必须修改手部
+URDF/硬件自由度，不能仅靠重定向参数实现。
