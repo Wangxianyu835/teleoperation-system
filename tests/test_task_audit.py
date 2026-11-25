@@ -434,7 +434,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.last_pinch = {"finger": "fist", "strength": 1.0}
         policy.contact_grip_active = True
-        policy.contact_grip_object = "ball"
+        policy.contact_grip_object = "cube"
         policy.contact_grip_targets = {"R_index_proximal_joint": 0.4}
         policy.contact_grip_links = ["R_thumb_distal", "R_index_intermediate"]
         policy.contact_grip_open_steps = 0
@@ -463,7 +463,7 @@ class CameraHandPolicyTests(unittest.TestCase):
             "R_middle_intermediate_joint", "R_ring_intermediate_joint",
             "R_pinky_intermediate_joint"]
         policy.names = {name: index for index, name in enumerate(policy.hand_names)}
-        policy.action = np.array([0.0, 0.0, 0.0, 0.0, 0.2], dtype=np.float64)
+        policy.action = np.ones(5, dtype=np.float64)
         env = SimpleNamespace(
             robot_id=1, client=0, task=SimpleNamespace(objects={"ball": 2}),
             action_joint_indices=[10, 11, 12, 13, 14])
@@ -494,18 +494,20 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertTrue(policy.contact_grip_active)
         self.assertEqual("ball", policy.contact_grip_object)
         self.assertEqual({}, policy.contact_grip_targets)
-        np.testing.assert_allclose(policy.action, [0.0, 0.0, 0.0, 0.0, 0.2])
+        self.assertTrue(np.all(policy.action > 0.6))
+        self.assertTrue(np.all(policy.action <= 1.0))
         self.assertEqual(8, policy._grasp_settle_frames)
 
     def test_contact_wrench_requires_opposing_force_directions(self):
         center = np.zeros(3, dtype=np.float64)
         directions = (
-            ([0.03, 0.0, 0.0], [-1.0, 0.0, 0.0]),
-            ([-0.03, 0.0, 0.0], [1.0, 0.0, 0.0]),
-            ([0.0, 0.03, 0.0], [0.0, -1.0, 0.0]),
-            ([0.0, -0.03, 0.0], [0.0, 1.0, 0.0]),
-            ([0.0, 0.0, 0.03], [0.0, 0.0, -1.0]),
-            ([0.0, 0.0, -0.03], [0.0, 0.0, 1.0]),
+            # PyBullet contactNormalOnB points from the ball toward the hand.
+            ([0.03, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            ([-0.03, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            ([0.0, 0.03, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, -0.03, 0.0], [0.0, -1.0, 0.0]),
+            ([0.0, 0.0, 0.03], [0.0, 0.0, 1.0]),
+            ([0.0, 0.0, -0.03], [0.0, 0.0, -1.0]),
         )
         enclosed = []
         for point, normal in directions:
@@ -522,14 +524,22 @@ class CameraHandPolicyTests(unittest.TestCase):
         for point in ([0.0, 0.0, 0.03], [0.02, 0.0, 0.03]):
             contact = [0] * 11
             contact[6] = point
-            contact[7] = [0.0, 0.0, -1.0]
+            contact[7] = [0.0, 0.0, 1.0]
             contact[9] = 1.0
             contact[10] = 2.0
             one_sided.append(contact)
         self.assertFalse(EVAL.contact_wrench_force_closure(
             one_sided, center, moment_scale_m=0.03))
 
-    def test_ball_stops_only_the_finger_that_reaches_contact(self):
+    def test_contact_servo_preloads_without_freezing_after_touch(self):
+        self.assertGreater(
+            EVAL.contact_servo_target(0.40, 0.80, 1.0), 0.40)
+        self.assertAlmostEqual(
+            EVAL.contact_servo_target(0.40, 0.80, 3.0), 0.40)
+        self.assertLess(
+            EVAL.contact_servo_target(0.40, 0.80, 150.0), 0.40)
+
+    def test_ball_servo_keeps_uncontacted_fingers_closing(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.last_pinch = {"finger": "fist", "strength": 1.0}
         policy.last_hand = {"valid": True}
@@ -543,6 +553,10 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.contact_grip_open_steps = 0
         policy._ball_finger_holds = {}
         policy._ball_finger_held_groups = set()
+        policy._ball_finger_servo = {}
+        policy._ball_finger_forces = {}
+        policy._ball_finger_commands = {}
+        policy._ball_finger_servo_frame = -1
         policy._grasp_settle_frames = 0
         policy._grasp_settle_hand_frame = None
         policy._ball_grasp_lift_z = None
@@ -571,8 +585,10 @@ class CameraHandPolicyTests(unittest.TestCase):
                 patch.object(EVAL.p, "getJointState", return_value=[0.4]):
             policy._update_contact_grip(env)
         self.assertIn("index", policy._ball_finger_held_groups)
-        self.assertEqual(0.4, policy.action[1])
-        self.assertEqual(0.8, policy.action[2])
+        self.assertGreater(policy.action[1], 0.4)
+        self.assertLess(policy.action[1], 0.8)
+        self.assertGreater(policy.action[2], 0.4)
+        self.assertLess(policy.action[2], 0.8)
 
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):
         self.assertFalse(EVAL.camera_objects_frozen("on", True))

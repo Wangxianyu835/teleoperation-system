@@ -85,12 +85,20 @@ TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
 BALL_COLLISION_PADDING_M = 0.003
 MEASURED_BALL_CAGE_POSE = (
-    1.188739, 1.022305, 0.865083, 1.584212, 1.472319, 0.309204)
+    1.251770, 1.103450, 0.955700, 1.418860, 1.467590, 0.203380)
 MEASURED_BALL_CAGE_CENTER = (
-    -0.050285, -0.134736, -0.004541)
+    -0.037160, -0.115870, 0.018710)
 BALL_LIFT_SLOW_STEP_M = 0.004
 BALL_LIFT_CLEARANCE_M = 0.030
 BALL_FORCE_CLOSURE_MOMENT_M = 0.030
+BALL_CONTACT_TARGET_FORCE_N = 3.0
+BALL_CONTACT_MAX_FORCE_N = 6.0
+BALL_CONTACT_APPROACH_STEP_RAD = 0.006
+BALL_CONTACT_PRELOAD_STEP_RAD = 0.0015
+BALL_CONTACT_BACKOFF_STEP_RAD = 0.004
+BALL_CONTACT_FORCE_FILTER_ALPHA = 0.18
+BALL_CONTACT_MOTOR_FORCE_N = 20.0
+BALL_HAND_LINK_MASS_KG = 0.03
 HAND_COLLISION_MARGIN_M = 0.006
 HAND_CCD_RADIUS_M = 0.008
 # Distinguishes "read the next frame from the source" from a legitimate empty
@@ -413,7 +421,11 @@ def contact_wrench_force_closure(contact_points, object_position,
         if normal_force <= 1e-6:
             continue
         point = np.asarray(contact[6], dtype=np.float64)
-        normal = np.asarray(contact[7], dtype=np.float64)
+        # PyBullet's contactNormalOnB points from body B (the object) toward
+        # body A (the robot hand).  The force exerted by the hand on the object
+        # is therefore -normal; using the raw vector tests the wrong cone and
+        # rejects real enclosing contacts.
+        normal = -np.asarray(contact[7], dtype=np.float64)
         norm = float(np.linalg.norm(normal))
         if norm <= 1e-9:
             continue
@@ -459,6 +471,44 @@ def contact_wrench_force_closure(contact_points, object_position,
         A_eq=constraints, b_eq=target,
         bounds=(0.0, None), method="highs")
     return bool(result.success)
+
+
+def contact_servo_target(previous, desired, contact_force,
+                         *, target_force=BALL_CONTACT_TARGET_FORCE_N,
+                         max_force=BALL_CONTACT_MAX_FORCE_N,
+                         approach_step=BALL_CONTACT_APPROACH_STEP_RAD,
+                         preload_step=BALL_CONTACT_PRELOAD_STEP_RAD,
+                         backoff_step=BALL_CONTACT_BACKOFF_STEP_RAD):
+    """One bounded step of contact-aware finger closure.
+
+    Before contact the target approaches the operator's requested closure at
+    a finite rate.  With light contact it continues by a smaller preload step;
+    inside the desired force band it holds.  Above the upper bound it backs off
+    instead of driving a high-friction contact farther into the object.
+    """
+    prior = float(previous)
+    wanted = float(desired)
+    force = max(0.0, float(contact_force))
+    direction = (
+        1.0 if wanted > prior + 1e-9
+        else -1.0 if wanted < prior - 1e-9
+        else 0.0)
+    if direction == 0.0:
+        return prior
+    if force <= 0.05:
+        step = max(0.0, float(approach_step))
+    elif force < float(target_force):
+        step = max(0.0, float(preload_step))
+    elif force <= float(max_force):
+        step = 0.0
+    else:
+        excess = min(4.0, (force - float(max_force))
+                     / max(float(max_force), 1e-6))
+        return prior - direction * max(0.0, float(backoff_step)) * (
+            1.0 + excess)
+    if step <= 0.0:
+        return prior
+    return prior + direction * min(step, abs(wanted - prior))
 
 
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
@@ -2366,6 +2416,10 @@ class CameraPolicy:
         self._ball_force_closure = False
         self._ball_finger_holds = {}
         self._ball_finger_held_groups = set()
+        self._ball_finger_servo = {}
+        self._ball_finger_forces = {}
+        self._ball_finger_commands = {}
+        self._ball_finger_servo_frame = -1
         self.cup_velocity_clamp_count = 0
         self.hand_adapter = None
         self.hand_retargeter = None
@@ -3108,6 +3162,17 @@ class CameraPolicy:
                     self, "_ball_force_closure", False)),
                 "ball_finger_held_groups": sorted(
                     getattr(self, "_ball_finger_held_groups", set())),
+                "ball_finger_forces_n": {
+                    name: round(float(value), 4)
+                    for name, value in getattr(
+                        self, "_ball_finger_forces", {}).items()},
+                "ball_finger_servo_targets": {
+                    finger: {
+                        name: round(float(value), 5)
+                        for name, value in state.get(
+                            "targets", {}).items()}
+                    for finger, state in getattr(
+                        self, "_ball_finger_servo", {}).items()},
             }
             self._telemetry_file.write(json.dumps(
                 payload, ensure_ascii=False, separators=(",", ":"),
@@ -3402,6 +3467,11 @@ class CameraPolicy:
         """Apply arm and hand targets with separate motor-force budgets."""
         if self.tracking_started:
             self._update_contact_grip(env)
+        ball_servo_names = {
+            name
+            for state in getattr(
+                self, "_ball_finger_servo", {}).values()
+            for name in state.get("targets", {})}
         for slot, (name, joint) in enumerate(zip(env.action_joint_names,
                                                  env.action_joint_indices)):
             if slot >= len(self.action):
@@ -3411,6 +3481,9 @@ class CameraPolicy:
             # unchanged startup pose firmly until the action gate opens.
             if not self.tracking_started:
                 force = 2000.0
+            elif name in ball_servo_names:
+                force = min(
+                    self.hand_force, BALL_CONTACT_MOTOR_FORCE_N)
             else:
                 force = self.arm_force if name in self.arm_names else self.hand_force
             p.setJointMotorControl2(
@@ -3421,12 +3494,12 @@ class CameraPolicy:
             self._update_grasp_assist(env)
 
     def _update_contact_grip(self, env) -> None:
-        """Stop finger closure after two distinct hand links touch an object.
+        """Apply contact-aware finger compliance without attaching the object.
 
-        This is deliberately not a hand-object constraint: the object remains
-        governed entirely by contact and friction.  It only emulates a compliant
-        hand that stops closing when the surface is reached instead of driving
-        every finger to its kinematic endpoint.
+        The ball task uses a bounded preload servo: shallow contact continues
+        closing by millimetres of joint travel, the desired normal-force band
+        holds, and excessive force backs the target away.  Other object types
+        retain the previous measured-joint contact hold.
         """
         last_pinch = getattr(self, "last_pinch", None) or {}
         finger = last_pinch.get("finger")
@@ -3443,9 +3516,17 @@ class CameraPolicy:
             self._ball_grasp_lift_z = None
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
+            self._ball_finger_servo = {}
+            self._ball_finger_forces = {}
+            self._ball_finger_commands = {}
+            self._ball_finger_servo_frame = -1
             return
+        ball_contact_held = bool(
+            getattr(self, "contact_grip_active", False)
+            and getattr(self, "contact_grip_object", None) == "ball")
         ball_three_finger = bool(
-            getattr(self, "_ball_pinch_active", False)
+            (getattr(self, "_ball_pinch_active", False)
+             or ball_contact_held)
             and env.task.objects.get("ball") is not None)
         if finger == "fist" and not ball_three_finger:
             # An explicit fist must keep closing all four fingers. Contact
@@ -3461,6 +3542,10 @@ class CameraPolicy:
             self._ball_grasp_lift_z = None
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
+            self._ball_finger_servo = {}
+            self._ball_finger_forces = {}
+            self._ball_finger_commands = {}
+            self._ball_finger_servo_frame = -1
             return
         pinching = (ball_three_finger
                     or (finger in ("index", "middle") and strength >= 0.25))
@@ -3482,7 +3567,11 @@ class CameraPolicy:
                     self._ball_grasp_lift_z = None
                     self._ball_finger_holds = {}
                     self._ball_finger_held_groups = set()
-            if self.contact_grip_active:
+                    self._ball_finger_servo = {}
+                    self._ball_finger_forces = {}
+                    self._ball_finger_commands = {}
+                    self._ball_finger_servo_frame = -1
+            if self.contact_grip_active and not ball_three_finger:
                 action = np.array(self.action, dtype=np.float64, copy=True)
                 targets = dict(getattr(
                     self, "_ball_finger_holds", {}) or {})
@@ -3492,7 +3581,7 @@ class CameraPolicy:
                     if slot is not None and slot < action.size:
                         action[slot] = float(value)
                 self.action = action
-            return
+                return
 
         if not pinching or getattr(self, "grasp_constraint", None) is not None:
             return
@@ -3529,10 +3618,39 @@ class CameraPolicy:
             if part in name
         }
         if ball_three_finger:
-            force_groups = set()
+            action = np.array(self.action, dtype=np.float64, copy=True)
+            frame_index = int(getattr(self, "frames", 0))
+            if getattr(self, "_ball_finger_servo_frame", -1) != frame_index:
+                self._ball_finger_commands = {}
+                for name in self.hand_names:
+                    slot = self.names.get(name)
+                    if slot is not None and slot < action.size:
+                        self._ball_finger_commands[name] = float(action[slot])
+                self._ball_finger_servo_frame = frame_index
+
+            servo = dict(getattr(self, "_ball_finger_servo", {}) or {})
+            for finger_name in (
+                    "thumb", "index", "middle", "ring", "pinky"):
+                state = servo.get(finger_name)
+                if state is None:
+                    state = {"targets": {}, "filtered_force_n": 0.0}
+                    for name in self.hand_names:
+                        if finger_name not in name.lower():
+                            continue
+                        slot = self.names.get(name)
+                        if (slot is None
+                                or slot >= len(env.action_joint_indices)):
+                            continue
+                        joint = int(env.action_joint_indices[slot])
+                        state["targets"][name] = float(p.getJointState(
+                            env.robot_id, joint,
+                            physicsClientId=env.client)[0])
+                    servo[finger_name] = state
+
+            force_groups = {}
             for contact in contacts:
                 try:
-                    normal_force = float(contact[9])
+                    normal_force = max(0.0, float(contact[9]))
                 except (IndexError, KeyError, TypeError):
                     normal_force = 0.0
                 if normal_force <= 0.05:
@@ -3548,33 +3666,36 @@ class CameraPolicy:
                 for finger_name in (
                         "thumb", "index", "middle", "ring", "pinky"):
                     if finger_name in link_name:
-                        force_groups.add(finger_name)
-            held_groups = getattr(
-                self, "_ball_finger_held_groups", set())
-            finger_holds = getattr(self, "_ball_finger_holds", {})
-            for finger_name in force_groups:
-                if finger_name in held_groups:
-                    continue
-                for name in self.hand_names:
-                    if finger_name not in name.lower():
-                        continue
+                        force_groups[finger_name] = (
+                            force_groups.get(finger_name, 0.0)
+                            + normal_force)
+
+            for finger_name, state in servo.items():
+                observed = float(force_groups.get(finger_name, 0.0))
+                alpha = BALL_CONTACT_FORCE_FILTER_ALPHA
+                filtered = float(state.get("filtered_force_n", 0.0))
+                filtered = (
+                    (1.0 - alpha) * filtered + alpha * observed
+                    if observed > 0.05 else 0.0)
+                state["filtered_force_n"] = filtered
+                for name, previous in state.get("targets", {}).items():
                     slot = self.names.get(name)
-                    if slot is None or slot >= len(env.action_joint_indices):
+                    if slot is None or slot < 0 or slot >= action.size:
                         continue
-                    joint = int(env.action_joint_indices[slot])
-                    finger_holds[name] = float(p.getJointState(
-                        env.robot_id, joint,
-                        physicsClientId=env.client)[0])
-                held_groups.add(finger_name)
-            self._ball_finger_holds = finger_holds
-            self._ball_finger_held_groups = held_groups
-            if finger_holds:
-                action = np.array(self.action, dtype=np.float64, copy=True)
-                for name, value in finger_holds.items():
-                    slot = self.names.get(name)
-                    if slot is not None and slot < action.size:
-                        action[slot] = float(value)
-                self.action = action
+                    desired = self._ball_finger_commands.get(name, previous)
+                    target = contact_servo_target(
+                        previous, desired, filtered)
+                    state["targets"][name] = float(target)
+                    action[slot] = float(target)
+            self._ball_finger_servo = servo
+            self._ball_finger_forces = {
+                finger_name: float(state.get("filtered_force_n", 0.0))
+                for finger_name, state in servo.items()}
+            self._ball_finger_held_groups = {
+                finger_name for finger_name, force in force_groups.items()
+                if force > 0.05}
+            self.action = action
+
             if (len(links) < 5 or not has_thumb
                     or len(contacted_fingers) < 4
                     or not has_knuckle_side_support(lowered)):
@@ -3589,30 +3710,30 @@ class CameraPolicy:
                 self._ball_force_closure = False
             if not self._ball_force_closure:
                 return
-            # Keep driving all fingers toward the measured enclosure.  Freezing
-            # the measured joints at the first shallow contact left the thumb
-            # yaw and ring flexion several radians short of their targets.
-            self.contact_grip_active = True
-            self.contact_grip_object = str(key)
-            self.contact_grip_targets = {}
-            self.contact_grip_links = list(names)
-            self.contact_grip_count += 1
-            self.contact_grip_open_steps = 0
-            self._grasp_settle_frames = 8
-            try:
-                self._grasp_settle_hand_frame = np.asarray(
-                    self.bridge.hand_frame_target()[self.side],
-                    dtype=np.float64).copy()
-            except (AttributeError, TypeError):
-                self._grasp_settle_hand_frame = None
-            try:
-                self._ball_grasp_lift_z = float(
-                    p.getBasePositionAndOrientation(
-                        body, physicsClientId=env.client)[0][2])
-            except p.error:
-                self._ball_grasp_lift_z = None
-            print("[camera:%s] ball enclosure engaged; fingers keep closing"
-                  % getattr(self, "side", "?"), flush=True)
+            if not getattr(self, "contact_grip_active", False):
+                self.contact_grip_active = True
+                self.contact_grip_object = str(key)
+                self.contact_grip_targets = {}
+                self.contact_grip_links = list(names)
+                self.contact_grip_count += 1
+                self.contact_grip_open_steps = 0
+                self._grasp_settle_frames = 8
+                try:
+                    self._grasp_settle_hand_frame = np.asarray(
+                        self.bridge.hand_frame_target()[self.side],
+                        dtype=np.float64).copy()
+                except (AttributeError, TypeError):
+                    self._grasp_settle_hand_frame = None
+                try:
+                    self._ball_grasp_lift_z = float(
+                        p.getBasePositionAndOrientation(
+                            body, physicsClientId=env.client)[0][2])
+                except p.error:
+                    self._ball_grasp_lift_z = None
+                print(
+                    "[camera:%s] ball enclosure engaged; "
+                    "contact-force preload active"
+                    % getattr(self, "side", "?"), flush=True)
             return
         elif len(links) < 2 or not (has_thumb and has_finger):
             return
@@ -4079,6 +4200,12 @@ class DualCameraPolicy:
         if self.right.tracking_started:
             self.right._update_contact_grip(env)
         self.action = self._merged_action()
+        ball_servo_names = {
+            (owner, name)
+            for owner in (self.left, self.right)
+            for state in getattr(
+                owner, "_ball_finger_servo", {}).values()
+            for name in state.get("targets", {})}
         for slot, (name, joint) in enumerate(zip(
                 env.action_joint_names, env.action_joint_indices)):
             if slot >= len(self.action):
@@ -4090,6 +4217,9 @@ class DualCameraPolicy:
                 owner = self.right
             if owner is None or not owner.tracking_started:
                 force = 2000.0
+            elif (owner, name) in ball_servo_names:
+                force = min(
+                    owner.hand_force, BALL_CONTACT_MOTOR_FORCE_N)
             elif name in owner.arm_names:
                 force = owner.arm_force
             else:
@@ -4519,6 +4649,9 @@ def reinforce_hand_object_contacts(
         contactProcessingThreshold=0.0,
         physicsClientId=env.client)
     hand_links = []
+    calibrate_ball_mass = bool(
+        str(getattr(env, "task_name", "")).startswith("ball")
+        and str(getattr(env, "robot_type", "")) == "h1_2")
     for index in range(p.getNumJoints(
             env.robot_id, physicsClientId=env.client)):
         info = p.getJointInfo(
@@ -4537,6 +4670,15 @@ def reinforce_hand_object_contacts(
                 spinningFriction=0.05,
                 contactProcessingThreshold=0.0,
                 physicsClientId=env.client)
+            if calibrate_ball_mass:
+                # H1-2's URDF has no inertial blocks for finger links, so
+                # PyBullet defaults every 10-30 g finger segment to 1 kg.
+                # The resulting 12 kg hand produces hundreds of newtons of
+                # contact impulse against a 30 g sphere.  Use a lightweight
+                # physical finger mass for ball contact only.
+                p.changeDynamics(
+                    env.robot_id, link, mass=BALL_HAND_LINK_MASS_KG,
+                    physicsClientId=env.client)
             hand_links.append(link)
         except p.error:
             continue
@@ -4570,6 +4712,9 @@ def reinforce_hand_object_contacts(
                "hand_link_indices": [int(link) for link in hand_links],
                "hand_collision_margin_m": HAND_COLLISION_MARGIN_M,
                "hand_ccd_radius_m": HAND_CCD_RADIUS_M,
+               "hand_link_mass_kg": (
+                   BALL_HAND_LINK_MASS_KG
+                   if calibrate_ball_mass else None),
                "lateral_friction": friction,
                "objects": objects}
     if hand_links or objects:
