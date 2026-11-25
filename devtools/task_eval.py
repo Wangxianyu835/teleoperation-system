@@ -2242,6 +2242,9 @@ class CameraPolicy:
         self.sphere_cage_center_local = None
         self.sphere_cage_gap_m = 0.12
         self._sphere_cage_active = False
+        self.ball_pinch_pose = None
+        self.ball_pinch_center_local = None
+        self._ball_pinch_active = False
         self.pinch_correction_alpha = 0.0
         self.pinch_correction_frames = 0
         self.open_guard_alpha = 0.0
@@ -2289,7 +2292,7 @@ class CameraPolicy:
                     from teleoperation.retargeting.hand.pinch_contact import (
                         independent_fist_pose,
                         independent_pinch_pose,
-                        independent_sphere_cage_pose,
+                        pinch_pose_center,
                     )
 
                     # Dex optimizes every fingertip jointly.  These cached
@@ -2312,13 +2315,14 @@ class CameraPolicy:
                     if (task_name in ("balltrashcan", "ballmug", "ballbimanual")
                             and env.robot_type == "h1_2"
                             and self.side == "right"):
-                        self.sphere_cage_pose, cage_center = (
-                            independent_sphere_cage_pose(
-                                self.native_hand_spec, 0.03))
-                        self.sphere_cage_center_local = np.asarray(
-                            cage_center, dtype=np.float64)
-                        self.sphere_cage_gap_m = sphere_cage_distance_limit(
-                            cage_center)
+                        self.ball_pinch_pose = independent_pinch_pose(
+                            self.native_hand_spec, "index",
+                            tolerance_m=0.008, target_gap_m=0.08)
+                        self.ball_pinch_center_local = np.asarray(
+                            pinch_pose_center(
+                                self.native_hand_spec,
+                                self.ball_pinch_pose, "index"),
+                            dtype=np.float64)
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
                 self.hand_retargeter, self.hand_backend_name, self.hand_backend_note = \
@@ -2543,6 +2547,9 @@ class CameraPolicy:
         sphere_cage_triggered = False
         sphere_ball_gap_m = None
         self._sphere_cage_active = False
+        ball_pinch_triggered = False
+        ball_pinch_gap_m = None
+        self._ball_pinch_active = False
         previous_grasp_hold = int(getattr(
             self, "_grasp_intent_hold_frames", 0))
         if self.hand_backend_name == "dex":
@@ -2599,7 +2606,7 @@ class CameraPolicy:
                 pinch[0] in ("fist", "index", "middle")
                 and max(float(pinch[1]), float(raw_closure or 0.0)) >= 0.35)
             if ((grasp_near_candidate or previous_grasp_hold > 0)
-                    and getattr(self, "sphere_cage_pose", None) is not None):
+                    and getattr(self, "ball_pinch_pose", None) is not None):
                 try:
                     ball = self.env.task.objects.get("ball")
                     hand_state = p.getLinkState(
@@ -2608,32 +2615,26 @@ class CameraPolicy:
                         physicsClientId=self.env.client)
                     ball_position = p.getBasePositionAndOrientation(
                         ball, physicsClientId=self.env.client)[0]
-                    cage_center_local = getattr(
-                        self, "sphere_cage_center_local", None)
-                    if cage_center_local is None:
-                        reference_position = np.asarray(
-                            hand_state[4], dtype=np.float64)
-                    else:
-                        reference_position, _ = p.multiplyTransforms(
-                            hand_state[4], hand_state[5],
-                            cage_center_local, [0.0, 0.0, 0.0, 1.0],
-                            physicsClientId=self.env.client)
-                        reference_position = np.asarray(
-                            reference_position, dtype=np.float64)
-                    sphere_ball_gap_m = float(np.linalg.norm(
+                    reference_position, _ = p.multiplyTransforms(
+                        hand_state[4], hand_state[5],
+                        self.ball_pinch_center_local,
+                        [0.0, 0.0, 0.0, 1.0],
+                        physicsClientId=self.env.client)
+                    reference_position = np.asarray(
+                        reference_position, dtype=np.float64)
+                    ball_pinch_gap_m = float(np.linalg.norm(
                         reference_position
                         - np.asarray(ball_position, dtype=np.float64)))
-                    sphere_near = sphere_ball_gap_m <= float(
-                            getattr(self, "sphere_cage_gap_m", 0.12))
                 except (AttributeError, TypeError, p.error):
-                    sphere_near = False
+                    ball_pinch_gap_m = None
             if ((grasp_near_candidate or previous_grasp_hold > 0)
-                    and getattr(self, "sphere_cage_pose", None) is not None
-                    and sphere_near):
-                correction_gesture = "fist"
-                correction_pose = self.sphere_cage_pose
-                sphere_cage_triggered = True
-                self._sphere_cage_active = True
+                    and getattr(self, "ball_pinch_pose", None) is not None
+                    and ball_pinch_gap_m is not None
+                    and ball_pinch_gap_m <= 0.18):
+                correction_gesture = "index"
+                correction_pose = self.ball_pinch_pose
+                ball_pinch_triggered = True
+                self._ball_pinch_active = True
                 self._grasp_intent_hold_frames = 24
             else:
                 self._grasp_intent_hold_frames = max(
@@ -2765,6 +2766,10 @@ class CameraPolicy:
                 or self._hand_motion_gate.motion is None
                 else round(float(self._hand_motion_gate.motion), 5)),
             "sphere_cage_triggered": bool(sphere_cage_triggered),
+            "ball_pinch_triggered": bool(ball_pinch_triggered),
+            "ball_pinch_gap_mm": (
+                None if ball_pinch_gap_m is None
+                else round(float(ball_pinch_gap_m) * 1000.0, 2)),
             "sphere_ball_gap_mm": (
                 None if sphere_ball_gap_m is None
                 else round(float(sphere_ball_gap_m) * 1000.0, 2)),
@@ -3066,8 +3071,8 @@ class CameraPolicy:
         if table_guarded:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)
         grasp_alignment_m = 0.0
-        if (getattr(self, "_sphere_cage_active", False)
-                and getattr(self, "sphere_cage_center_local", None) is not None):
+        if (getattr(self, "_ball_pinch_active", False)
+                and getattr(self, "ball_pinch_center_local", None) is not None):
             try:
                 ball = self.env.task.objects.get("ball")
                 hand_state = p.getLinkState(
@@ -3079,7 +3084,7 @@ class CameraPolicy:
                     dtype=np.float64)
                 local_offset, _ = p.multiplyTransforms(
                     [0.0, 0.0, 0.0], hand_state[5],
-                    self.sphere_cage_center_local, [0.0, 0.0, 0.0, 1.0],
+                    self.ball_pinch_center_local, [0.0, 0.0, 0.0, 1.0],
                     physicsClientId=self.env.client)
                 desired_hand = ball_position - np.asarray(
                     local_offset, dtype=np.float64)

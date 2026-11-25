@@ -1552,3 +1552,32 @@ frame 460+:   手势切到 image index，接触全部丢失
 ```text
 CameraHandPolicyTests + NativeHandPinchSignalTests: 42 passed
 ```
+
+### 2026-11-25 两点捏合取代三指包络
+
+现场确认 H1-2 三指包络无法封住 60 mm 球，掌心侧仍会漏球。重新测试缩小后的
+`3 mm` 碰撞壳、逐物理步接触修正和不同指间目标间距：
+
+```text
+55-75 mm：接触很快丢失，球掉落
+80 mm：720 步全程接触，至少 2 个接触点，
+       漂移 42.5 mm，优于三指 cage 的 46.7 mm
+```
+
+球桶任务因此改为拇指—食指两点对夹：
+
+- 目标指间距 `80 mm`，为球保留直径而不是把两指尖捏到相碰；
+- 球心取两指尖中点；
+- 球在掌心附近且出现明确 fist/index/middle 意图时选择该捏合位形；
+- 掌心对准每帧最多修正 `25 mm`；
+- 抓取意图保持 24 帧，不因图像空间短暂误分类撤销；
+- 不创建手—球约束，球仍完全由物理接触和摩擦带动。
+
+遥测新增 `ball_pinch_triggered` 和 `ball_pinch_gap_mm`，可直接检查是否进入
+两点捏合以及当前球心偏差。
+
+验证：
+
+```text
+normalized Dex + Camera policy + ball scene: 40 passed
+```
