@@ -614,6 +614,27 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(
             ("index", 0), EVAL.hold_fist_gesture("index", 0.19, 4))
 
+    def test_occluded_fist_at_palm_centre_still_requests_grasp(self):
+        self.assertTrue(EVAL.grasp_intent_from_hand(None, 0.0, 0.65))
+        self.assertFalse(EVAL.grasp_intent_from_hand(None, 0.0, 0.10))
+        self.assertTrue(EVAL.grasp_intent_from_hand("fist", 0.8, 0.2))
+        self.assertTrue(EVAL.explicit_open_requested(None, 0.05))
+        self.assertFalse(EVAL.explicit_open_requested(None, 0.40))
+        self.assertFalse(EVAL.explicit_open_requested("fist", 0.05))
+
+    def test_open_hand_releases_contact_grip_without_waiting(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.last_pinch = {"finger": "fist", "strength": 1.0}
+        policy.last_hand = {"grasp_release_requested": True}
+        policy.contact_grip_active = True
+        policy.contact_grip_object = "ball"
+        policy.contact_grip_targets = {"R_index_proximal_joint": 0.4}
+        policy.contact_grip_links = ["R_thumb_distal", "R_index_intermediate"]
+        policy.contact_grip_open_steps = 0
+        policy._update_contact_grip(object())
+        self.assertFalse(policy.contact_grip_active)
+        self.assertEqual({}, policy.contact_grip_targets)
+
     def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
         half = EVAL.fist_target_strength(0.50, 0.30)
         strong = EVAL.fist_target_strength(0.90, 0.30)
@@ -1474,6 +1495,81 @@ class SceneLayerTests(unittest.TestCase):
                 physicsClientId=env.client)
             links = {int(contact[3]) for contact in contacts}
             self.assertGreaterEqual(len(links), 2, contacts)
+        finally:
+            env.close()
+
+    def test_measured_ball_cage_pose_contacts_all_five_fingers(self):
+        from teleoperation.simulation.environment import SimulationEnv
+        from teleoperation.robots.hand_spec import load_hand_spec
+        from teleoperation.simulation.hand_mount import find_hand_base_link
+
+        spec = load_hand_spec("h1_2", "right")
+        pose = np.asarray(EVAL.MEASURED_BALL_CAGE_POSE, dtype=np.float64)
+        local_center = np.asarray(
+            EVAL.MEASURED_BALL_CAGE_CENTER, dtype=np.float64)
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="balltrashcan", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            EVAL.p.setGravity(0, 0, 0, physicsClientId=env.client)
+            ball = env.task.objects["ball"]
+            table = env.task.objects["table"]
+            EVAL.p.setCollisionFilterPair(
+                ball, table, -1, -1, 0, physicsClientId=env.client)
+            for index in range(EVAL.p.getNumJoints(
+                    env.robot_id, physicsClientId=env.client)):
+                name = EVAL.p.getJointInfo(
+                    env.robot_id, index, physicsClientId=env.client)[12]
+                name = name.decode("utf-8", errors="ignore")
+                if name.startswith("L_"):
+                    EVAL.p.setCollisionFilterPair(
+                        env.robot_id, ball, index, -1, 0,
+                        physicsClientId=env.client)
+            for name, value in spec.expand(pose).items():
+                joint = env.robot_loader.all_joints.get(name)
+                if joint is None:
+                    continue
+                EVAL.p.resetJointState(
+                    env.robot_id, joint, float(value),
+                    physicsClientId=env.client)
+                EVAL.p.setJointMotorControl2(
+                    env.robot_id, joint, EVAL.p.POSITION_CONTROL,
+                    targetPosition=float(value), force=250,
+                    physicsClientId=env.client)
+            hand_link, _name = find_hand_base_link(
+                env.robot_id, "h1_2", "right", env.client)
+            hand = EVAL.p.getLinkState(
+                env.robot_id, hand_link, computeForwardKinematics=True,
+                physicsClientId=env.client)
+            center, _orientation = EVAL.p.multiplyTransforms(
+                hand[4], hand[5], local_center, [0, 0, 0, 1],
+                physicsClientId=env.client)
+            EVAL.p.resetBasePositionAndOrientation(
+                ball, center, [0, 0, 0, 1], physicsClientId=env.client)
+            EVAL.p.resetBaseVelocity(
+                ball, [0, 0, 0], [0, 0, 0], physicsClientId=env.client)
+            contacted = set()
+            for _ in range(100):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+                for contact in EVAL.p.getContactPoints(
+                        bodyA=env.robot_id, bodyB=ball,
+                        physicsClientId=env.client):
+                    if int(contact[3]) < 0:
+                        continue
+                    link_name = EVAL.p.getJointInfo(
+                        env.robot_id, int(contact[3]),
+                        physicsClientId=env.client)[12]
+                    link_name = link_name.decode(
+                        "utf-8", errors="ignore").lower()
+                    if not link_name.startswith("r_"):
+                        continue
+                    for finger in ("thumb", "index", "middle", "ring", "pinky"):
+                        if finger in link_name:
+                            contacted.add(finger)
+            self.assertEqual(
+                {"thumb", "index", "middle", "ring", "pinky"},
+                contacted)
         finally:
             env.close()
 

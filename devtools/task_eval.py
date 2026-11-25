@@ -84,6 +84,10 @@ ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
 BALL_COLLISION_PADDING_M = 0.003
+MEASURED_BALL_CAGE_POSE = (
+    1.188739, 1.022305, 0.865083, 1.584212, 1.472319, 0.309204)
+MEASURED_BALL_CAGE_CENTER = (
+    -0.050285, -0.134736, -0.004541)
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -332,6 +336,22 @@ def fist_target_strength(pinch_strength, raw_closure):
     if confidence >= 0.70:
         return min(1.0, max(0.80, blended))
     return min(0.82, max(0.0, blended))
+
+
+def grasp_intent_from_hand(pinch_finger, pinch_strength, raw_closure):
+    """Recognize closure even when the ball occludes the gesture classifier."""
+    closure = max(0.0, float(raw_closure or 0.0))
+    strength = max(0.0, float(pinch_strength or 0.0))
+    if pinch_finger in ("fist", "index", "middle"):
+        return max(strength, closure) >= 0.35
+    return pinch_finger is None and closure >= 0.35
+
+
+def explicit_open_requested(pinch_finger, raw_closure):
+    """An observed open hand, not a missing pinch label by itself."""
+    return bool(
+        pinch_finger is None
+        and float(raw_closure or 0.0) <= 0.15)
 
 
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
@@ -2314,13 +2334,14 @@ class CameraPolicy:
                     if (task_name in ("balltrashcan", "ballmug", "ballbimanual")
                             and env.robot_type == "h1_2"
                             and self.side == "right"):
-                        # Five fingers close; thumb/index/middle bear the ball
-                        # while ring/pinky complete the outer enclosure.
+                        # Contact-validated five-finger cage.  The pose and
+                        # palm-local sphere centre were measured by searching
+                        # the H1-2 collision model, not chosen by eye.
                         self.ball_pinch_pose = np.asarray(
-                            [0.35, 1.25, 1.30, 0.80, 0.60, 0.244],
+                            MEASURED_BALL_CAGE_POSE,
                             dtype=np.float64)
                         self.ball_pinch_center_local = np.asarray(
-                            [-0.053, -0.1192, -0.031],
+                            MEASURED_BALL_CAGE_CENTER,
                             dtype=np.float64)
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
@@ -2549,6 +2570,8 @@ class CameraPolicy:
         ball_pinch_triggered = False
         ball_pinch_gap_m = None
         self._ball_pinch_active = False
+        grasp_release_requested = False
+        explicit_open = False
         previous_grasp_hold = int(getattr(
             self, "_grasp_intent_hold_frames", 0))
         if self.hand_backend_name == "dex":
@@ -2599,11 +2622,28 @@ class CameraPolicy:
                     hold_fist_gesture(
                         correction_gesture, hold_closure,
                         getattr(self, "_fist_hold_frames", 0)))
+                explicit_open = explicit_open_requested(
+                    measured_pinch[0], raw_closure)
+                self._open_hand_streak = (
+                    int(getattr(self, "_open_hand_streak", 0)) + 1
+                    if explicit_open else 0)
+                grasp_release_requested = self._open_hand_streak >= 2
+                if grasp_release_requested:
+                    # User intent to open wins over the grasp latch.  Waiting
+                    # for the old long release window made the robot appear
+                    # stuck closed after a failed grasp.
+                    previous_grasp_hold = 0
+                    self._grasp_intent_hold_frames = 0
+                    self._ball_pinch_active = False
+                    self._fist_hold_frames = 0
+                    correction_gesture = None
+                    correction_pose = None
             correction_pose = getattr(
                 self, "pinch_contact_poses", {}).get(correction_gesture)
             grasp_near_candidate = bool(
-                pinch[0] in ("fist", "index", "middle")
-                and max(float(pinch[1]), float(raw_closure or 0.0)) >= 0.35)
+                not grasp_release_requested
+                and grasp_intent_from_hand(
+                    pinch[0], pinch[1], raw_closure))
             if ((grasp_near_candidate or previous_grasp_hold > 0)
                     and getattr(self, "ball_pinch_pose", None) is not None):
                 try:
@@ -2758,6 +2798,10 @@ class CameraPolicy:
                 self, "_fist_target_strength", 0.0)), 3),
             "grasp_intent_hold_frames_remaining": int(getattr(
                 self, "_grasp_intent_hold_frames", 0)),
+            "explicit_open_requested": bool(explicit_open),
+            "grasp_release_requested": bool(grasp_release_requested),
+            "open_hand_streak": int(getattr(
+                self, "_open_hand_streak", 0)),
             "hand_landmark_stationary": bool(
                 getattr(self, "_hand_stationary", False)),
             "hand_landmark_motion": (
@@ -3231,6 +3275,14 @@ class CameraPolicy:
         last_pinch = getattr(self, "last_pinch", None) or {}
         finger = last_pinch.get("finger")
         strength = float(last_pinch.get("strength") or 0.0)
+        if (getattr(self, "last_hand", None) or {}).get(
+                "grasp_release_requested", False):
+            self.contact_grip_active = False
+            self.contact_grip_object = None
+            self.contact_grip_targets = {}
+            self.contact_grip_links = []
+            self.contact_grip_open_steps = 0
+            return
         ball_three_finger = bool(
             getattr(self, "_ball_pinch_active", False)
             and env.task.objects.get("ball") is not None)
