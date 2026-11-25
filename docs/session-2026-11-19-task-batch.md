@@ -1525,3 +1525,30 @@ sphere cage: 已触发
 NativeHandPinchSignalTests + CameraHandPolicyTests: 42 passed
 live telemetry: 左右各 347 帧，确认 cage、接触和掌心对准路径
 ```
+
+下一次实时遥测捕获到 cage 后接触正在形成时的失败序列：
+
+```text
+frame 455-456: world fist 0.769-0.815, cage=True,
+               thumb/middle 接触已出现
+frame 457-459: selected fist 仍为 0.769, 但 raw Dex closure 过低,
+               strong_fist 被撤销，cage=False
+frame 460+:   手势切到 image index，接触全部丢失
+```
+
+根因是 fist 保持仍依赖 Dex raw closure：MediaPipe 正确识别拳头时，Dex 因球遮挡
+没有给出足够闭手值，包络被错误撤销。
+
+修正：
+
+- 已确认 fist 不再要求 Dex raw closure 才能维持；
+- fist 置信度 `>=0.80` 时，即使 raw closure 为 0，接触目标也至少为 `0.80`；
+- 球在掌心附近时，任何 fist/index/middle 意图都可触发接触包络；
+- 包络一旦触发锁定 24 个摄像头帧，短暂分类抖动不会撤销；
+- 显式 fist 的保持使用 `max(raw_closure, pinch_strength)`。
+
+验证：
+
+```text
+CameraHandPolicyTests + NativeHandPinchSignalTests: 42 passed
+```

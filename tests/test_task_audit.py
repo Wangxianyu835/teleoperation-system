@@ -574,8 +574,10 @@ class CameraHandPolicyTests(unittest.TestCase):
     def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
         half = EVAL.fist_target_strength(0.50, 0.30)
         strong = EVAL.fist_target_strength(0.90, 0.30)
+        occluded_strong = EVAL.fist_target_strength(0.80, 0.0)
         self.assertLess(half, 0.60)
         self.assertGreaterEqual(strong, 0.88)
+        self.assertGreaterEqual(occluded_strong, 0.80)
 
     def test_hand_targets_stay_open_and_are_rate_limited(self):
         reference = np.zeros(6, dtype=np.float64)

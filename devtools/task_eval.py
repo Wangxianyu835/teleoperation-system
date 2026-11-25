@@ -329,6 +329,8 @@ def fist_target_strength(pinch_strength, raw_closure):
     blended = 0.10 + 0.55 * confidence + 0.35 * closure
     if confidence >= 0.82 and closure >= 0.12:
         return min(1.0, max(0.88, blended))
+    if confidence >= 0.70:
+        return min(1.0, max(0.80, blended))
     return min(0.82, max(0.0, blended))
 
 
@@ -2246,6 +2248,7 @@ class CameraPolicy:
         self._last_correction_gesture = None
         self._fist_hold_frames = 0
         self._fist_target_strength = 0.0
+        self._grasp_intent_hold_frames = 0
         self._stabilized_hand_positions = None
         self._hand_motion_gate = LandmarkStationaryGate(
             threshold=0.040, frames=3)
@@ -2540,6 +2543,8 @@ class CameraPolicy:
         sphere_cage_triggered = False
         sphere_ball_gap_m = None
         self._sphere_cage_active = False
+        previous_grasp_hold = int(getattr(
+            self, "_grasp_intent_hold_frames", 0))
         if self.hand_backend_name == "dex":
             from teleoperation.retargeting.hand.pinch_contact import (
                 normalized_finger_closure,
@@ -2575,22 +2580,25 @@ class CameraPolicy:
                     and selected_finger_closure >= 0.25)
                 strong_fist = (
                     pinch[0] == "fist" and float(pinch[1]) >= 0.45
-                    and raw_closure >= 0.10)
+                    and raw_closure >= 0.0)
                 if strong_fist or (
                         strong_index_pinch and raw_closure >= 0.85):
                     correction_gesture = "fist"
                 elif strong_index_pinch:
                     correction_gesture = pinch[0]
+                hold_closure = max(
+                    float(raw_closure or 0.0),
+                    float(pinch[1]) if pinch[0] == "fist" else 0.0)
                 correction_gesture, self._fist_hold_frames = (
                     hold_fist_gesture(
-                        correction_gesture, raw_closure,
+                        correction_gesture, hold_closure,
                         getattr(self, "_fist_hold_frames", 0)))
             correction_pose = getattr(
                 self, "pinch_contact_poses", {}).get(correction_gesture)
             grasp_near_candidate = bool(
-                correction_gesture in ("fist", "index", "middle")
+                pinch[0] in ("fist", "index", "middle")
                 and max(float(pinch[1]), float(raw_closure or 0.0)) >= 0.35)
-            if (grasp_near_candidate
+            if ((grasp_near_candidate or previous_grasp_hold > 0)
                     and getattr(self, "sphere_cage_pose", None) is not None):
                 try:
                     ball = self.env.task.objects.get("ball")
@@ -2619,13 +2627,17 @@ class CameraPolicy:
                             getattr(self, "sphere_cage_gap_m", 0.12))
                 except (AttributeError, TypeError, p.error):
                     sphere_near = False
-            if (grasp_near_candidate
+            if ((grasp_near_candidate or previous_grasp_hold > 0)
                     and getattr(self, "sphere_cage_pose", None) is not None
                     and sphere_near):
                 correction_gesture = "fist"
                 correction_pose = self.sphere_cage_pose
                 sphere_cage_triggered = True
                 self._sphere_cage_active = True
+                self._grasp_intent_hold_frames = 24
+            else:
+                self._grasp_intent_hold_frames = max(
+                    0, previous_grasp_hold - 1)
             previous_alpha = float(getattr(
                 self, "pinch_correction_alpha", 0.0))
             if correction_gesture == "fist":
@@ -2744,6 +2756,8 @@ class CameraPolicy:
                 getattr(self, "_fist_hold_frames", 0)),
             "fist_target_strength": round(float(getattr(
                 self, "_fist_target_strength", 0.0)), 3),
+            "grasp_intent_hold_frames_remaining": int(getattr(
+                self, "_grasp_intent_hold_frames", 0)),
             "hand_landmark_stationary": bool(
                 getattr(self, "_hand_stationary", False)),
             "hand_landmark_motion": (
