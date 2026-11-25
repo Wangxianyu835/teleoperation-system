@@ -529,6 +529,51 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.contact_wrench_force_closure(
             one_sided, center, moment_scale_m=0.03))
 
+    def test_ball_stops_only_the_finger_that_reaches_contact(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.last_pinch = {"finger": "fist", "strength": 1.0}
+        policy.last_hand = {"valid": True}
+        policy._ball_pinch_active = True
+        policy.grasp_constraint = None
+        policy.contact_grip_active = False
+        policy.contact_grip_object = None
+        policy.contact_grip_targets = {}
+        policy.contact_grip_links = []
+        policy.contact_grip_count = 0
+        policy.contact_grip_open_steps = 0
+        policy._ball_finger_holds = {}
+        policy._ball_finger_held_groups = set()
+        policy._grasp_settle_frames = 0
+        policy._grasp_settle_hand_frame = None
+        policy._ball_grasp_lift_z = None
+        policy.hand_names = [
+            "R_thumb_distal_joint", "R_index_intermediate_joint",
+            "R_middle_intermediate_joint", "R_ring_intermediate_joint",
+            "R_pinky_intermediate_joint"]
+        policy.names = {name: index for index, name in enumerate(policy.hand_names)}
+        policy.action = np.array([0.2, 0.8, 0.8, 0.8, 0.8])
+        env = SimpleNamespace(
+            robot_id=1, client=0, task=SimpleNamespace(objects={"ball": 2}),
+            action_joint_indices=list(range(10, 15)))
+        link_names = {11: b"R_index_intermediate"}
+
+        def joint_info(_body, link, **_kwargs):
+            info = [0] * 13
+            info[12] = link_names[link]
+            return info
+
+        contact = [0] * 11
+        contact[3] = 11
+        contact[9] = 1.0
+        with patch.object(EVAL.p, "getContactPoints",
+                          return_value=[contact]), \
+                patch.object(EVAL.p, "getJointInfo", side_effect=joint_info), \
+                patch.object(EVAL.p, "getJointState", return_value=[0.4]):
+            policy._update_contact_grip(env)
+        self.assertIn("index", policy._ball_finger_held_groups)
+        self.assertEqual(0.4, policy.action[1])
+        self.assertEqual(0.8, policy.action[2])
+
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):
         self.assertFalse(EVAL.camera_objects_frozen("on", True))
         self.assertTrue(EVAL.camera_objects_frozen("on", False))
@@ -665,6 +710,12 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertTrue(EVAL.explicit_open_requested(None, 0.05))
         self.assertFalse(EVAL.explicit_open_requested(None, 0.40))
         self.assertFalse(EVAL.explicit_open_requested("fist", 0.05))
+        self.assertFalse(EVAL.ball_grasp_intent_from_hand(
+            "index", 1.0, 0.23, "image"))
+        self.assertTrue(EVAL.ball_grasp_intent_from_hand(
+            "index", 1.0, 0.40, "image"))
+        self.assertTrue(EVAL.ball_grasp_intent_from_hand(
+            "index", 1.0, 0.10, "world"))
 
     def test_open_hand_releases_contact_grip_without_waiting(self):
         policy = object.__new__(EVAL.CameraPolicy)

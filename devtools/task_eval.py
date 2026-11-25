@@ -352,6 +352,17 @@ def grasp_intent_from_hand(pinch_finger, pinch_strength, raw_closure):
     return pinch_finger is None and closure >= 0.35
 
 
+def ball_grasp_intent_from_hand(pinch_finger, pinch_strength,
+                                raw_closure, source):
+    """Reject image-only false pinches when the fingers are actually open."""
+    if (source == "image"
+            and pinch_finger in ("index", "middle")
+            and float(raw_closure or 0.0) < 0.30):
+        return False
+    return grasp_intent_from_hand(
+        pinch_finger, pinch_strength, raw_closure)
+
+
 def explicit_open_requested(pinch_finger, raw_closure):
     """An observed open hand, not a missing pinch label by itself."""
     return bool(
@@ -2353,6 +2364,8 @@ class CameraPolicy:
         self._grasp_settle_hand_frame = None
         self._ball_grasp_lift_z = None
         self._ball_force_closure = False
+        self._ball_finger_holds = {}
+        self._ball_finger_held_groups = set()
         self.cup_velocity_clamp_count = 0
         self.hand_adapter = None
         self.hand_retargeter = None
@@ -2670,6 +2683,7 @@ class CameraPolicy:
         ball_pinch_triggered = False
         ball_pinch_gap_m = None
         self._ball_pinch_active = False
+        grasp_near_candidate = False
         grasp_release_requested = False
         explicit_open = False
         previous_grasp_hold = int(getattr(
@@ -2742,8 +2756,9 @@ class CameraPolicy:
                 self, "pinch_contact_poses", {}).get(correction_gesture)
             grasp_near_candidate = bool(
                 not grasp_release_requested
-                and grasp_intent_from_hand(
-                    pinch[0], pinch[1], raw_closure))
+                and ball_grasp_intent_from_hand(
+                    pinch[0], pinch[1], raw_closure,
+                    raw_details["source"]))
             if ((grasp_near_candidate or previous_grasp_hold > 0)
                     and getattr(self, "ball_pinch_pose", None) is not None):
                 try:
@@ -2910,6 +2925,7 @@ class CameraPolicy:
                 else round(float(self._hand_motion_gate.motion), 5)),
             "sphere_cage_triggered": bool(sphere_cage_triggered),
             "ball_pinch_triggered": bool(ball_pinch_triggered),
+            "ball_grasp_near_candidate": bool(grasp_near_candidate),
             "ball_pinch_gap_mm": (
                 None if ball_pinch_gap_m is None
                 else round(float(ball_pinch_gap_m) * 1000.0, 2)),
@@ -3090,6 +3106,8 @@ class CameraPolicy:
                 "contacts": contacts,
                 "ball_force_closure": bool(getattr(
                     self, "_ball_force_closure", False)),
+                "ball_finger_held_groups": sorted(
+                    getattr(self, "_ball_finger_held_groups", set())),
             }
             self._telemetry_file.write(json.dumps(
                 payload, ensure_ascii=False, separators=(",", ":"),
@@ -3423,6 +3441,8 @@ class CameraPolicy:
             self._grasp_settle_frames = 0
             self._grasp_settle_hand_frame = None
             self._ball_grasp_lift_z = None
+            self._ball_finger_holds = {}
+            self._ball_finger_held_groups = set()
             return
         ball_three_finger = bool(
             getattr(self, "_ball_pinch_active", False)
@@ -3439,6 +3459,8 @@ class CameraPolicy:
             self._grasp_settle_frames = 0
             self._grasp_settle_hand_frame = None
             self._ball_grasp_lift_z = None
+            self._ball_finger_holds = {}
+            self._ball_finger_held_groups = set()
             return
         pinching = (ball_three_finger
                     or (finger in ("index", "middle") and strength >= 0.25))
@@ -3458,9 +3480,14 @@ class CameraPolicy:
                     self._grasp_settle_frames = 0
                     self._grasp_settle_hand_frame = None
                     self._ball_grasp_lift_z = None
+                    self._ball_finger_holds = {}
+                    self._ball_finger_held_groups = set()
             if self.contact_grip_active:
                 action = np.array(self.action, dtype=np.float64, copy=True)
-                for name, value in self.contact_grip_targets.items():
+                targets = dict(getattr(
+                    self, "_ball_finger_holds", {}) or {})
+                targets.update(self.contact_grip_targets)
+                for name, value in targets.items():
                     slot = self.names.get(name)
                     if slot is not None and slot < action.size:
                         action[slot] = float(value)
@@ -3502,6 +3529,52 @@ class CameraPolicy:
             if part in name
         }
         if ball_three_finger:
+            force_groups = set()
+            for contact in contacts:
+                try:
+                    normal_force = float(contact[9])
+                except (IndexError, KeyError, TypeError):
+                    normal_force = 0.0
+                if normal_force <= 0.05:
+                    continue
+                link = int(contact[3])
+                if link < 0:
+                    continue
+                link_name = p.getJointInfo(
+                    env.robot_id, link,
+                    physicsClientId=env.client)[12]
+                link_name = link_name.decode(
+                    "utf-8", errors="ignore").lower()
+                for finger_name in (
+                        "thumb", "index", "middle", "ring", "pinky"):
+                    if finger_name in link_name:
+                        force_groups.add(finger_name)
+            held_groups = getattr(
+                self, "_ball_finger_held_groups", set())
+            finger_holds = getattr(self, "_ball_finger_holds", {})
+            for finger_name in force_groups:
+                if finger_name in held_groups:
+                    continue
+                for name in self.hand_names:
+                    if finger_name not in name.lower():
+                        continue
+                    slot = self.names.get(name)
+                    if slot is None or slot >= len(env.action_joint_indices):
+                        continue
+                    joint = int(env.action_joint_indices[slot])
+                    finger_holds[name] = float(p.getJointState(
+                        env.robot_id, joint,
+                        physicsClientId=env.client)[0])
+                held_groups.add(finger_name)
+            self._ball_finger_holds = finger_holds
+            self._ball_finger_held_groups = held_groups
+            if finger_holds:
+                action = np.array(self.action, dtype=np.float64, copy=True)
+                for name, value in finger_holds.items():
+                    slot = self.names.get(name)
+                    if slot is not None and slot < action.size:
+                        action[slot] = float(value)
+                self.action = action
             if (len(links) < 5 or not has_thumb
                     or len(contacted_fingers) < 4
                     or not has_knuckle_side_support(lowered)):
