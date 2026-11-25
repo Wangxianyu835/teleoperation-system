@@ -301,6 +301,11 @@ def sphere_cage_distance_limit(center, clearance_m=0.05):
         0.0, float(clearance_m))
 
 
+def ball_alignment_active(hand_valid, pinch_active, center_local):
+    """Only chase the ball while the current camera frame has a valid hand."""
+    return bool(hand_valid and pinch_active and center_local is not None)
+
+
 def hold_fist_gesture(gesture, raw_closure, remaining, hold_frames=8,
                       min_closure=0.20):
     """Bridge brief classification dropouts while an actual fist remains closed."""
@@ -3062,7 +3067,12 @@ class CameraPolicy:
         arm_target_held = bool(
             getattr(target, "held", False)
             or not getattr(target, "valid", True))
-        if ((self._arm_stationary or arm_target_held)
+        grasp_alignment_enabled = ball_alignment_active(
+            bool(self.last_hand.get("valid")),
+            getattr(self, "_ball_pinch_active", False),
+            getattr(self, "ball_pinch_center_local", None))
+        if ((self._arm_stationary or arm_target_held
+                or grasp_alignment_enabled)
                 and self.last_commanded_target is not None):
             # The bridge reports a diagnostic position for invalid/held frames,
             # but that position can retain partial mapping state and drift far
@@ -3077,8 +3087,7 @@ class CameraPolicy:
         if table_guarded:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)
         grasp_alignment_m = 0.0
-        if (getattr(self, "_ball_pinch_active", False)
-                and getattr(self, "ball_pinch_center_local", None) is not None):
+        if grasp_alignment_enabled:
             try:
                 ball = self.env.task.objects.get("ball")
                 hand_state = p.getLinkState(
@@ -3310,10 +3319,18 @@ class CameraPolicy:
                          if isinstance(raw, bytes) else str(raw))
         lowered = [name.lower() for name in names]
         has_thumb = any("thumb" in name for name in lowered)
-        has_finger = any(any(part in name for part in
-                             ("index", "middle", "ring", "pinky"))
-                         for name in lowered)
-        if len(links) < 2 or not (has_thumb and has_finger):
+        contacted_fingers = {
+            part
+            for name in lowered
+            for part in ("index", "middle", "ring", "pinky")
+            if part in name
+        }
+        required_links = 3 if ball_contact_grip else 2
+        enough_fingers = (
+            len(contacted_fingers) >= 2
+            if ball_contact_grip else bool(contacted_fingers))
+        if (len(links) < required_links
+                or not (has_thumb and enough_fingers)):
             return
 
         targets = {}
