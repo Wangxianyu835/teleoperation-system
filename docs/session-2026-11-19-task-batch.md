@@ -1711,3 +1711,21 @@ py_compile(task_eval.py, test_task_audit.py): OK
 完整 `unittest discover` 运行 576 项时有 31 项错误，均发生在同一进程重复初始化
 Torch、或历史测试引用已移动的 `hand.predictor`；这些错误不来自本轮修改，
 本轮改动范围由上述 69 项任务审计测试完整覆盖。
+
+### 2026-11-25 接触保持修复后复测
+
+修复后再次启动 `balltrashcan` 交互窗口，运行上限 240 秒。实际报告：
+
+```text
+camera frames: 2692
+left valid hand frames: 0
+right valid hand frames: 0
+ball: [0.362, -0.180, 1.147]（未移动）
+robot-object contacts: 0
+success: false
+```
+
+摄像头窗口当时正对空墙，操作者没有进入画面，左右手始终为 `L=0 R=0`；
+校准没有完成，机器人因此一直停在启动保持位。这一轮只验证了“无输入时手臂不会
+被错误目标带走”，不能用于评价新的接触保持效果。接触保持修复本身已由 69 项
+任务审计测试覆盖。
