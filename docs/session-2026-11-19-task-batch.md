@@ -1501,3 +1501,27 @@ object-aware pinch + CameraHandPolicyTests: 38 passed
 首次现场遥测只记录到第 1 帧，原因是后续帧的 `last_hand/arm_info` 含有 NumPy
 标量，`json.dumps` 抛出的 `TypeError` 被静默捕获。现在遥测使用 NumPy
 scalar/array 的 JSON 转换器。2 秒离线回放验证左右手各写入 `40` 帧，不再丢帧。
+
+修复后的现场遥测（右侧 318-347 帧）找到了抓球失败的直接原因：
+
+```text
+world fist: 0.78-0.82（连续稳定）
+image: 拇指—食指 pinch 1.0
+world-fist-over-image-pinch: 正确选择 fist
+sphere cage: 已触发
+掌心对准: 每帧 25 mm
+```
+
+但“手静止且此前不是 fist 时抑制 <0.90 突发 fist”的规则把你的真实握拳连续
+压掉，cage 只保持数帧后退回 open/index，手指闭合值停在约 0.18。
+
+现在删除该错误抑制，只保留连续 4 帧确认（强 fist 2 帧），并把 world fist
+覆盖图像假捏合的门槛从 `0.75` 降到 `0.70`。这样在球遮挡食指时，world 四指
+卷曲仍能连续保持抓取包络。
+
+验证：
+
+```text
+NativeHandPinchSignalTests + CameraHandPolicyTests: 42 passed
+live telemetry: 左右各 347 帧，确认 cage、接触和掌心对准路径
+```

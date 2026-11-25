@@ -2515,11 +2515,7 @@ class CameraPolicy:
             self._raw_fist_streak = int(getattr(
                 self, "_raw_fist_streak", 0)) + 1
             required = 2 if float(raw_pinch[1]) >= 0.85 else 4
-            previous_finger = (getattr(self, "last_pinch", None) or {}).get("finger")
-            if (self._hand_stationary and previous_finger != "fist"
-                    and float(raw_pinch[1]) < 0.90):
-                suppressed_fist = True
-            elif self._raw_fist_streak < required:
+            if self._raw_fist_streak < required:
                 suppressed_fist = True
         else:
             self._raw_fist_streak = 0
