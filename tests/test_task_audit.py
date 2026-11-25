@@ -652,6 +652,18 @@ class CameraHandPolicyTests(unittest.TestCase):
         np.testing.assert_allclose(inside, [0.3, 0.0, 1.102])
         self.assertFalse(changed)
 
+    def test_pinky_knuckle_not_fingertip_is_required_as_side_wall(self):
+        self.assertTrue(EVAL.has_knuckle_side_support([
+            "R_thumb_distal", "R_index_intermediate",
+            "R_middle_intermediate", "R_ring_intermediate",
+            "R_pinky_proximal"]))
+        self.assertTrue(EVAL.has_knuckle_side_support([
+            "R_pinky_intermediate"]))
+        self.assertFalse(EVAL.has_knuckle_side_support([
+            "R_pinky_distal"]))
+        self.assertFalse(EVAL.has_knuckle_side_support([
+            "R_ring_tip"]))
+
     def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
         half = EVAL.fist_target_strength(0.50, 0.30)
         strong = EVAL.fist_target_strength(0.90, 0.30)

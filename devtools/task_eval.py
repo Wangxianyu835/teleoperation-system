@@ -368,6 +368,16 @@ def limit_pose_step(current, desired, max_step):
     return previous + offset * (limit / distance), True
 
 
+def has_knuckle_side_support(link_names):
+    """Require a ring/pinky proximal or middle joint to close the side wall."""
+    lowered = [str(name).lower() for name in link_names]
+    return any(
+        any(finger in name for finger in ("ring", "pinky"))
+        and ("proximal" in name or "intermediate" in name)
+        for name in lowered
+    )
+
+
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
                            reference, *, deadband=0.008, max_step=0.125,
                            open_alpha=0.10, follow_alpha=0.25):
@@ -3418,7 +3428,8 @@ class CameraPolicy:
         }
         if ball_three_finger:
             if (len(links) < 5 or not has_thumb
-                    or len(contacted_fingers) < 4):
+                    or len(contacted_fingers) < 4
+                    or not has_knuckle_side_support(lowered)):
                 return
         elif len(links) < 2 or not (has_thumb and has_finger):
             return
