@@ -88,6 +88,7 @@ MAX_ARM_COMMAND_RECOVERY_M = 0.20
 ARM_LINK_REACH_MARGIN_M = 0.03
 BALL_ALIGN_GAP_M = 0.18
 BALL_CLOSE_GAP_M = 0.06
+BALL_CONTACT_HAND_FORCE_N = 120.0
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -313,6 +314,14 @@ def ball_alignment_active(hand_valid, pinch_active, center_local):
 def ball_grasp_ready(gap_m, close_gap_m=BALL_CLOSE_GAP_M):
     """Return whether the fingers should close after wrist alignment."""
     return bool(gap_m is not None and float(gap_m) <= float(close_gap_m))
+
+
+def contact_limited_hand_force(hand_force, ball_contacts):
+    """Keep the hand compliant after it has actually touched the ball."""
+    force = max(0.0, float(hand_force))
+    if int(ball_contacts or 0) > 0:
+        return min(force, BALL_CONTACT_HAND_FORCE_N)
+    return force
 
 
 def recover_arm_command(last_command, actual_position,
@@ -3274,6 +3283,12 @@ class CameraPolicy:
         """Apply arm and hand targets with separate motor-force budgets."""
         if self.tracking_started:
             self._update_contact_grip(env)
+        feedback = getattr(self, "grasp_feedback", None) or {}
+        ball_contacts = (
+            int(feedback.get("contacts", 0))
+            if feedback.get("object") == "ball" else 0)
+        hand_force = contact_limited_hand_force(
+            self.hand_force, ball_contacts)
         for slot, (name, joint) in enumerate(zip(env.action_joint_names,
                                                  env.action_joint_indices)):
             if slot >= len(self.action):
@@ -3284,7 +3299,7 @@ class CameraPolicy:
             if not self.tracking_started:
                 force = 2000.0
             else:
-                force = self.arm_force if name in self.arm_names else self.hand_force
+                force = self.arm_force if name in self.arm_names else hand_force
             p.setJointMotorControl2(
                 env.robot_id, int(joint), p.POSITION_CONTROL,
                 targetPosition=float(self.action[slot]), force=force,
@@ -4147,10 +4162,10 @@ def robot_contact_summary(env) -> dict:
 def enable_precise_contact_physics(env) -> dict:
     """Increase contact robustness for fast motorized finger links."""
     p.setPhysicsEngineParameter(
-        numSubSteps=2,
-        numSolverIterations=80,
-        allowedCcdPenetration=1e-5,
-        contactBreakingThreshold=0.02,
+        numSubSteps=4,
+        numSolverIterations=120,
+        allowedCcdPenetration=1e-6,
+        contactBreakingThreshold=0.01,
         physicsClientId=env.client)
     params = p.getPhysicsEngineParameters(physicsClientId=env.client)
     return {
@@ -4192,7 +4207,7 @@ def stabilize_sphere_hand_contact(env, key="ball") -> float:
     if norm <= 1e-9:
         return 0.0
     direction /= norm
-    correction = min(0.0015, -float(point[8]))
+    correction = min(0.003, -float(point[8]))
     p.resetBasePositionAndOrientation(
         body,
         (np.asarray(ball_position, dtype=np.float64)

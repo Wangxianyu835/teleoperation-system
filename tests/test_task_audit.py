@@ -533,6 +533,12 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.ball_grasp_ready(0.12))
         self.assertTrue(EVAL.ball_grasp_ready(0.05))
         self.assertFalse(EVAL.ball_grasp_ready(None))
+        self.assertEqual(
+            120.0, EVAL.contact_limited_hand_force(250.0, 2))
+        self.assertEqual(
+            90.0, EVAL.contact_limited_hand_force(90.0, 2))
+        self.assertEqual(
+            250.0, EVAL.contact_limited_hand_force(250.0, 0))
 
     def test_arm_command_recovers_from_a_robot_workspace_excursion(self):
         actual = np.array([0.3, 0.0, 1.1], dtype=np.float64)
