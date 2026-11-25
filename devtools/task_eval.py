@@ -84,11 +84,6 @@ ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
 BALL_COLLISION_PADDING_M = 0.003
-MAX_ARM_COMMAND_RECOVERY_M = 0.20
-ARM_LINK_REACH_MARGIN_M = 0.03
-BALL_ALIGN_GAP_M = 0.18
-BALL_CLOSE_GAP_M = 0.06
-BALL_CONTACT_HAND_FORCE_N = 120.0
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -304,49 +299,6 @@ def sphere_cage_distance_limit(center, clearance_m=0.05):
     """Allowed palm-to-ball distance based on the cage's actual centre."""
     return float(np.linalg.norm(np.asarray(center, dtype=np.float64))) + max(
         0.0, float(clearance_m))
-
-
-def ball_alignment_active(hand_valid, pinch_active, center_local):
-    """Only chase the ball while the current camera frame has a valid hand."""
-    return bool(hand_valid and pinch_active and center_local is not None)
-
-
-def ball_grasp_ready(gap_m, close_gap_m=BALL_CLOSE_GAP_M):
-    """Return whether the fingers should close after wrist alignment."""
-    return bool(gap_m is not None and float(gap_m) <= float(close_gap_m))
-
-
-def contact_limited_hand_force(hand_force, ball_contacts):
-    """Keep the hand compliant after it has actually touched the ball."""
-    force = max(0.0, float(hand_force))
-    if int(ball_contacts or 0) > 0:
-        return min(force, BALL_CONTACT_HAND_FORCE_N)
-    return force
-
-
-def recover_arm_command(last_command, actual_position,
-                        max_gap_m=MAX_ARM_COMMAND_RECOVERY_M):
-    """Discard a saved command that has drifted away from the real wrist."""
-    if last_command is None or actual_position is None:
-        return last_command, False
-    previous = np.asarray(last_command, dtype=np.float64)
-    actual = np.asarray(actual_position, dtype=np.float64)
-    if np.linalg.norm(previous - actual) <= float(max_gap_m):
-        return previous.copy(), False
-    return actual.copy(), True
-
-
-def clamp_arm_target_to_reach(target, shoulder, link_span_m,
-                              margin_m=ARM_LINK_REACH_MARGIN_M):
-    """Keep a wrist target inside the measured two-link arm workspace."""
-    wanted = np.asarray(target, dtype=np.float64)
-    origin = np.asarray(shoulder, dtype=np.float64)
-    limit = max(0.05, float(link_span_m) - max(0.0, float(margin_m)))
-    offset = wanted - origin
-    distance = float(np.linalg.norm(offset))
-    if distance <= limit or distance <= 1e-9:
-        return wanted.copy(), False
-    return origin + offset * (limit / distance), True
 
 
 def hold_fist_gesture(gesture, raw_closure, remaining, hold_frames=8,
@@ -2239,9 +2191,6 @@ class CameraPolicy:
             "wrist": list(self.adapter.to_base(wrist))}}}
         self.arm_anchor_base = np.asarray(
             anchors[env.robot_type][self.side]["shoulder"], dtype=np.float64)
-        self.arm_link_span_m = (
-            links[env.robot_type][self.side]["upper"]
-            + links[env.robot_type][self.side]["fore"])
         self.bridge = RealtimeArmBridge(
             [profile], sides=(self.side,), map_mode=self.arm_map,
             robot_links=links, anchors=anchors,
@@ -2680,19 +2629,12 @@ class CameraPolicy:
             if ((grasp_near_candidate or previous_grasp_hold > 0)
                     and getattr(self, "ball_pinch_pose", None) is not None
                     and ball_pinch_gap_m is not None
-                    and ball_pinch_gap_m <= BALL_ALIGN_GAP_M):
+                    and ball_pinch_gap_m <= 0.18):
+                correction_gesture = "index"
+                correction_pose = self.ball_pinch_pose
+                ball_pinch_triggered = True
                 self._ball_pinch_active = True
-                self._grasp_intent_hold_frames = 50
-                if ball_grasp_ready(ball_pinch_gap_m):
-                    correction_gesture = "index"
-                    correction_pose = self.ball_pinch_pose
-                    ball_pinch_triggered = True
-                else:
-                    # Align the palm under the ball before closing.  Closing
-                    # at the old 180 mm gate drove the fingertips into the
-                    # side of the ball and pushed it away.
-                    correction_gesture = None
-                    correction_pose = None
+                self._grasp_intent_hold_frames = 24
             else:
                 self._grasp_intent_hold_frames = max(
                     0, previous_grasp_hold - 1)
@@ -3117,25 +3059,8 @@ class CameraPolicy:
                                     if self.delayed_physics_object else None))
         start_base = (None if actual_before is None
                       else self.adapter.to_base(actual_before))
-        if self.last_commanded_target is not None and start_base is not None:
-            self.last_commanded_target, arm_target_recovered = (
-                recover_arm_command(self.last_commanded_target, start_base))
-        else:
-            arm_target_recovered = False
-        arm_target_held = bool(
-            getattr(target, "held", False)
-            or not getattr(target, "valid", True))
-        grasp_alignment_enabled = ball_alignment_active(
-            bool(self.last_hand.get("valid")),
-            getattr(self, "_ball_pinch_active", False),
-            getattr(self, "ball_pinch_center_local", None))
-        if ((self._arm_stationary or arm_target_held
-                or grasp_alignment_enabled)
+        if (self._arm_stationary
                 and self.last_commanded_target is not None):
-            # The bridge reports a diagnostic position for invalid/held frames,
-            # but that position can retain partial mapping state and drift far
-            # outside the robot workspace.  The last accepted command is the
-            # only safe arm target until this side provides fresh landmarks.
             wanted = tuple(float(value) for value in self.last_commanded_target)
             target_slew_limited = False
         else:
@@ -3145,7 +3070,8 @@ class CameraPolicy:
         if table_guarded:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)
         grasp_alignment_m = 0.0
-        if grasp_alignment_enabled:
+        if (getattr(self, "_ball_pinch_active", False)
+                and getattr(self, "ball_pinch_center_local", None) is not None):
             try:
                 ball = self.env.task.objects.get("ball")
                 hand_state = p.getLinkState(
@@ -3164,8 +3090,8 @@ class CameraPolicy:
                 delta = desired_hand - np.asarray(
                     hand_state[4], dtype=np.float64)
                 distance = float(np.linalg.norm(delta))
-                if distance > 0.05:
-                    delta *= 0.05 / distance
+                if distance > 0.025:
+                    delta *= 0.025 / distance
                 grasp_alignment_m = float(np.linalg.norm(delta))
                 wanted = tuple(
                     float(value + change)
@@ -3179,11 +3105,6 @@ class CameraPolicy:
             dtype=np.float64)
         shoulder_shift = current_shoulder - self.arm_anchor_base
         wanted = tuple(float(value + shift) for value, shift in zip(wanted, shoulder_shift))
-        wanted_array, arm_reach_clamped = clamp_arm_target_to_reach(
-            wanted, current_shoulder, self.arm_link_span_m)
-        wanted = tuple(float(value) for value in wanted_array)
-        if arm_reach_clamped:
-            self.last_commanded_target = wanted_array.copy()
         elbow = (None if target.elbow is None else
                  tuple(float(value + shift) for value, shift in zip(target.elbow, shoulder_shift)))
         target_world = np.asarray(
@@ -3252,8 +3173,6 @@ class CameraPolicy:
                 float(self.adapter.hand_frame_error_deg(self.side)), 2),
             "shoulder_shift_mm": round(
                 1000.0 * float(np.linalg.norm(shoulder_shift)), 2),
-            "arm_target_recovered": bool(arm_target_recovered),
-            "arm_reach_clamped": bool(arm_reach_clamped),
             "solution_residual_mm": round(solution_residual_mm, 2),
             "unmapped_joints": list(self.unmapped),
         }
@@ -3283,12 +3202,6 @@ class CameraPolicy:
         """Apply arm and hand targets with separate motor-force budgets."""
         if self.tracking_started:
             self._update_contact_grip(env)
-        feedback = getattr(self, "grasp_feedback", None) or {}
-        ball_contacts = (
-            int(feedback.get("contacts", 0))
-            if feedback.get("object") == "ball" else 0)
-        hand_force = contact_limited_hand_force(
-            self.hand_force, ball_contacts)
         for slot, (name, joint) in enumerate(zip(env.action_joint_names,
                                                  env.action_joint_indices)):
             if slot >= len(self.action):
@@ -3299,7 +3212,7 @@ class CameraPolicy:
             if not self.tracking_started:
                 force = 2000.0
             else:
-                force = self.arm_force if name in self.arm_names else hand_force
+                force = self.arm_force if name in self.arm_names else self.hand_force
             p.setJointMotorControl2(
                 env.robot_id, int(joint), p.POSITION_CONTROL,
                 targetPosition=float(self.action[slot]), force=force,
@@ -3318,20 +3231,10 @@ class CameraPolicy:
         last_pinch = getattr(self, "last_pinch", None) or {}
         finger = last_pinch.get("finger")
         strength = float(last_pinch.get("strength") or 0.0)
-        task_objects = getattr(getattr(env, "task", None), "objects", {})
-        ball_grasp_requested = bool(
-            task_objects.get("ball") is not None
-            and finger in ("fist", "index", "middle")
-            and strength >= 0.25)
         ball_three_finger = bool(
             getattr(self, "_ball_pinch_active", False)
-            and task_objects.get("ball") is not None)
-        # Real ball contact is stronger evidence than the coarse palm-to-ball
-        # alignment gate.  A fist may land slightly outside the special-pose
-        # trigger distance, then close against the object; the previous branch
-        # kept driving it into the fingertips and threw the ball out.
-        ball_contact_grip = ball_grasp_requested or ball_three_finger
-        if finger == "fist" and not ball_contact_grip:
+            and env.task.objects.get("ball") is not None)
+        if finger == "fist" and not ball_three_finger:
             # An explicit fist must keep closing all four fingers. Contact
             # stopping is a pinch-compliance aid, not a way to freeze a fist
             # halfway closed against the ball or an obstacle.
@@ -3341,7 +3244,7 @@ class CameraPolicy:
             self.contact_grip_links = []
             self.contact_grip_open_steps = 0
             return
-        pinching = (ball_contact_grip
+        pinching = (ball_three_finger
                     or (finger in ("index", "middle") and strength >= 0.25))
 
         if getattr(self, "contact_grip_active", False):
@@ -3367,7 +3270,7 @@ class CameraPolicy:
 
         if not pinching or getattr(self, "grasp_constraint", None) is not None:
             return
-        key = ("ball" if ball_contact_grip else
+        key = ("ball" if ball_three_finger else
                (getattr(self, "grasp_feedback", None) or {}).get("object"))
         if not key or key == TABLE_KEY:
             return
@@ -3390,23 +3293,15 @@ class CameraPolicy:
                          if isinstance(raw, bytes) else str(raw))
         lowered = [name.lower() for name in names]
         has_thumb = any("thumb" in name for name in lowered)
-        contacted_fingers = {
-            part
-            for name in lowered
-            for part in ("index", "middle", "ring", "pinky")
-            if part in name
-        }
-        required_links = 3 if ball_contact_grip else 2
-        enough_fingers = (
-            len(contacted_fingers) >= 2
-            if ball_contact_grip else bool(contacted_fingers))
-        if (len(links) < required_links
-                or not (has_thumb and enough_fingers)):
+        has_finger = any(any(part in name for part in
+                             ("index", "middle", "ring", "pinky"))
+                         for name in lowered)
+        if len(links) < 2 or not (has_thumb and has_finger):
             return
 
         targets = {}
         for name in self.hand_names:
-            if (ball_contact_grip
+            if (ball_three_finger
                     and not any(finger in name.lower() for finger in
                                 ("thumb", "index", "middle"))):
                 # Ring and little fingers complete the five-finger enclosure

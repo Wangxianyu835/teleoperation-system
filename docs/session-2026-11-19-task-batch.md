@@ -1861,3 +1861,28 @@ hand contacts: 0
 
 PyBullet 的拖动物体操作是 `Ctrl + 鼠标左键`，不是普通左键；右键用于转视角。
 鼠标改变物体后的结果只属于演示，不进入正式成功率。
+
+### 2026-11-25 映射回退，仅保留碰撞修复
+
+现场确认连续几轮对抓取映射的试验改变了原有手/臂操作手感。根据用户要求，
+`devtools/task_eval.py` 与 `tests/test_task_audit.py` 已恢复到
+`15271df` 的操作映射基线：
+
+- 恢复原来的追球距离和抓取意图保持；
+- 恢复原来的手腕跟随与接触冻结条件；
+- 不再强制手臂工作空间限幅；
+- 不再改变手部电机力；
+- 不改动机器人本体名称、URDF、关节映射或 `src/` 下机器人代码。
+
+只保留与机器人—物体穿插相关的物理修复：
+
+```text
+numSubSteps: 2 -> 4
+numSolverIterations: 80 -> 120
+allowedCcdPenetration: 1e-5 -> 1e-6 m
+contactBreakingThreshold: 0.02 -> 0.01 m
+residual sphere separation cap: 1.5 -> 3 mm
+```
+
+小球碰撞壳仍使用已验证的 `3 mm` 外部 padding，没有恢复会导致抓取失败的
+`12 mm` 膨胀碰撞直径。
