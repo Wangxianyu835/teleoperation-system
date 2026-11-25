@@ -2634,7 +2634,7 @@ class CameraPolicy:
                 correction_pose = self.ball_pinch_pose
                 ball_pinch_triggered = True
                 self._ball_pinch_active = True
-                self._grasp_intent_hold_frames = 24
+                self._grasp_intent_hold_frames = 50
             else:
                 self._grasp_intent_hold_frames = max(
                     0, previous_grasp_hold - 1)
@@ -3090,8 +3090,8 @@ class CameraPolicy:
                 delta = desired_hand - np.asarray(
                     hand_state[4], dtype=np.float64)
                 distance = float(np.linalg.norm(delta))
-                if distance > 0.025:
-                    delta *= 0.025 / distance
+                if distance > 0.05:
+                    delta *= 0.05 / distance
                 grasp_alignment_m = float(np.linalg.norm(delta))
                 wanted = tuple(
                     float(value + change)
