@@ -88,6 +88,10 @@ MEASURED_BALL_CAGE_POSE = (
     1.188739, 1.022305, 0.865083, 1.584212, 1.472319, 0.309204)
 MEASURED_BALL_CAGE_CENTER = (
     -0.050285, -0.134736, -0.004541)
+MEASURED_BALL_SUPPORT_CENTER = (
+    -0.030000, -0.040000, 0.010000)
+MEASURED_BALL_SUPPORT_ROLL_DEG = 135.0
+MEASURED_BALL_SUPPORT_ORIENTATION_STEP = 0.15
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -352,6 +356,41 @@ def explicit_open_requested(pinch_finger, raw_closure):
     return bool(
         pinch_finger is None
         and float(raw_closure or 0.0) <= 0.15)
+
+
+def rotation_x_matrix(degrees):
+    """Right-handed rotation about local X."""
+    angle = np.deg2rad(float(degrees))
+    cosine = float(np.cos(angle))
+    sine = float(np.sin(angle))
+    return np.array([
+        [1.0, 0.0, 0.0],
+        [0.0, cosine, -sine],
+        [0.0, sine, cosine],
+    ], dtype=np.float64)
+
+
+def slerp_quaternion(start, end, fraction):
+    """Shortest-path quaternion interpolation without external dependencies."""
+    first = np.asarray(start, dtype=np.float64)
+    second = np.asarray(end, dtype=np.float64)
+    first /= max(float(np.linalg.norm(first)), 1e-12)
+    second /= max(float(np.linalg.norm(second)), 1e-12)
+    dot = float(np.dot(first, second))
+    if dot < 0.0:
+        second = -second
+        dot = -dot
+    dot = float(np.clip(dot, -1.0, 1.0))
+    alpha = float(np.clip(fraction, 0.0, 1.0))
+    if dot > 0.9995:
+        result = first + alpha * (second - first)
+        return result / max(float(np.linalg.norm(result)), 1e-12)
+    theta = float(np.arccos(dot))
+    sine = float(np.sin(theta))
+    return (
+        np.sin((1.0 - alpha) * theta) / sine * first
+        + np.sin(alpha * theta) / sine * second
+    )
 
 
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
@@ -2265,6 +2304,7 @@ class CameraPolicy:
         self.ball_pinch_pose = None
         self.ball_pinch_center_local = None
         self._ball_pinch_active = False
+        self._ball_support_orientation_alpha = 0.0
         self.pinch_correction_alpha = 0.0
         self.pinch_correction_frames = 0
         self.open_guard_alpha = 0.0
@@ -2341,7 +2381,7 @@ class CameraPolicy:
                             MEASURED_BALL_CAGE_POSE,
                             dtype=np.float64)
                         self.ball_pinch_center_local = np.asarray(
-                            MEASURED_BALL_CAGE_CENTER,
+                            MEASURED_BALL_SUPPORT_CENTER,
                             dtype=np.float64)
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
@@ -3157,8 +3197,31 @@ class CameraPolicy:
         orientation_frame = "absolute"
         hand_frame = self.bridge.hand_frame_target()[self.side]
         if self.wrist_pose and hand_frame is not None:
-            orientation = self.adapter.hand_target_orientation(
+            operator_orientation = self.adapter.hand_target_orientation(
                 self.side, hand_frame, source="base")
+            support_alpha = float(getattr(
+                self, "_ball_support_orientation_alpha", 0.0))
+            if (getattr(self, "_ball_pinch_active", False)
+                    and self.side == "right"
+                    and getattr(self, "ball_pinch_pose", None) is not None):
+                support_alpha = min(
+                    1.0, support_alpha
+                    + MEASURED_BALL_SUPPORT_ORIENTATION_STEP)
+            else:
+                support_alpha = max(
+                    0.0, support_alpha
+                    - MEASURED_BALL_SUPPORT_ORIENTATION_STEP)
+            self._ball_support_orientation_alpha = support_alpha
+            if support_alpha > 0.0:
+                support_frame = (
+                    rotation_x_matrix(MEASURED_BALL_SUPPORT_ROLL_DEG)
+                    @ np.asarray(hand_frame, dtype=np.float64))
+                support_orientation = self.adapter.hand_target_orientation(
+                    self.side, support_frame, source="base")
+                orientation = slerp_quaternion(
+                    operator_orientation, support_orientation, support_alpha)
+            else:
+                orientation = operator_orientation
         elif self.wrist_pose:
             orientation = self.bridge.orientation_target()[self.side]
             orientation_frame = "neutral"
@@ -3215,6 +3278,9 @@ class CameraPolicy:
                                   else "wrist_relative"),
             "hand_frame_error_deg": round(
                 float(self.adapter.hand_frame_error_deg(self.side)), 2),
+            "ball_support_orientation_alpha": round(
+                float(getattr(
+                    self, "_ball_support_orientation_alpha", 0.0)), 3),
             "shoulder_shift_mm": round(
                 1000.0 * float(np.linalg.norm(shoulder_shift)), 2),
             "solution_residual_mm": round(solution_residual_mm, 2),
