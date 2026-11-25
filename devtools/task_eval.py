@@ -90,6 +90,7 @@ MEASURED_BALL_CAGE_CENTER = (
     -0.050285, -0.134736, -0.004541)
 BALL_LIFT_SLOW_STEP_M = 0.004
 BALL_LIFT_CLEARANCE_M = 0.030
+BALL_FORCE_CLOSURE_MOMENT_M = 0.030
 HAND_COLLISION_MARGIN_M = 0.006
 HAND_CCD_RADIUS_M = 0.008
 # Distinguishes "read the next frame from the source" from a legitimate empty
@@ -378,6 +379,75 @@ def has_knuckle_side_support(link_names):
         and ("proximal" in name or "intermediate" in name)
         for name in lowered
     )
+
+
+def contact_wrench_force_closure(contact_points, object_position,
+                                 friction_coefficient=2.0,
+                                 moment_scale_m=0.03) -> bool:
+    """Whether contact/friction wrenches can balance an arbitrary external load.
+
+    This is the friction-cone/convex-hull criterion used by recent dexterous
+    grasp datasets: build six boundary directions around each contact normal,
+    convert ``[force, torque]`` to a 6-D wrench, and test whether the non-negative
+    convex cone contains the origin.  It is a diagnostic only; no constraint is
+    added to the hand or object.
+    """
+    wrenches = []
+    center = np.asarray(object_position, dtype=np.float64)
+    moment_scale = max(1e-6, float(moment_scale_m))
+    for contact in contact_points:
+        if len(contact) < 9:
+            continue
+        normal_force = float(contact[9])
+        if normal_force <= 1e-6:
+            continue
+        point = np.asarray(contact[6], dtype=np.float64)
+        normal = np.asarray(contact[7], dtype=np.float64)
+        norm = float(np.linalg.norm(normal))
+        if norm <= 1e-9:
+            continue
+        normal /= norm
+        friction = (
+            float(contact[10])
+            if len(contact) > 10 and float(contact[10]) > 0.0
+            else max(0.0, float(friction_coefficient)))
+        reference = (
+            np.array([0.0, 0.0, 1.0])
+            if abs(float(normal[2])) < 0.9
+            else np.array([1.0, 0.0, 0.0]))
+        tangent = np.cross(normal, reference)
+        tangent /= max(float(np.linalg.norm(tangent)), 1e-12)
+        bitangent = np.cross(normal, tangent)
+        radius = point - center
+        for angle in np.linspace(0.0, 2.0 * np.pi, 6, endpoint=False):
+            force = (
+                normal
+                + friction * (
+                    np.cos(angle) * tangent
+                    + np.sin(angle) * bitangent))
+            force /= max(float(np.linalg.norm(force)), 1e-12)
+            wrench = np.concatenate((
+                force,
+                np.cross(radius, force) / moment_scale))
+            wrenches.append(wrench)
+    if len(wrenches) < 6:
+        return False
+    matrix = np.asarray(wrenches, dtype=np.float64).T
+    if np.linalg.matrix_rank(matrix) < 6:
+        return False
+    try:
+        from scipy.optimize import linprog
+    except ImportError:
+        return False
+    count = matrix.shape[1]
+    constraints = np.vstack((matrix, np.ones((1, count))))
+    target = np.zeros(7, dtype=np.float64)
+    target[-1] = 1.0
+    result = linprog(
+        np.zeros(count, dtype=np.float64),
+        A_eq=constraints, b_eq=target,
+        bounds=(0.0, None), method="highs")
+    return bool(result.success)
 
 
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
@@ -2282,6 +2352,7 @@ class CameraPolicy:
         self._grasp_settle_frames = 0
         self._grasp_settle_hand_frame = None
         self._ball_grasp_lift_z = None
+        self._ball_force_closure = False
         self.cup_velocity_clamp_count = 0
         self.hand_adapter = None
         self.hand_retargeter = None
@@ -3017,6 +3088,8 @@ class CameraPolicy:
                 "arm_info": self.last_info,
                 "ball": ball_data,
                 "contacts": contacts,
+                "ball_force_closure": bool(getattr(
+                    self, "_ball_force_closure", False)),
             }
             self._telemetry_file.write(json.dumps(
                 payload, ensure_ascii=False, separators=(",", ":"),
@@ -3432,6 +3505,16 @@ class CameraPolicy:
             if (len(links) < 5 or not has_thumb
                     or len(contacted_fingers) < 4
                     or not has_knuckle_side_support(lowered)):
+                return
+            try:
+                ball_position = p.getBasePositionAndOrientation(
+                    body, physicsClientId=env.client)[0]
+                self._ball_force_closure = contact_wrench_force_closure(
+                    contacts, ball_position,
+                    moment_scale_m=BALL_FORCE_CLOSURE_MOMENT_M)
+            except p.error:
+                self._ball_force_closure = False
+            if not self._ball_force_closure:
                 return
             # Keep driving all fingers toward the measured enclosure.  Freezing
             # the measured joints at the first shallow contact left the thumb

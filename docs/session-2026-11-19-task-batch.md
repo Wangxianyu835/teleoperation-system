@@ -2038,3 +2038,14 @@ https://arxiv.org/abs/2402.13853
 `collisionMargin=3 mm / CCD=4 mm` 提高到
 `collisionMargin=6 mm / CCD=8 mm`。这只是不可见碰撞壳，不改变 URDF、可见
 几何、关节角或手臂映射。
+
+进一步加入 UniFucGrasp 式力闭合检查。对每个有效正压力接触点：
+
+```text
+摩擦锥半角 = atan(mu)
+六个摩擦锥边方向 -> force
+wrench = [force; ((contact_position - ball_center) x force) / 0.03 m]
+```
+
+随后用线性规划检查这些六维 wrench 的非负凸锥是否包含原点。只有通过力闭合
+检查，五指包络才允许进入腕部稳定和低速抬升；单纯接触点数量不再代表可抓取。

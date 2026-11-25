@@ -483,6 +483,11 @@ class CameraHandPolicyTests(unittest.TestCase):
         with patch.object(EVAL.p, "getContactPoints",
                           return_value=[{3: link} for link in range(10, 15)]), \
                 patch.object(EVAL.p, "getJointInfo", side_effect=joint_info), \
+                patch.object(EVAL, "contact_wrench_force_closure",
+                             return_value=True), \
+                patch.object(
+                    EVAL.p, "getBasePositionAndOrientation",
+                    return_value=([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])), \
                 patch.object(EVAL.p, "getJointState",
                              return_value=[0.6, 0.0, 0.0, 0.0, 0.0]):
             policy._update_contact_grip(env)
@@ -491,6 +496,38 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual({}, policy.contact_grip_targets)
         np.testing.assert_allclose(policy.action, [0.0, 0.0, 0.0, 0.0, 0.2])
         self.assertEqual(8, policy._grasp_settle_frames)
+
+    def test_contact_wrench_requires_opposing_force_directions(self):
+        center = np.zeros(3, dtype=np.float64)
+        directions = (
+            ([0.03, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            ([-0.03, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            ([0.0, 0.03, 0.0], [0.0, -1.0, 0.0]),
+            ([0.0, -0.03, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, 0.0, 0.03], [0.0, 0.0, -1.0]),
+            ([0.0, 0.0, -0.03], [0.0, 0.0, 1.0]),
+        )
+        enclosed = []
+        for point, normal in directions:
+            contact = [0] * 11
+            contact[6] = point
+            contact[7] = normal
+            contact[8] = 0.0
+            contact[9] = 1.0
+            contact[10] = 2.0
+            enclosed.append(contact)
+        self.assertTrue(EVAL.contact_wrench_force_closure(
+            enclosed, center, moment_scale_m=0.03))
+        one_sided = []
+        for point in ([0.0, 0.0, 0.03], [0.02, 0.0, 0.03]):
+            contact = [0] * 11
+            contact[6] = point
+            contact[7] = [0.0, 0.0, -1.0]
+            contact[9] = 1.0
+            contact[10] = 2.0
+            one_sided.append(contact)
+        self.assertFalse(EVAL.contact_wrench_force_closure(
+            one_sided, center, moment_scale_m=0.03))
 
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):
         self.assertFalse(EVAL.camera_objects_frozen("on", True))
