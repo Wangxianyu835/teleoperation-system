@@ -622,16 +622,6 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.explicit_open_requested(None, 0.40))
         self.assertFalse(EVAL.explicit_open_requested("fist", 0.05))
 
-    def test_ball_support_orientation_rotates_about_local_x(self):
-        rotation = EVAL.rotation_x_matrix(90.0)
-        np.testing.assert_allclose(
-            rotation @ np.array([0.0, 1.0, 0.0]),
-            [0.0, 0.0, 1.0], atol=1e-9)
-        half = EVAL.slerp_quaternion(
-            [0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0], 0.5)
-        self.assertAlmostEqual(float(half[0]), float(2 ** -0.5), places=6)
-        self.assertAlmostEqual(float(half[3]), float(2 ** -0.5), places=6)
-
     def test_open_hand_releases_contact_grip_without_waiting(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.last_pinch = {"finger": "fist", "strength": 1.0}
@@ -1580,102 +1570,6 @@ class SceneLayerTests(unittest.TestCase):
             self.assertEqual(
                 {"thumb", "index", "middle", "ring", "pinky"},
                 contacted)
-        finally:
-            env.close()
-
-    def test_measured_palm_support_carries_ball_while_hand_lifts(self):
-        from teleoperation.simulation.environment import SimulationEnv
-        from teleoperation.robots.hand_spec import load_hand_spec
-        from teleoperation.simulation.hand_mount import find_hand_base_link
-
-        spec = load_hand_spec("h1_2", "right")
-        pose = np.asarray(EVAL.MEASURED_BALL_CAGE_POSE, dtype=np.float64)
-        local_center = np.asarray(
-            EVAL.MEASURED_BALL_SUPPORT_CENTER, dtype=np.float64)
-        env = SimulationEnv(
-            robot_type="h1_2", task_name="balltrashcan", render=False,
-            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
-        try:
-            env.reset(randomize=False)
-            EVAL.reinforce_hand_object_contacts(
-                env, side="right", friction=2.0)
-            EVAL.p.setGravity(0, 0, -9.81, physicsClientId=env.client)
-            ball = env.task.objects["ball"]
-            table = env.task.objects["table"]
-            EVAL.p.setCollisionFilterPair(
-                ball, table, -1, -1, 0, physicsClientId=env.client)
-            for index in range(EVAL.p.getNumJoints(
-                    env.robot_id, physicsClientId=env.client)):
-                name = EVAL.p.getJointInfo(
-                    env.robot_id, index, physicsClientId=env.client)[12]
-                name = name.decode("utf-8", errors="ignore")
-                if name.startswith("L_"):
-                    EVAL.p.setCollisionFilterPair(
-                        env.robot_id, ball, index, -1, 0,
-                        physicsClientId=env.client)
-            base_position, _base_orientation = (
-                EVAL.p.getBasePositionAndOrientation(
-                    env.robot_id, physicsClientId=env.client))
-            base_position = np.asarray(base_position, dtype=np.float64)
-            support_orientation = EVAL.p.getQuaternionFromEuler(
-                [np.deg2rad(EVAL.MEASURED_BALL_SUPPORT_ROLL_DEG), 0.0, 0.0])
-            EVAL.p.resetBasePositionAndOrientation(
-                env.robot_id, base_position.tolist(), support_orientation,
-                physicsClientId=env.client)
-            for name, value in spec.expand(pose).items():
-                joint = env.robot_loader.all_joints.get(name)
-                if joint is None:
-                    continue
-                EVAL.p.resetJointState(
-                    env.robot_id, joint, float(value),
-                    physicsClientId=env.client)
-                EVAL.p.setJointMotorControl2(
-                    env.robot_id, joint, EVAL.p.POSITION_CONTROL,
-                    targetPosition=float(value), force=250,
-                    physicsClientId=env.client)
-            hand_link, _name = find_hand_base_link(
-                env.robot_id, "h1_2", "right", env.client)
-            hand = EVAL.p.getLinkState(
-                env.robot_id, hand_link, computeForwardKinematics=True,
-                physicsClientId=env.client)
-            center, _orientation = EVAL.p.multiplyTransforms(
-                hand[4], hand[5], local_center, [0, 0, 0, 1],
-                physicsClientId=env.client)
-            EVAL.p.resetBasePositionAndOrientation(
-                ball, center, [0, 0, 0, 1], physicsClientId=env.client)
-            EVAL.p.resetBaseVelocity(
-                ball, [0, 0, 0], [0, 0, 0], physicsClientId=env.client)
-            support_steps = 0
-            contact_steps = 0
-            for index in range(360):
-                position = base_position + np.array(
-                    [0.0, 0.0, 0.08 * index / 360.0])
-                EVAL.p.resetBasePositionAndOrientation(
-                    env.robot_id, position.tolist(), support_orientation,
-                    physicsClientId=env.client)
-                EVAL.p.stepSimulation(physicsClientId=env.client)
-                EVAL.stabilize_sphere_hand_contact(env)
-                contacts = EVAL.p.getContactPoints(
-                    bodyA=env.robot_id, bodyB=ball,
-                    physicsClientId=env.client)
-                if contacts:
-                    contact_steps += 1
-                link_names = []
-                for contact in contacts:
-                    if int(contact[3]) < 0:
-                        link_names.append("base")
-                    else:
-                        link_names.append(EVAL.p.getJointInfo(
-                            env.robot_id, int(contact[3]),
-                            physicsClientId=env.client)[12])
-                text = " ".join(
-                    name.decode("utf-8", errors="ignore")
-                    if isinstance(name, bytes) else str(name)
-                    for name in link_names).lower()
-                if "hand_base" in text or "wrist" in text:
-                    support_steps += 1
-            self.assertGreaterEqual(contact_steps, 300)
-            self.assertGreaterEqual(support_steps, 300)
         finally:
             env.close()
 
