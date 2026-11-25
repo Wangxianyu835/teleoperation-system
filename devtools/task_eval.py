@@ -2314,9 +2314,10 @@ class CameraPolicy:
                     if (task_name in ("balltrashcan", "ballmug", "ballbimanual")
                             and env.robot_type == "h1_2"
                             and self.side == "right"):
-                        # Strong three-finger closure: thumb + index + middle.
+                        # Five fingers close; thumb/index/middle bear the ball
+                        # while ring/pinky complete the outer enclosure.
                         self.ball_pinch_pose = np.asarray(
-                            [0.35, 1.25, 1.30, 0.0, 0.0, 0.244],
+                            [0.35, 1.25, 1.30, 0.80, 0.60, 0.244],
                             dtype=np.float64)
                         self.ball_pinch_center_local = np.asarray(
                             [-0.053, -0.1192, -0.031],
@@ -3300,6 +3301,12 @@ class CameraPolicy:
 
         targets = {}
         for name in self.hand_names:
+            if (ball_three_finger
+                    and not any(finger in name.lower() for finger in
+                                ("thumb", "index", "middle"))):
+                # Ring and little fingers complete the five-finger enclosure
+                # visually, but do not push against the already contacted ball.
+                continue
             slot = self.names.get(name)
             if slot is None or slot >= len(env.action_joint_indices):
                 continue

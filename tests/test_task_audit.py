@@ -458,12 +458,14 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.contact_grip_count = 0
         policy.contact_grip_open_steps = 0
         policy.grasp_release_confirm_steps = 3
-        policy.hand_names = ["R_thumb_distal_joint", "R_index_intermediate_joint"]
+        policy.hand_names = [
+            "R_thumb_distal_joint", "R_index_intermediate_joint",
+            "R_ring_intermediate_joint"]
         policy.names = {name: index for index, name in enumerate(policy.hand_names)}
-        policy.action = np.zeros(3, dtype=np.float64)
+        policy.action = np.array([0.0, 0.0, 0.2], dtype=np.float64)
         env = SimpleNamespace(
             robot_id=1, client=0, task=SimpleNamespace(objects={"ball": 2}),
-            action_joint_indices=[10, 11])
+            action_joint_indices=[10, 11, 12])
         link_names = {10: b"R_thumb_distal", 11: b"R_index_intermediate"}
 
         def joint_info(_body, link, **_kwargs):
@@ -480,6 +482,8 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertTrue(policy.contact_grip_active)
         self.assertEqual("ball", policy.contact_grip_object)
         self.assertEqual(0.6, policy.action[0])
+        self.assertNotIn("R_ring_intermediate_joint", policy.contact_grip_targets)
+        self.assertEqual(0.2, policy.action[2])
 
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):
         self.assertFalse(EVAL.camera_objects_frozen("on", True))

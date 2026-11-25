@@ -1617,3 +1617,25 @@ thumb pitch         = 0.244 rad
 ```text
 updated three-finger contact hold test: passed
 ```
+
+进一步按“五指包络”要求搜索后，五根手指同时接触 60 mm 球的位形在 H1-2 上
+不稳定。最终采用三点承力 + 五面包围：
+
+```text
+thumb yaw = 0.35
+index     = 1.25
+middle    = 1.30
+ring      = 0.80
+pinky     = 0.60
+thumb pitch = 0.244
+```
+
+接触后只冻结拇指、食指、中指；无名指和小指继续合拢形成外包围，但不参与挤压。
+960 步测试：
+
+```text
+接触帧：958 / 960
+球漂移：17.06 mm
+```
+
+回归测试同时确认无名指不会被写入接触锁定的目标。
