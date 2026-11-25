@@ -49,6 +49,26 @@ class NormalizedDexTests(unittest.TestCase):
         ).detach().numpy()[0]
         self.assertGreater(np.linalg.norm(points[1] - points[2]), 0.005)
 
+    def test_object_aware_pinch_keeps_the_ball_diameter_and_returns_center(self):
+        from teleoperation.retargeting.hand.pinch_contact import (
+            independent_pinch_pose,
+            pinch_pose_center,
+        )
+
+        spec = load_hand_spec('h1_2', 'right')
+        pose = independent_pinch_pose(
+            spec, 'index', target_gap_m=0.09, tolerance_m=0.01)
+        center = pinch_pose_center(spec, pose, 'index')
+        model = DifferentiableHandModel(spec)
+        points = model.positions(
+            torch.tensor(pose[None], dtype=torch.float64),
+            (spec.root_link, spec.tip_frames[0], spec.tip_frames[1]),
+        ).detach().numpy()[0]
+        gap = float(np.linalg.norm(points[1] - points[2]))
+        self.assertAlmostEqual(0.09, gap, delta=0.01)
+        midpoint = 0.5 * (points[1] + points[2])
+        np.testing.assert_allclose(center, midpoint, atol=1e-7)
+
     def test_index_pinch_leaves_other_fingers_at_neutral(self):
         from teleoperation.retargeting.hand.pinch_contact import (
             independent_pinch_pose,

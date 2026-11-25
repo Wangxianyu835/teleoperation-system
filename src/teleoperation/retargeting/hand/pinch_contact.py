@@ -53,7 +53,7 @@ def normalized_joint_closure(spec, positions, finger):
 
 
 def independent_pinch_pose(spec, finger="index", *, steps=350,
-                           tolerance_m=0.001):
+                           tolerance_m=0.001, target_gap_m=0.0):
     """Return bounded independent joints minimizing thumb-to-finger distance.
 
     Dex optimizes all target fingertips together.  On the H1-2 and GR1-T2
@@ -66,7 +66,10 @@ def independent_pinch_pose(spec, finger="index", *, steps=350,
         raise ValueError("Pinch contact finger must be index or middle")
     if not np.isfinite(float(steps)) or int(steps) < 1:
         raise ValueError("Pinch optimization steps must be positive")
-    key = (spec.hand_model, spec.side, spec.spec_hash, finger)
+    target_gap_m = float(target_gap_m)
+    if not np.isfinite(target_gap_m) or target_gap_m < 0.0:
+        raise ValueError("Pinch target gap must be finite and non-negative")
+    key = (spec.hand_model, spec.side, spec.spec_hash, finger, target_gap_m)
     cached = _CACHE.get(key)
     if cached is not None:
         return cached.copy()
@@ -100,22 +103,23 @@ def independent_pinch_pose(spec, finger="index", *, steps=350,
         optimizer.zero_grad()
         positions = low + (torch.tanh(raw) + 1.0) / 2.0 * (high - low)
         tips = model.positions(positions, frames)
-        squared_gap = ((tips[:, 1] - tips[:, 2]) ** 2).sum(dim=-1)
-        squared_gap.sum().backward()
+        gaps = torch.linalg.norm(tips[:, 1] - tips[:, 2], dim=-1)
+        ((gaps - target_gap_m) ** 2).sum().backward()
         optimizer.step()
 
     with torch.no_grad():
         positions = low + (torch.tanh(raw) + 1.0) / 2.0 * (high - low)
         tips = model.positions(positions, frames)
         gaps = torch.linalg.norm(tips[:, 1] - tips[:, 2], dim=-1)
-        best = int(torch.argmin(gaps))
+        best = int(torch.argmin(torch.abs(gaps - target_gap_m)))
         result = positions[best].detach().cpu().numpy()
         gap_m = float(gaps[best])
-    if gap_m > float(tolerance_m):
+    gap_error_m = abs(gap_m - target_gap_m)
+    if gap_error_m > float(tolerance_m):
         raise RuntimeError(
-            "Could not find a %s pinch pose within %.3f mm for %s/%s "
+            "Could not find a %s pinch pose at %.3f mm +/- %.3f mm for %s/%s "
             "(best %.3f mm)" % (
-                finger, float(tolerance_m) * 1000.0,
+                finger, target_gap_m * 1000.0, float(tolerance_m) * 1000.0,
                 spec.hand_model, spec.side, gap_m * 1000.0))
     # The optimizer only constrains the thumb and selected finger.  Keep the
     # other fingers at their neutral targets so an index pinch cannot curl the
@@ -127,6 +131,27 @@ def independent_pinch_pose(spec, finger="index", *, steps=350,
     result.setflags(write=False)
     _CACHE[key] = result
     return result.copy()
+
+
+def pinch_pose_center(spec, positions, finger="index"):
+    """Return the midpoint between thumb/finger tips in the palm frame."""
+    if finger not in _FINGER_TIPS or finger == "thumb":
+        raise ValueError("Pinch center finger must be index or middle")
+    values = np.asarray(positions, dtype=np.float64)
+    if values.shape != (spec.dof,) or not np.isfinite(values).all():
+        raise ValueError("Pinch center requires one finite independent pose")
+    import torch
+    from teleoperation.retargeting.hand.hand_model import (
+        DifferentiableHandModel,
+    )
+
+    model = DifferentiableHandModel(spec)
+    target = _FINGER_TIPS[finger]
+    tips = model.positions(
+        torch.tensor(values[None], dtype=torch.float64),
+        (spec.root_link, spec.tip_frames[0], spec.tip_frames[target]),
+    ).detach().cpu().numpy()[0]
+    return 0.5 * (tips[1] + tips[2])
 
 
 def independent_fist_pose(spec):

@@ -1440,3 +1440,39 @@ test_arm_realtime_bridge (torch preloaded): 192 passed
 ```text
 NativeHandPinchSignalTests + CameraHandPolicyTests: 41 passed
 ```
+
+### 2026-11-25 物体尺寸感知抓取与掌心对准
+
+物理测试确认原“把拇指和食指捏到相碰”的接触目标不适合 60 mm 球：
+
+```text
+40-70 mm 指间目标：球在重力下快速滑落
+90 mm 指间目标：720 步持续接触，但长时漂移仍较大
+```
+
+因此新增物体尺寸感知捏合接口：
+
+- `independent_pinch_pose(..., target_gap_m=...)` 可优化到指定指间距；
+- `pinch_pose_center()` 返回两指尖中点作为球心；
+- 该接口保留为后续盒子/杯子接触规划基础。
+
+球桶任务使用已验证的 H1-2 接触包络作为任务抓取位形，并增加掌心自动对准：
+
+- 显式 fist 且球在掌心附近时，系统计算球心对应的掌心位姿；
+- 机械臂腕目标每摄像头帧最多向该位姿修正 `25 mm`；
+- 只在操作者保持握取意图时生效；
+- 不创建手—球约束，不改变球质量或吸附。
+
+穿透处理同时调整：
+
+- 球的不可见碰撞壳从 `12 mm` 缩回 `3 mm`，避免碰撞直径膨胀到 `84 mm`；
+- 每个物理步检查残余手—球重叠，最多沿分离方向修正 `1.5 mm`；
+- 同步移除朝向手部的违法速度，保持球由真实接触和摩擦驱动。
+
+验证与物理压力测试：
+
+```text
+object-aware pinch + task audit: 38 passed
+3 mm shell + contact correction, 960 steps:
+  contact every step, drift 46.7 mm, visible penetration 0 mm
+```

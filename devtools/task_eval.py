@@ -83,7 +83,7 @@ import audit_tasks as audit  # noqa: E402  量具复用：fresh / poses / set_po
 ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
-BALL_COLLISION_PADDING_M = 0.012
+BALL_COLLISION_PADDING_M = 0.003
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -2220,6 +2220,7 @@ class CameraPolicy:
         self.sphere_cage_pose = None
         self.sphere_cage_center_local = None
         self.sphere_cage_gap_m = 0.12
+        self._sphere_cage_active = False
         self.pinch_correction_alpha = 0.0
         self.pinch_correction_frames = 0
         self.open_guard_alpha = 0.0
@@ -2266,6 +2267,7 @@ class CameraPolicy:
                     from teleoperation.retargeting.hand.pinch_contact import (
                         independent_fist_pose,
                         independent_pinch_pose,
+                        independent_sphere_cage_pose,
                     )
 
                     # Dex optimizes every fingertip jointly.  These cached
@@ -2285,6 +2287,16 @@ class CameraPolicy:
                             continue
                     self.pinch_contact_poses["fist"] = (
                         independent_fist_pose(self.native_hand_spec))
+                    if (task_name in ("balltrashcan", "ballmug", "ballbimanual")
+                            and env.robot_type == "h1_2"
+                            and self.side == "right"):
+                        self.sphere_cage_pose, cage_center = (
+                            independent_sphere_cage_pose(
+                                self.native_hand_spec, 0.03))
+                        self.sphere_cage_center_local = np.asarray(
+                            cage_center, dtype=np.float64)
+                        self.sphere_cage_gap_m = sphere_cage_distance_limit(
+                            cage_center)
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
                 self.hand_retargeter, self.hand_backend_name, self.hand_backend_note = \
@@ -2512,6 +2524,7 @@ class CameraPolicy:
         sphere_near = False
         sphere_cage_triggered = False
         sphere_ball_gap_m = None
+        self._sphere_cage_active = False
         if self.hand_backend_name == "dex":
             from teleoperation.retargeting.hand.pinch_contact import (
                 normalized_finger_closure,
@@ -2588,9 +2601,13 @@ class CameraPolicy:
                             getattr(self, "sphere_cage_gap_m", 0.12))
                 except (AttributeError, TypeError, p.error):
                     sphere_near = False
-            # Explicit fist always means the true four-finger fist.  The old
-            # sphere cage is intentionally not substituted here: it looked like
-            # a thumb/index pinch and did not represent the operator's gesture.
+            if sphere_cage_applies(
+                    correction_gesture,
+                    getattr(self, "sphere_cage_pose", None) is not None,
+                    sphere_near):
+                correction_pose = self.sphere_cage_pose
+                sphere_cage_triggered = True
+                self._sphere_cage_active = True
             previous_alpha = float(getattr(
                 self, "pinch_correction_alpha", 0.0))
             if correction_gesture == "fist":
@@ -2944,6 +2961,37 @@ class CameraPolicy:
         wanted, table_guarded = self._guard_target_above_table(wanted)
         if table_guarded:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)
+        grasp_alignment_m = 0.0
+        if (getattr(self, "_sphere_cage_active", False)
+                and getattr(self, "sphere_cage_center_local", None) is not None):
+            try:
+                ball = self.env.task.objects.get("ball")
+                hand_state = p.getLinkState(
+                    self.env.robot_id, self.grasp_link,
+                    computeForwardKinematics=True,
+                    physicsClientId=self.env.client)
+                ball_position = np.asarray(p.getBasePositionAndOrientation(
+                    ball, physicsClientId=self.env.client)[0],
+                    dtype=np.float64)
+                local_offset, _ = p.multiplyTransforms(
+                    [0.0, 0.0, 0.0], hand_state[5],
+                    self.sphere_cage_center_local, [0.0, 0.0, 0.0, 1.0],
+                    physicsClientId=self.env.client)
+                desired_hand = ball_position - np.asarray(
+                    local_offset, dtype=np.float64)
+                delta = desired_hand - np.asarray(
+                    hand_state[4], dtype=np.float64)
+                distance = float(np.linalg.norm(delta))
+                if distance > 0.025:
+                    delta *= 0.025 / distance
+                grasp_alignment_m = float(np.linalg.norm(delta))
+                wanted = tuple(
+                    float(value + change)
+                    for value, change in zip(wanted, delta))
+                self.last_commanded_target = np.asarray(
+                    wanted, dtype=np.float64)
+            except (AttributeError, TypeError, p.error):
+                grasp_alignment_m = 0.0
         current_shoulder = np.asarray(
             self.adapter.to_base(self.adapter.arm_points(self.side)["upper"]),
             dtype=np.float64)
@@ -3007,6 +3055,7 @@ class CameraPolicy:
             "hand_valid": bool(self.last_hand.get("valid")),
             "table_guard": table_guarded,
             "table_guard_count": self.table_guard_count,
+            "grasp_alignment_mm": round(grasp_alignment_m * 1000.0, 2),
             "target_slew_limited": target_slew_limited,
             "target_slew_limited_frames": self.target_slew_limited,
             "wrist_pose": self.wrist_pose,
@@ -3705,6 +3754,8 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
     success_streak = 0
     success_streak_max = 0
     success_rejected_reason = ""
+    sphere_correction_steps = 0
+    sphere_correction_total_m = 0.0
     before = joint_positions(env)
     t0 = time.time()
     for step in range(int(max_steps)):
@@ -3731,6 +3782,12 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
         p.stepSimulation(physicsClientId=env.client)
         if hasattr(actions, "post_step"):
             actions.post_step(env)
+        if str(getattr(env, "task_name", "")) in (
+                "balltrashcan", "ballmug", "ballbimanual"):
+            correction = stabilize_sphere_hand_contact(env)
+            if correction > 0.0:
+                sphere_correction_steps += 1
+                sphere_correction_total_m += correction
         criterion = bool(env.task.check_success())
         supported, support_reason = task_objects_supported(env)
         if criterion and supported:
@@ -3765,7 +3822,10 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
             "wall_limit_hit": bool(wall_hit),
             "success_hold_steps": max(1, int(success_hold_steps)),
             "success_streak_max_steps": int(success_streak_max),
-            "success_rejected_reason": success_rejected_reason or None}
+            "success_rejected_reason": success_rejected_reason or None,
+            "sphere_contact_correction_steps": sphere_correction_steps,
+            "sphere_contact_correction_total_mm": round(
+                sphere_correction_total_m * 1000.0, 3)}
 
 
 def object_positions(env) -> dict:
@@ -3883,6 +3943,58 @@ def enable_precise_contact_physics(env) -> dict:
         "num_solver_iterations": int(params.get("numSolverIterations", 0)),
         "allowed_ccd_penetration_m": 1e-5,
     }
+
+
+def stabilize_sphere_hand_contact(env, key="ball") -> float:
+    """Separate residual hand/sphere overlap without attaching the object."""
+    body = env.task.objects.get(key)
+    if body is None:
+        return 0.0
+    try:
+        points = p.getClosestPoints(
+            bodyA=env.robot_id, bodyB=body, distance=0.015,
+            physicsClientId=env.client)
+    except p.error:
+        return 0.0
+    penetrating = [
+        point for point in points if float(point[8]) < -1e-5
+    ]
+    if not penetrating:
+        return 0.0
+    point = min(penetrating, key=lambda item: float(item[8]))
+    link = int(point[3])
+    try:
+        ball_position, ball_orientation = p.getBasePositionAndOrientation(
+            body, physicsClientId=env.client)
+        hand_state = p.getLinkState(
+            env.robot_id, link, computeForwardKinematics=True,
+            physicsClientId=env.client)
+    except p.error:
+        return 0.0
+    direction = np.asarray(ball_position, dtype=np.float64) - np.asarray(
+        hand_state[4], dtype=np.float64)
+    norm = float(np.linalg.norm(direction))
+    if norm <= 1e-9:
+        return 0.0
+    direction /= norm
+    correction = min(0.0015, -float(point[8]))
+    p.resetBasePositionAndOrientation(
+        body,
+        (np.asarray(ball_position, dtype=np.float64)
+         + correction * direction).tolist(),
+        ball_orientation, physicsClientId=env.client)
+    velocity, angular = p.getBaseVelocity(
+        body, physicsClientId=env.client)
+    velocity = np.asarray(velocity, dtype=np.float64)
+    inward = float(np.dot(velocity, direction))
+    if inward < 0.0:
+        velocity -= inward * direction
+        p.resetBaseVelocity(
+            body, velocity.tolist(), angular, physicsClientId=env.client)
+    p.changeDynamics(
+        body, -1, activationState=p.ACTIVATION_STATE_WAKE_UP,
+        physicsClientId=env.client)
+    return correction
 
 
 def disable_robot_table_collision(env, key: str = TABLE_KEY,
