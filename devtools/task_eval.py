@@ -84,6 +84,10 @@ ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
 BALL_COLLISION_PADDING_M = 0.003
+MAX_ARM_COMMAND_RECOVERY_M = 0.20
+ARM_LINK_REACH_MARGIN_M = 0.03
+BALL_ALIGN_GAP_M = 0.18
+BALL_CLOSE_GAP_M = 0.06
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -304,6 +308,36 @@ def sphere_cage_distance_limit(center, clearance_m=0.05):
 def ball_alignment_active(hand_valid, pinch_active, center_local):
     """Only chase the ball while the current camera frame has a valid hand."""
     return bool(hand_valid and pinch_active and center_local is not None)
+
+
+def ball_grasp_ready(gap_m, close_gap_m=BALL_CLOSE_GAP_M):
+    """Return whether the fingers should close after wrist alignment."""
+    return bool(gap_m is not None and float(gap_m) <= float(close_gap_m))
+
+
+def recover_arm_command(last_command, actual_position,
+                        max_gap_m=MAX_ARM_COMMAND_RECOVERY_M):
+    """Discard a saved command that has drifted away from the real wrist."""
+    if last_command is None or actual_position is None:
+        return last_command, False
+    previous = np.asarray(last_command, dtype=np.float64)
+    actual = np.asarray(actual_position, dtype=np.float64)
+    if np.linalg.norm(previous - actual) <= float(max_gap_m):
+        return previous.copy(), False
+    return actual.copy(), True
+
+
+def clamp_arm_target_to_reach(target, shoulder, link_span_m,
+                              margin_m=ARM_LINK_REACH_MARGIN_M):
+    """Keep a wrist target inside the measured two-link arm workspace."""
+    wanted = np.asarray(target, dtype=np.float64)
+    origin = np.asarray(shoulder, dtype=np.float64)
+    limit = max(0.05, float(link_span_m) - max(0.0, float(margin_m)))
+    offset = wanted - origin
+    distance = float(np.linalg.norm(offset))
+    if distance <= limit or distance <= 1e-9:
+        return wanted.copy(), False
+    return origin + offset * (limit / distance), True
 
 
 def hold_fist_gesture(gesture, raw_closure, remaining, hold_frames=8,
@@ -2196,6 +2230,9 @@ class CameraPolicy:
             "wrist": list(self.adapter.to_base(wrist))}}}
         self.arm_anchor_base = np.asarray(
             anchors[env.robot_type][self.side]["shoulder"], dtype=np.float64)
+        self.arm_link_span_m = (
+            links[env.robot_type][self.side]["upper"]
+            + links[env.robot_type][self.side]["fore"])
         self.bridge = RealtimeArmBridge(
             [profile], sides=(self.side,), map_mode=self.arm_map,
             robot_links=links, anchors=anchors,
@@ -2634,12 +2671,19 @@ class CameraPolicy:
             if ((grasp_near_candidate or previous_grasp_hold > 0)
                     and getattr(self, "ball_pinch_pose", None) is not None
                     and ball_pinch_gap_m is not None
-                    and ball_pinch_gap_m <= 0.18):
-                correction_gesture = "index"
-                correction_pose = self.ball_pinch_pose
-                ball_pinch_triggered = True
+                    and ball_pinch_gap_m <= BALL_ALIGN_GAP_M):
                 self._ball_pinch_active = True
                 self._grasp_intent_hold_frames = 50
+                if ball_grasp_ready(ball_pinch_gap_m):
+                    correction_gesture = "index"
+                    correction_pose = self.ball_pinch_pose
+                    ball_pinch_triggered = True
+                else:
+                    # Align the palm under the ball before closing.  Closing
+                    # at the old 180 mm gate drove the fingertips into the
+                    # side of the ball and pushed it away.
+                    correction_gesture = None
+                    correction_pose = None
             else:
                 self._grasp_intent_hold_frames = max(
                     0, previous_grasp_hold - 1)
@@ -3064,6 +3108,11 @@ class CameraPolicy:
                                     if self.delayed_physics_object else None))
         start_base = (None if actual_before is None
                       else self.adapter.to_base(actual_before))
+        if self.last_commanded_target is not None and start_base is not None:
+            self.last_commanded_target, arm_target_recovered = (
+                recover_arm_command(self.last_commanded_target, start_base))
+        else:
+            arm_target_recovered = False
         arm_target_held = bool(
             getattr(target, "held", False)
             or not getattr(target, "valid", True))
@@ -3121,6 +3170,11 @@ class CameraPolicy:
             dtype=np.float64)
         shoulder_shift = current_shoulder - self.arm_anchor_base
         wanted = tuple(float(value + shift) for value, shift in zip(wanted, shoulder_shift))
+        wanted_array, arm_reach_clamped = clamp_arm_target_to_reach(
+            wanted, current_shoulder, self.arm_link_span_m)
+        wanted = tuple(float(value) for value in wanted_array)
+        if arm_reach_clamped:
+            self.last_commanded_target = wanted_array.copy()
         elbow = (None if target.elbow is None else
                  tuple(float(value + shift) for value, shift in zip(target.elbow, shoulder_shift)))
         target_world = np.asarray(
@@ -3189,6 +3243,8 @@ class CameraPolicy:
                 float(self.adapter.hand_frame_error_deg(self.side)), 2),
             "shoulder_shift_mm": round(
                 1000.0 * float(np.linalg.norm(shoulder_shift)), 2),
+            "arm_target_recovered": bool(arm_target_recovered),
+            "arm_reach_clamped": bool(arm_reach_clamped),
             "solution_residual_mm": round(solution_residual_mm, 2),
             "unmapped_joints": list(self.unmapped),
         }

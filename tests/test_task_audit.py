@@ -530,6 +530,32 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.ball_alignment_active(False, True, center))
         self.assertFalse(EVAL.ball_alignment_active(True, False, center))
         self.assertFalse(EVAL.ball_alignment_active(True, True, None))
+        self.assertFalse(EVAL.ball_grasp_ready(0.12))
+        self.assertTrue(EVAL.ball_grasp_ready(0.05))
+        self.assertFalse(EVAL.ball_grasp_ready(None))
+
+    def test_arm_command_recovers_from_a_robot_workspace_excursion(self):
+        actual = np.array([0.3, 0.0, 1.1], dtype=np.float64)
+        nearby = np.array([0.35, 0.0, 1.1], dtype=np.float64)
+        drifted = np.array([3.0, 0.5, 1.0], dtype=np.float64)
+        recovered, changed = EVAL.recover_arm_command(nearby, actual)
+        np.testing.assert_allclose(recovered, nearby)
+        self.assertFalse(changed)
+        recovered, changed = EVAL.recover_arm_command(drifted, actual)
+        np.testing.assert_allclose(recovered, actual)
+        self.assertTrue(changed)
+
+    def test_arm_target_is_clamped_to_the_two_link_workspace(self):
+        shoulder = np.array([0.0, 0.0, 0.0], dtype=np.float64)
+        target = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+        clamped, changed = EVAL.clamp_arm_target_to_reach(
+            target, shoulder, 0.50, margin_m=0.05)
+        np.testing.assert_allclose(clamped, [0.45, 0.0, 0.0])
+        self.assertTrue(changed)
+        inside, changed = EVAL.clamp_arm_target_to_reach(
+            [0.2, 0.0, 0.0], shoulder, 0.50, margin_m=0.05)
+        np.testing.assert_allclose(inside, [0.2, 0.0, 0.0])
+        self.assertFalse(changed)
 
     def test_three_finger_ball_grasp_holds_after_thumb_and_two_fingers_touch(self):
         from types import SimpleNamespace
