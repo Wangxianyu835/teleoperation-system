@@ -313,6 +313,15 @@ def hold_fist_gesture(gesture, raw_closure, remaining, hold_frames=8,
     return gesture, 0
 
 
+def telemetry_json_default(value):
+    """Convert NumPy scalars/arrays without dropping later telemetry frames."""
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    return str(value)
+
+
 def fist_target_strength(pinch_strength, raw_closure):
     """Map a detected fist to a proportional target instead of a binary snap."""
     confidence = min(1.0, max(0.0, float(pinch_strength)))
@@ -2923,7 +2932,8 @@ class CameraPolicy:
                 "contacts": contacts,
             }
             self._telemetry_file.write(json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+                payload, ensure_ascii=False, separators=(",", ":"),
+                default=telemetry_json_default) + "\n")
             self._telemetry_file.flush()
         except (AttributeError, TypeError, ValueError, p.error):
             return

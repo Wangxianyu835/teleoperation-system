@@ -599,6 +599,12 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(gate.update(points + [0.03, 0.0, 0.0]))
         self.assertEqual(0, gate.streak)
 
+    def test_telemetry_serializes_numpy_values(self):
+        self.assertEqual(3, EVAL.telemetry_json_default(np.int64(3)))
+        self.assertEqual(
+            [0.5, 1.0],
+            EVAL.telemetry_json_default(np.array([0.5, 1.0])))
+
     def test_sphere_collision_shell_stays_outside_the_visible_ball(self):
         from teleoperation.simulation.environment import SimulationEnv
 

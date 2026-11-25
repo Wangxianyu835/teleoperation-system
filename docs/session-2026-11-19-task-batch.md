@@ -1497,3 +1497,7 @@ object-aware pinch + task audit: 38 passed
 ```text
 object-aware pinch + CameraHandPolicyTests: 38 passed
 ```
+
+首次现场遥测只记录到第 1 帧，原因是后续帧的 `last_hand/arm_info` 含有 NumPy
+标量，`json.dumps` 抛出的 `TypeError` 被静默捕获。现在遥测使用 NumPy
+scalar/array 的 JSON 转换器。2 秒离线回放验证左右手各写入 `40` 帧，不再丢帧。
