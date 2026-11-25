@@ -2022,6 +2022,7 @@ class CameraPolicy:
     def __init__(self, env, side: str = "right", camera_index: int = 0,
                  input_npz: str = None,
                  source=None,
+                 telemetry_path: str = None,
                  substeps: int = CAMERA_SUBSTEPS, calibrate_frames: int = 30,
                  arm_map: str = "posture", hand_model=None, pose_model=None,
                  preview: bool = False, hand_enabled: bool = True,
@@ -2071,6 +2072,15 @@ class CameraPolicy:
         self.owns_source = source is None
         self.substeps = max(1, int(substeps))
         self.input_npz = None if input_npz is None else str(input_npz)
+        self.telemetry_path = None
+        self._telemetry_file = None
+        if telemetry_path:
+            base = Path(telemetry_path)
+            base.parent.mkdir(parents=True, exist_ok=True)
+            self.telemetry_path = base.with_name(
+                "%s_%s%s" % (base.stem, self.side, base.suffix or ".jsonl"))
+            self._telemetry_file = self.telemetry_path.open(
+                "w", encoding="utf-8")
         self.arm_map = str(arm_map)
         self.preview = bool(preview)
         self.hand_enabled = bool(hand_enabled)
@@ -2572,7 +2582,10 @@ class CameraPolicy:
                         getattr(self, "_fist_hold_frames", 0)))
             correction_pose = getattr(
                 self, "pinch_contact_poses", {}).get(correction_gesture)
-            if (correction_gesture == "fist"
+            grasp_near_candidate = bool(
+                correction_gesture in ("fist", "index", "middle")
+                and max(float(pinch[1]), float(raw_closure or 0.0)) >= 0.35)
+            if (grasp_near_candidate
                     and getattr(self, "sphere_cage_pose", None) is not None):
                 try:
                     ball = self.env.task.objects.get("ball")
@@ -2601,10 +2614,10 @@ class CameraPolicy:
                             getattr(self, "sphere_cage_gap_m", 0.12))
                 except (AttributeError, TypeError, p.error):
                     sphere_near = False
-            if sphere_cage_applies(
-                    correction_gesture,
-                    getattr(self, "sphere_cage_pose", None) is not None,
-                    sphere_near):
+            if (grasp_near_candidate
+                    and getattr(self, "sphere_cage_pose", None) is not None
+                    and sphere_near):
+                correction_gesture = "fist"
                 correction_pose = self.sphere_cage_pose
                 sphere_cage_triggered = True
                 self._sphere_cage_active = True
@@ -2845,6 +2858,76 @@ class CameraPolicy:
             self.tracking_started = True
         return self.tracking_started, displacement
 
+    def _write_telemetry_frame(self, raw, upper) -> None:
+        if self._telemetry_file is None:
+            return
+        try:
+            actual_hand = {}
+            for name in self.hand_names:
+                joint = self.env.robot_loader.all_joints.get(name)
+                if joint is not None:
+                    actual_hand[name] = round(float(p.getJointState(
+                        self.env.robot_id, joint,
+                        physicsClientId=self.env.client)[0]), 5)
+            ball = self.env.task.objects.get("ball")
+            ball_data = None
+            contacts = []
+            if ball is not None:
+                position, orientation = p.getBasePositionAndOrientation(
+                    ball, physicsClientId=self.env.client)
+                linear, angular = p.getBaseVelocity(
+                    ball, physicsClientId=self.env.client)
+                ball_data = {
+                    "position": [round(float(value), 6) for value in position],
+                    "orientation": [round(float(value), 6) for value in orientation],
+                    "linear_velocity": [round(float(value), 6) for value in linear],
+                    "angular_velocity": [round(float(value), 6) for value in angular],
+                }
+                for contact in p.getContactPoints(
+                        bodyA=self.env.robot_id, bodyB=ball,
+                        physicsClientId=self.env.client):
+                    link = int(contact[3])
+                    info = p.getJointInfo(
+                        self.env.robot_id, link,
+                        physicsClientId=self.env.client)
+                    link_name = info[12]
+                    if isinstance(link_name, bytes):
+                        link_name = link_name.decode("utf-8", errors="ignore")
+                    contacts.append({
+                        "link": str(link_name),
+                        "distance_m": round(float(contact[8]), 6),
+                        "normal_force_n": round(float(contact[9]), 4),
+                    })
+            hand_state = p.getLinkState(
+                self.env.robot_id, self.grasp_link,
+                computeForwardKinematics=True,
+                physicsClientId=self.env.client)
+            arm_world = getattr(upper, "world_arms", {}) or {}
+            payload = {
+                "frame": self.frames,
+                "side": self.side,
+                "raw_pinch": self.last_raw_pinch,
+                "selected_pinch": self.last_pinch,
+                "last_hand": self.last_hand,
+                "actual_hand_joints": actual_hand,
+                "hand_base_position": [
+                    round(float(value), 6) for value in hand_state[4]],
+                "hand_base_orientation": [
+                    round(float(value), 6) for value in hand_state[5]],
+                "arm_world": (None if arm_world.get(self.side) is None else
+                              np.asarray(arm_world[self.side]).round(6).tolist()),
+                "target_world": self.last_arm_target_world,
+                "actual_wrist_world": self.last_arm_world,
+                "arm_info": self.last_info,
+                "ball": ball_data,
+                "contacts": contacts,
+            }
+            self._telemetry_file.write(json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+            self._telemetry_file.flush()
+        except (AttributeError, TypeError, ValueError, p.error):
+            return
+
     def _read_frame(self, window=_FRAME_UNSET, upper=None, raw=None) -> None:
         """读一帧摄像头 -> 重定向 -> IK -> 写进 ``self.action``。"""
         actual_before = None
@@ -2869,6 +2952,7 @@ class CameraPolicy:
             self._camera_view_save_count += 1
         raw = raw or {}
         self._update_hand(window)
+        self._write_telemetry_frame(raw, upper)
         for side in ("left", "right"):
             self.hand_frames[side] += int(raw.get(side) is not None)
         now = time.time()
@@ -3377,6 +3461,9 @@ class CameraPolicy:
     def meta(self) -> dict:
         return {"camera": {"side": self.side, "substeps": self.substeps,
                            "input_npz": self.input_npz,
+                           "telemetry_path": (
+                               None if self.telemetry_path is None
+                               else str(self.telemetry_path)),
                            "arm_map": self.arm_map,
                            "calibration_frames": self.bridge.calibration_frames,
                            "hand_enabled": self.hand_enabled,
@@ -3549,6 +3636,9 @@ class CameraPolicy:
                 cv2.waitKey(1)
             if self.owns_source:
                 self.source.release(close_landmarker=False)
+            if self._telemetry_file is not None:
+                self._telemetry_file.close()
+                self._telemetry_file = None
         except Exception:  # noqa: BLE001 - 关摄像头失败不该盖住 trial 结果
             pass
 
@@ -4520,6 +4610,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--camera-index", type=int, default=0, help="--policy camera 的相机编号")
     parser.add_argument("--camera-input-npz", default=None,
                         help="--policy camera 用录制帧代替摄像头做可复现回放")
+    parser.add_argument("--camera-telemetry", default=None,
+                        help="逐摄像头帧写入 JSONL：手势、关节、球速、接触与抓取状态")
     parser.add_argument("--side", default="right", choices=["left", "right", "both"],
                         help="--policy camera 驱动哪一侧手臂（默认 right）")
     parser.add_argument("--arm-map", default="posture",
@@ -4698,6 +4790,7 @@ def main(argv=None) -> int:
     else:
         options = {"side": args.side, "camera_index": args.camera_index,
                    "input_npz": args.camera_input_npz,
+                   "telemetry_path": args.camera_telemetry,
                    "substeps": args.substeps, "calibrate_frames": args.calibrate_frames,
                    "arm_map": args.arm_map, "preview": args.preview,
                    "hand_enabled": args.camera_hand == "on",

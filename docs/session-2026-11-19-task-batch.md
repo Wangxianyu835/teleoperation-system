@@ -1476,3 +1476,24 @@ object-aware pinch + task audit: 38 passed
 3 mm shell + contact correction, 960 steps:
   contact every step, drift 46.7 mm, visible penetration 0 mm
 ```
+
+### 2026-11-25 逐帧测试遥测
+
+新增 `--camera-telemetry FILE.jsonl`，`side=both` 时自动生成左右手两个文件。
+每个摄像头帧记录：
+
+- MediaPipe world/image 手势、selected/stabilized pinch、fist 抑制原因；
+- Dex 目标、实际每个手部关节、掌根世界位姿；
+- 肩/肘/腕观测、腕目标与实际腕位、IK 状态；
+- 球的位置、朝向、线速度、角速度；
+- 每个手—球接触连杆、距离和法向力；
+- sphere cage 触发、掌心对准、静止门控和失败原因。
+
+球在掌心附近时，任何明确的 fist/index/middle 抓取意图都会提前进入专用接触包络，
+不再等手势完全分类成 fist；这样不会先用直线捏合把球顶飞。
+
+验证：
+
+```text
+object-aware pinch + CameraHandPolicyTests: 38 passed
+```
