@@ -642,6 +642,16 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(policy.contact_grip_active)
         self.assertEqual({}, policy.contact_grip_targets)
 
+    def test_ball_lift_step_is_limited_until_clear_of_the_table(self):
+        limited, changed = EVAL.limit_pose_step(
+            [0.3, 0.0, 1.1], [0.3, 0.0, 1.2], 0.004)
+        np.testing.assert_allclose(limited, [0.3, 0.0, 1.104])
+        self.assertTrue(changed)
+        inside, changed = EVAL.limit_pose_step(
+            [0.3, 0.0, 1.1], [0.3, 0.0, 1.102], 0.004)
+        np.testing.assert_allclose(inside, [0.3, 0.0, 1.102])
+        self.assertFalse(changed)
+
     def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
         half = EVAL.fist_target_strength(0.50, 0.30)
         strong = EVAL.fist_target_strength(0.90, 0.30)

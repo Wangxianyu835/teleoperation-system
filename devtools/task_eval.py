@@ -88,6 +88,8 @@ MEASURED_BALL_CAGE_POSE = (
     1.188739, 1.022305, 0.865083, 1.584212, 1.472319, 0.309204)
 MEASURED_BALL_CAGE_CENTER = (
     -0.050285, -0.134736, -0.004541)
+BALL_LIFT_SLOW_STEP_M = 0.004
+BALL_LIFT_CLEARANCE_M = 0.030
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -352,6 +354,18 @@ def explicit_open_requested(pinch_finger, raw_closure):
     return bool(
         pinch_finger is None
         and float(raw_closure or 0.0) <= 0.15)
+
+
+def limit_pose_step(current, desired, max_step):
+    """Move a Cartesian target toward ``desired`` by at most ``max_step``."""
+    previous = np.asarray(current, dtype=np.float64)
+    wanted = np.asarray(desired, dtype=np.float64)
+    offset = wanted - previous
+    distance = float(np.linalg.norm(offset))
+    limit = max(0.0, float(max_step))
+    if distance <= limit or distance <= 1e-12:
+        return wanted.copy(), False
+    return previous + offset * (limit / distance), True
 
 
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
@@ -2255,6 +2269,7 @@ class CameraPolicy:
         self.contact_grip_open_steps = 0
         self._grasp_settle_frames = 0
         self._grasp_settle_hand_frame = None
+        self._ball_grasp_lift_z = None
         self.cup_velocity_clamp_count = 0
         self.hand_adapter = None
         self.hand_retargeter = None
@@ -3105,6 +3120,10 @@ class CameraPolicy:
                                     if self.delayed_physics_object else None))
         start_base = (None if actual_before is None
                       else self.adapter.to_base(actual_before))
+        frame_start_command = (
+            None if self.last_commanded_target is None
+            else np.asarray(
+                self.last_commanded_target, dtype=np.float64).copy())
         grasp_settle_frames = int(getattr(
             self, "_grasp_settle_frames", 0))
         grasp_settle_hold = bool(
@@ -3153,6 +3172,25 @@ class CameraPolicy:
                     wanted, dtype=np.float64)
             except (AttributeError, TypeError, p.error):
                 grasp_alignment_m = 0.0
+        lift_slow_limited = False
+        lift_start_z = getattr(self, "_ball_grasp_lift_z", None)
+        if (self.contact_grip_active
+                and self.contact_grip_object == "ball"
+                and frame_start_command is not None
+                and lift_start_z is not None):
+            try:
+                ball_z = float(p.getBasePositionAndOrientation(
+                    self.env.task.objects["ball"],
+                    physicsClientId=self.env.client)[0][2])
+            except (KeyError, TypeError, p.error):
+                ball_z = float(lift_start_z)
+            if ball_z < float(lift_start_z) + BALL_LIFT_CLEARANCE_M:
+                wanted_array, lift_slow_limited = limit_pose_step(
+                    frame_start_command, wanted, BALL_LIFT_SLOW_STEP_M)
+                wanted = tuple(float(value) for value in wanted_array)
+                self.last_commanded_target = wanted_array.copy()
+                if lift_slow_limited:
+                    self.target_slew_limited += 1
         current_shoulder = np.asarray(
             self.adapter.to_base(self.adapter.arm_points(self.side)["upper"]),
             dtype=np.float64)
@@ -3222,6 +3260,7 @@ class CameraPolicy:
             "grasp_alignment_mm": round(grasp_alignment_m * 1000.0, 2),
             "grasp_settle_frames_remaining": int(getattr(
                 self, "_grasp_settle_frames", 0)),
+            "ball_lift_slow_limited": bool(lift_slow_limited),
             "target_slew_limited": target_slew_limited,
             "target_slew_limited_frames": self.target_slew_limited,
             "wrist_pose": self.wrist_pose,
@@ -3298,6 +3337,7 @@ class CameraPolicy:
             self.contact_grip_open_steps = 0
             self._grasp_settle_frames = 0
             self._grasp_settle_hand_frame = None
+            self._ball_grasp_lift_z = None
             return
         ball_three_finger = bool(
             getattr(self, "_ball_pinch_active", False)
@@ -3313,6 +3353,7 @@ class CameraPolicy:
             self.contact_grip_open_steps = 0
             self._grasp_settle_frames = 0
             self._grasp_settle_hand_frame = None
+            self._ball_grasp_lift_z = None
             return
         pinching = (ball_three_finger
                     or (finger in ("index", "middle") and strength >= 0.25))
@@ -3331,6 +3372,7 @@ class CameraPolicy:
                     self.contact_grip_open_steps = 0
                     self._grasp_settle_frames = 0
                     self._grasp_settle_hand_frame = None
+                    self._ball_grasp_lift_z = None
             if self.contact_grip_active:
                 action = np.array(self.action, dtype=np.float64, copy=True)
                 for name, value in self.contact_grip_targets.items():
@@ -3399,6 +3441,12 @@ class CameraPolicy:
         self.contact_grip_open_steps = 0
         if ball_three_finger:
             self._grasp_settle_frames = 8
+            try:
+                self._ball_grasp_lift_z = float(
+                    p.getBasePositionAndOrientation(
+                        body, physicsClientId=env.client)[0][2])
+            except p.error:
+                self._ball_grasp_lift_z = None
             try:
                 self._grasp_settle_hand_frame = np.asarray(
                     self.bridge.hand_frame_target()[self.side],
