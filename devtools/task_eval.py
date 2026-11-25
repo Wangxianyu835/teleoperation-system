@@ -2253,6 +2253,8 @@ class CameraPolicy:
         self.contact_grip_links = []
         self.contact_grip_count = 0
         self.contact_grip_open_steps = 0
+        self._grasp_settle_frames = 0
+        self._grasp_settle_hand_frame = None
         self.cup_velocity_clamp_count = 0
         self.hand_adapter = None
         self.hand_retargeter = None
@@ -3103,7 +3105,14 @@ class CameraPolicy:
                                     if self.delayed_physics_object else None))
         start_base = (None if actual_before is None
                       else self.adapter.to_base(actual_before))
-        if (self._arm_stationary
+        grasp_settle_frames = int(getattr(
+            self, "_grasp_settle_frames", 0))
+        grasp_settle_hold = bool(
+            grasp_settle_frames > 0
+            and self.last_commanded_target is not None)
+        if grasp_settle_frames > 0:
+            self._grasp_settle_frames = grasp_settle_frames - 1
+        if ((self._arm_stationary or grasp_settle_hold)
                 and self.last_commanded_target is not None):
             wanted = tuple(float(value) for value in self.last_commanded_target)
             target_slew_limited = False
@@ -3156,6 +3165,9 @@ class CameraPolicy:
         orientation = None
         orientation_frame = "absolute"
         hand_frame = self.bridge.hand_frame_target()[self.side]
+        settle_frame = getattr(self, "_grasp_settle_hand_frame", None)
+        if grasp_settle_hold and settle_frame is not None:
+            hand_frame = np.asarray(settle_frame, dtype=np.float64).copy()
         if self.wrist_pose and hand_frame is not None:
             orientation = self.adapter.hand_target_orientation(
                 self.side, hand_frame, source="base")
@@ -3208,6 +3220,8 @@ class CameraPolicy:
             "table_guard": table_guarded,
             "table_guard_count": self.table_guard_count,
             "grasp_alignment_mm": round(grasp_alignment_m * 1000.0, 2),
+            "grasp_settle_frames_remaining": int(getattr(
+                self, "_grasp_settle_frames", 0)),
             "target_slew_limited": target_slew_limited,
             "target_slew_limited_frames": self.target_slew_limited,
             "wrist_pose": self.wrist_pose,
@@ -3282,6 +3296,8 @@ class CameraPolicy:
             self.contact_grip_targets = {}
             self.contact_grip_links = []
             self.contact_grip_open_steps = 0
+            self._grasp_settle_frames = 0
+            self._grasp_settle_hand_frame = None
             return
         ball_three_finger = bool(
             getattr(self, "_ball_pinch_active", False)
@@ -3295,6 +3311,8 @@ class CameraPolicy:
             self.contact_grip_targets = {}
             self.contact_grip_links = []
             self.contact_grip_open_steps = 0
+            self._grasp_settle_frames = 0
+            self._grasp_settle_hand_frame = None
             return
         pinching = (ball_three_finger
                     or (finger in ("index", "middle") and strength >= 0.25))
@@ -3311,6 +3329,8 @@ class CameraPolicy:
                     self.contact_grip_targets = {}
                     self.contact_grip_links = []
                     self.contact_grip_open_steps = 0
+                    self._grasp_settle_frames = 0
+                    self._grasp_settle_hand_frame = None
             if self.contact_grip_active:
                 action = np.array(self.action, dtype=np.float64, copy=True)
                 for name, value in self.contact_grip_targets.items():
@@ -3348,17 +3368,21 @@ class CameraPolicy:
         has_finger = any(any(part in name for part in
                              ("index", "middle", "ring", "pinky"))
                          for name in lowered)
-        if len(links) < 2 or not (has_thumb and has_finger):
+        contacted_fingers = {
+            part
+            for name in lowered
+            for part in ("index", "middle", "ring", "pinky")
+            if part in name
+        }
+        if ball_three_finger:
+            if (len(links) < 5 or not has_thumb
+                    or len(contacted_fingers) < 4):
+                return
+        elif len(links) < 2 or not (has_thumb and has_finger):
             return
 
         targets = {}
         for name in self.hand_names:
-            if (ball_three_finger
-                    and not any(finger in name.lower() for finger in
-                                ("thumb", "index", "middle"))):
-                # Ring and little fingers complete the five-finger enclosure
-                # visually, but do not push against the already contacted ball.
-                continue
             slot = self.names.get(name)
             if slot is None or slot >= len(env.action_joint_indices):
                 continue
@@ -3373,6 +3397,14 @@ class CameraPolicy:
         self.contact_grip_links = list(names)
         self.contact_grip_count += 1
         self.contact_grip_open_steps = 0
+        if ball_three_finger:
+            self._grasp_settle_frames = 8
+            try:
+                self._grasp_settle_hand_frame = np.asarray(
+                    self.bridge.hand_frame_target()[self.side],
+                    dtype=np.float64).copy()
+            except (AttributeError, TypeError):
+                self._grasp_settle_hand_frame = None
         print("[camera:%s] contact grip stop: %s on %d hand links"
               % (getattr(self, "side", "?"), key, len(links)), flush=True)
         action = np.array(self.action, dtype=np.float64, copy=True)

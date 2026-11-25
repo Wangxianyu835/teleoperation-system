@@ -442,7 +442,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(policy.contact_grip_active)
         self.assertEqual({}, policy.contact_grip_targets)
 
-    def test_three_finger_ball_grasp_holds_after_two_hand_links_touch(self):
+    def test_five_finger_ball_grasp_holds_after_all_contact_groups_touch(self):
         from types import SimpleNamespace
 
         policy = object.__new__(EVAL.CameraPolicy)
@@ -460,13 +460,20 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.grasp_release_confirm_steps = 3
         policy.hand_names = [
             "R_thumb_distal_joint", "R_index_intermediate_joint",
-            "R_ring_intermediate_joint"]
+            "R_middle_intermediate_joint", "R_ring_intermediate_joint",
+            "R_pinky_intermediate_joint"]
         policy.names = {name: index for index, name in enumerate(policy.hand_names)}
-        policy.action = np.array([0.0, 0.0, 0.2], dtype=np.float64)
+        policy.action = np.array([0.0, 0.0, 0.0, 0.0, 0.2], dtype=np.float64)
         env = SimpleNamespace(
             robot_id=1, client=0, task=SimpleNamespace(objects={"ball": 2}),
-            action_joint_indices=[10, 11, 12])
-        link_names = {10: b"R_thumb_distal", 11: b"R_index_intermediate"}
+            action_joint_indices=[10, 11, 12, 13, 14])
+        link_names = {
+            10: b"R_thumb_distal",
+            11: b"R_index_intermediate",
+            12: b"R_middle_intermediate",
+            13: b"R_ring_intermediate",
+            14: b"R_pinky_intermediate",
+        }
 
         def joint_info(_body, link, **_kwargs):
             info = [0] * 13
@@ -474,16 +481,16 @@ class CameraHandPolicyTests(unittest.TestCase):
             return info
 
         with patch.object(EVAL.p, "getContactPoints",
-                          return_value=[{3: 10}, {3: 11}]), \
+                          return_value=[{3: link} for link in range(10, 15)]), \
                 patch.object(EVAL.p, "getJointInfo", side_effect=joint_info), \
                 patch.object(EVAL.p, "getJointState",
-                             return_value=[0.6, 0.0, 0.0]):
+                             return_value=[0.6, 0.0, 0.0, 0.0, 0.0]):
             policy._update_contact_grip(env)
         self.assertTrue(policy.contact_grip_active)
         self.assertEqual("ball", policy.contact_grip_object)
         self.assertEqual(0.6, policy.action[0])
-        self.assertNotIn("R_ring_intermediate_joint", policy.contact_grip_targets)
-        self.assertEqual(0.2, policy.action[2])
+        self.assertEqual(5, len(policy.contact_grip_targets))
+        self.assertEqual(8, policy._grasp_settle_frames)
 
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):
         self.assertFalse(EVAL.camera_objects_frozen("on", True))
