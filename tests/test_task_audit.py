@@ -442,7 +442,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(policy.contact_grip_active)
         self.assertEqual({}, policy.contact_grip_targets)
 
-    def test_five_finger_ball_grasp_holds_after_all_contact_groups_touch(self):
+    def test_five_finger_ball_grasp_keeps_closing_after_sidewall_touch(self):
         from types import SimpleNamespace
 
         policy = object.__new__(EVAL.CameraPolicy)
@@ -488,8 +488,8 @@ class CameraHandPolicyTests(unittest.TestCase):
             policy._update_contact_grip(env)
         self.assertTrue(policy.contact_grip_active)
         self.assertEqual("ball", policy.contact_grip_object)
-        self.assertEqual(0.6, policy.action[0])
-        self.assertEqual(5, len(policy.contact_grip_targets))
+        self.assertEqual({}, policy.contact_grip_targets)
+        np.testing.assert_allclose(policy.action, [0.0, 0.0, 0.0, 0.0, 0.2])
         self.assertEqual(8, policy._grasp_settle_frames)
 
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):

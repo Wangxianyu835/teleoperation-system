@@ -3431,6 +3431,31 @@ class CameraPolicy:
                     or len(contacted_fingers) < 4
                     or not has_knuckle_side_support(lowered)):
                 return
+            # Keep driving all fingers toward the measured enclosure.  Freezing
+            # the measured joints at the first shallow contact left the thumb
+            # yaw and ring flexion several radians short of their targets.
+            self.contact_grip_active = True
+            self.contact_grip_object = str(key)
+            self.contact_grip_targets = {}
+            self.contact_grip_links = list(names)
+            self.contact_grip_count += 1
+            self.contact_grip_open_steps = 0
+            self._grasp_settle_frames = 8
+            try:
+                self._grasp_settle_hand_frame = np.asarray(
+                    self.bridge.hand_frame_target()[self.side],
+                    dtype=np.float64).copy()
+            except (AttributeError, TypeError):
+                self._grasp_settle_hand_frame = None
+            try:
+                self._ball_grasp_lift_z = float(
+                    p.getBasePositionAndOrientation(
+                        body, physicsClientId=env.client)[0][2])
+            except p.error:
+                self._ball_grasp_lift_z = None
+            print("[camera:%s] ball enclosure engaged; fingers keep closing"
+                  % getattr(self, "side", "?"), flush=True)
+            return
         elif len(links) < 2 or not (has_thumb and has_finger):
             return
 
@@ -3450,20 +3475,6 @@ class CameraPolicy:
         self.contact_grip_links = list(names)
         self.contact_grip_count += 1
         self.contact_grip_open_steps = 0
-        if ball_three_finger:
-            self._grasp_settle_frames = 8
-            try:
-                self._ball_grasp_lift_z = float(
-                    p.getBasePositionAndOrientation(
-                        body, physicsClientId=env.client)[0][2])
-            except p.error:
-                self._ball_grasp_lift_z = None
-            try:
-                self._grasp_settle_hand_frame = np.asarray(
-                    self.bridge.hand_frame_target()[self.side],
-                    dtype=np.float64).copy()
-            except (AttributeError, TypeError):
-                self._grasp_settle_hand_frame = None
         print("[camera:%s] contact grip stop: %s on %d hand links"
               % (getattr(self, "side", "?"), key, len(links)), flush=True)
         action = np.array(self.action, dtype=np.float64, copy=True)
