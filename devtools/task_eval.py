@@ -3897,9 +3897,11 @@ class CameraPolicy:
                     if finger_name == "thumb":
                         needs_enclosure = bool(
                             needs_enclosure or not thumb_pose_opposed)
-                    if (assist_sidewalls
-                            and bool(force_groups)
-                            and needs_enclosure):
+                    assist_finger = bool(
+                        assist_sidewalls
+                        and needs_enclosure
+                        and (finger_name == "thumb" or bool(force_groups)))
+                    if assist_finger:
                         enclosure_values = [
                             float(value)
                             for target_name, value in getattr(
@@ -3922,7 +3924,10 @@ class CameraPolicy:
                         BALL_CONTACT_MIN_FORCE_N,
                         BALL_CONTACT_MAX_FORCE_N))
                     target = contact_servo_target(
-                        previous, desired, filtered,
+                        previous, desired,
+                        (0.0 if (finger_name == "thumb"
+                                 and not thumb_pose_opposed)
+                         else filtered),
                         target_force=preload_force)
                     state["targets"][name] = float(target)
                     action[slot] = float(target)
