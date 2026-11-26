@@ -2467,6 +2467,7 @@ class CameraPolicy:
         self._ball_enclosure_assist = set()
         self._ball_capture_until_frame = -1
         self._ball_alignment_error_m = None
+        self._ball_pending_center_hold = False
         self._ball_finger_holds = {}
         self._ball_finger_held_groups = set()
         self._ball_finger_servo = {}
@@ -3258,6 +3259,8 @@ class CameraPolicy:
                         self, "_ball_alignment_error_m", None) is None
                     else round(1000.0 * float(
                         self._ball_alignment_error_m), 2)),
+                "ball_pending_center_hold": bool(getattr(
+                    self, "_ball_pending_center_hold", False)),
                 "ball_finger_held_groups": sorted(
                     getattr(self, "_ball_finger_held_groups", set())),
                 "ball_finger_forces_n": {
@@ -3649,6 +3652,7 @@ class CameraPolicy:
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
             self._ball_alignment_error_m = None
+            self._ball_pending_center_hold = False
             self._ball_closure_streak = 0
             self._ball_closure_streak_frame = -1
             self._ball_finger_holds = {}
@@ -3666,6 +3670,7 @@ class CameraPolicy:
             self._ball_enclosure_assist = set()
             self._ball_capture_until_frame = -1
             self._ball_alignment_error_m = None
+            self._ball_pending_center_hold = False
         ball_contact_held = bool(
             getattr(self, "contact_grip_active", False)
             and getattr(self, "contact_grip_object", None) == "ball")
@@ -3708,6 +3713,7 @@ class CameraPolicy:
             self._ball_enclosure_assist = set()
             self._ball_capture_until_frame = -1
             self._ball_alignment_error_m = None
+            self._ball_pending_center_hold = False
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
             self._ball_finger_servo = {}
@@ -3742,6 +3748,7 @@ class CameraPolicy:
                     self._ball_enclosure_assist = set()
                     self._ball_capture_until_frame = -1
                     self._ball_alignment_error_m = None
+                    self._ball_pending_center_hold = False
                     self._ball_finger_holds = {}
                     self._ball_finger_held_groups = set()
                     self._ball_finger_servo = {}
@@ -3857,6 +3864,11 @@ class CameraPolicy:
                     int(getattr(
                         self, "_ball_capture_until_frame", -1)),
                     frame_index + 12)
+            self._ball_pending_center_hold = bool(
+                len(links) >= 2
+                and ball_alignment_error_m is not None
+                and ball_alignment_error_m
+                > BALL_GRASP_CENTER_TOLERANCE_M)
             if getattr(self, "_ball_finger_servo_frame", -1) != frame_index:
                 self._ball_finger_commands = {}
                 for name in self.hand_names:
@@ -3940,6 +3952,11 @@ class CameraPolicy:
                 for name, previous in state.get("targets", {}).items():
                     slot = self.names.get(name)
                     if slot is None or slot < 0 or slot >= action.size:
+                        continue
+                    if getattr(
+                            self, "_ball_pending_center_hold", False):
+                        state["targets"][name] = float(previous)
+                        action[slot] = float(previous)
                         continue
                     desired = self._ball_finger_commands.get(name, previous)
                     finger_supported = (
