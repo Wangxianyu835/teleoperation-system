@@ -3613,11 +3613,15 @@ class CameraPolicy:
             (finger in ("fist", "index", "middle") and strength >= 0.25)
             or bool((getattr(self, "last_hand", None) or {}).get(
                 "ball_grasp_near_candidate", False)))
+        ball_gap_mm = (getattr(self, "last_hand", None) or {}).get(
+            "ball_pinch_gap_mm")
         ball_three_finger = bool(
             (getattr(self, "_ball_pinch_active", False)
              or ball_contact_held
              or (str(getattr(env, "task_name", "")).startswith("ball")
-                 and ball_hand_intent))
+                 and ball_hand_intent
+                 and ball_gap_mm is not None
+                 and float(ball_gap_mm) <= 200.0))
             and env.task.objects.get("ball") is not None)
         assist_sidewalls = bool(
             ball_three_finger
@@ -3812,6 +3816,7 @@ class CameraPolicy:
                         continue
                     desired = self._ball_finger_commands.get(name, previous)
                     if (assist_sidewalls
+                            and bool(force_groups)
                             and finger_name in ("ring", "pinky")
                             and force_groups.get(finger_name, 0.0) <= 0.05):
                         enclosure_values = [
