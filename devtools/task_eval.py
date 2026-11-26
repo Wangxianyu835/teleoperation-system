@@ -111,6 +111,7 @@ BALL_THUMB_MIN_OPPOSITION_PITCH = 0.43
 BALL_GRASP_CENTER_TOLERANCE_M = 0.015
 BALL_GRASP_ALIGNMENT_STEP_M = 0.005
 BALL_PREGRASP_ALIGNMENT_DISTANCE_M = 0.250
+BALL_NEAR_WRIST_STEP_M = 0.004
 HAND_COLLISION_MARGIN_M = 0.006
 HAND_CCD_RADIUS_M = 0.008
 # Distinguishes "read the next frame from the source" from a legitimate empty
@@ -3471,6 +3472,16 @@ class CameraPolicy:
                     wanted, dtype=np.float64)
             except (AttributeError, TypeError, p.error):
                 grasp_alignment_m = 0.0
+        if (ball_reference_gap_m is not None
+                and ball_reference_gap_m
+                <= BALL_PREGRASP_ALIGNMENT_DISTANCE_M
+                and frame_start_command is not None):
+            wanted_array, near_ball_limited = limit_pose_step(
+                frame_start_command, wanted, BALL_NEAR_WRIST_STEP_M)
+            if near_ball_limited:
+                wanted = tuple(float(value) for value in wanted_array)
+                self.last_commanded_target = wanted_array.copy()
+                self.target_slew_limited += 1
         lift_slow_limited = False
         lift_start_z = getattr(self, "_ball_grasp_lift_z", None)
         ball_lift_load_ok = bool(
