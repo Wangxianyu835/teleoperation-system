@@ -2451,6 +2451,7 @@ class CameraPolicy:
         self._ball_closure_streak_frame = -1
         self._ball_sidewall_assist = set()
         self._ball_enclosure_assist = set()
+        self._ball_capture_until_frame = -1
         self._ball_finger_holds = {}
         self._ball_finger_held_groups = set()
         self._ball_finger_servo = {}
@@ -3227,6 +3228,10 @@ class CameraPolicy:
                     getattr(self, "_ball_sidewall_assist", set())),
                 "ball_enclosure_assist": sorted(
                     getattr(self, "_ball_enclosure_assist", set())),
+                "ball_capture_frames_remaining": max(
+                    0, int(getattr(
+                        self, "_ball_capture_until_frame", -1))
+                    - int(getattr(self, "frames", 0))),
                 "ball_finger_held_groups": sorted(
                     getattr(self, "_ball_finger_held_groups", set())),
                 "ball_finger_forces_n": {
@@ -3369,9 +3374,15 @@ class CameraPolicy:
         grasp_settle_hold = bool(
             grasp_settle_frames > 0
             and self.last_commanded_target is not None)
+        ball_capture_hold = bool(
+            not grasp_release_requested
+            and self.frames
+            <= int(getattr(self, "_ball_capture_until_frame", -1))
+            and self.last_commanded_target is not None)
         if grasp_settle_frames > 0:
             self._grasp_settle_frames = grasp_settle_frames - 1
-        if ((self._arm_stationary or grasp_settle_hold)
+        if ((self._arm_stationary or grasp_settle_hold
+             or ball_capture_hold)
                 and self.last_commanded_target is not None):
             wanted = tuple(float(value) for value in self.last_commanded_target)
             target_slew_limited = False
@@ -3382,7 +3393,8 @@ class CameraPolicy:
         if table_guarded:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)
         grasp_alignment_m = 0.0
-        if (getattr(self, "_ball_pinch_active", False)
+        if (not ball_capture_hold
+                and getattr(self, "_ball_pinch_active", False)
                 and getattr(self, "ball_pinch_center_local", None) is not None):
             try:
                 ball = self.env.task.objects.get("ball")
@@ -3603,6 +3615,7 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
+            self._ball_capture_until_frame = -1
             self._ball_closure_streak = 0
             self._ball_closure_streak_frame = -1
             self._ball_finger_holds = {}
@@ -3618,6 +3631,7 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
+            self._ball_capture_until_frame = -1
         ball_contact_held = bool(
             getattr(self, "contact_grip_active", False)
             and getattr(self, "contact_grip_object", None) == "ball")
@@ -3658,6 +3672,7 @@ class CameraPolicy:
             self._ball_closure_streak_frame = -1
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
+            self._ball_capture_until_frame = -1
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
             self._ball_finger_servo = {}
@@ -3690,6 +3705,7 @@ class CameraPolicy:
                     self._ball_closure_streak_frame = -1
                     self._ball_sidewall_assist = set()
                     self._ball_enclosure_assist = set()
+                    self._ball_capture_until_frame = -1
                     self._ball_finger_holds = {}
                     self._ball_finger_held_groups = set()
                     self._ball_finger_servo = {}
@@ -3746,6 +3762,15 @@ class CameraPolicy:
         if ball_three_finger:
             action = np.array(self.action, dtype=np.float64, copy=True)
             frame_index = int(getattr(self, "frames", 0))
+            if len(links) >= 2:
+                # Once two real ball contacts exist, hold the wrist briefly
+                # while the remaining fingers close.  Continuing to follow the
+                # operator here changes the ball/palm relation on every frame,
+                # so the missing thumb or sidewall can never make contact.
+                self._ball_capture_until_frame = max(
+                    int(getattr(
+                        self, "_ball_capture_until_frame", -1)),
+                    frame_index + 12)
             if getattr(self, "_ball_finger_servo_frame", -1) != frame_index:
                 self._ball_finger_commands = {}
                 for name in self.hand_names:
