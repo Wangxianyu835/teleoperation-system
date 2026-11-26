@@ -110,6 +110,7 @@ BALL_THUMB_MIN_OPPOSITION_YAW = 1.00
 BALL_THUMB_MIN_OPPOSITION_PITCH = 0.43
 BALL_GRASP_CENTER_TOLERANCE_M = 0.015
 BALL_GRASP_ALIGNMENT_STEP_M = 0.005
+BALL_PREGRASP_ALIGNMENT_DISTANCE_M = 0.250
 HAND_COLLISION_MARGIN_M = 0.006
 HAND_CCD_RADIUS_M = 0.008
 # Distinguishes "read the next frame from the source" from a legitimate empty
@@ -2880,8 +2881,9 @@ class CameraPolicy:
                 and ball_grasp_intent_from_hand(
                     pinch[0], pinch[1], raw_closure,
                     raw_details["source"]))
-            if ((grasp_near_candidate or previous_grasp_hold > 0)
-                    and getattr(self, "ball_pinch_pose", None) is not None):
+            if (getattr(self, "ball_pinch_pose", None) is not None
+                    and bool((getattr(self, "last_hand", None) or {}).get(
+                        "valid", False))):
                 try:
                     ball = self.env.task.objects.get("ball")
                     hand_state = p.getLinkState(
@@ -3417,7 +3419,11 @@ class CameraPolicy:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)
         grasp_alignment_m = 0.0
         if (not ball_capture_hold
-                and getattr(self, "_ball_pinch_active", False)
+                and not bool((getattr(self, "last_hand", None) or {}).get(
+                    "grasp_release_requested", False))
+                and ball_pinch_gap_m is not None
+                and ball_pinch_gap_m
+                <= BALL_PREGRASP_ALIGNMENT_DISTANCE_M
                 and getattr(self, "ball_pinch_center_local", None) is not None):
             try:
                 ball = self.env.task.objects.get("ball")
