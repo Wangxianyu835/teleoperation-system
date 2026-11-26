@@ -3375,7 +3375,8 @@ class CameraPolicy:
             grasp_settle_frames > 0
             and self.last_commanded_target is not None)
         ball_capture_hold = bool(
-            not grasp_release_requested
+            not bool((getattr(self, "last_hand", None) or {}).get(
+                "grasp_release_requested", False))
             and self.frames
             <= int(getattr(self, "_ball_capture_until_frame", -1))
             and self.last_commanded_target is not None)
