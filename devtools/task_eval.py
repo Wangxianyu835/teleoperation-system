@@ -3699,6 +3699,8 @@ class CameraPolicy:
             and getattr(self, "contact_grip_object", None) == "ball")
         ball_hand_intent = bool(
             (finger in ("fist", "index", "middle") and strength >= 0.25)
+            or float((getattr(self, "last_hand", None) or {}).get(
+                "dex_raw_finger_closure", 0.0) or 0.0) >= 0.35
             or bool((getattr(self, "last_hand", None) or {}).get(
                 "ball_grasp_near_candidate", False)))
         ball_gap_mm = (getattr(self, "last_hand", None) or {}).get(
@@ -3714,7 +3716,9 @@ class CameraPolicy:
         assist_sidewalls = bool(
             ball_three_finger
             and (finger == "fist"
-                 or getattr(self, "_ball_pinch_active", False)))
+                 or getattr(self, "_ball_pinch_active", False)
+                 or float((getattr(self, "last_hand", None) or {}).get(
+                     "dex_raw_finger_closure", 0.0) or 0.0) >= 0.35))
         if finger == "fist" and not ball_three_finger:
             # An explicit fist must keep closing all four fingers. Contact
             # stopping is a pinch-compliance aid, not a way to freeze a fist
@@ -3983,11 +3987,6 @@ class CameraPolicy:
                     slot = self.names.get(name)
                     if slot is None or slot < 0 or slot >= action.size:
                         continue
-                    if getattr(
-                            self, "_ball_pending_center_hold", False):
-                        state["targets"][name] = float(previous)
-                        action[slot] = float(previous)
-                        continue
                     desired = self._ball_finger_commands.get(name, previous)
                     finger_supported = (
                         force_groups.get(finger_name, 0.0) > 0.05)
@@ -4002,11 +4001,12 @@ class CameraPolicy:
                         assist_sidewalls
                         and needs_enclosure
                         and (finger_name == "thumb"
-                             or capture_active
                              or (bool(force_groups)
-                                 and ball_alignment_error_m is not None
-                                 and ball_alignment_error_m
-                                 <= BALL_GRASP_CENTER_TOLERANCE_M)))
+                                 and (capture_active
+                                      or finger_name in ("ring", "pinky")
+                                      or (ball_alignment_error_m is not None
+                                          and ball_alignment_error_m
+                                          <= BALL_GRASP_CENTER_TOLERANCE_M)))))
                     if assist_finger:
                         enclosure_values = [
                             float(value)
