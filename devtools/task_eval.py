@@ -2798,6 +2798,7 @@ class CameraPolicy:
         self._sphere_cage_active = False
         ball_pinch_triggered = False
         ball_pinch_gap_m = None
+        self._ball_reference_gap_m = None
         self._ball_pinch_active = False
         grasp_near_candidate = False
         grasp_release_requested = False
@@ -2904,6 +2905,7 @@ class CameraPolicy:
                         - np.asarray(ball_position, dtype=np.float64)))
                 except (AttributeError, TypeError, p.error):
                     ball_pinch_gap_m = None
+            self._ball_reference_gap_m = ball_pinch_gap_m
             if ((grasp_near_candidate or previous_grasp_hold > 0)
                     and getattr(self, "ball_pinch_pose", None) is not None
                     and ball_pinch_gap_m is not None
@@ -3418,11 +3420,13 @@ class CameraPolicy:
         if table_guarded:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)
         grasp_alignment_m = 0.0
+        ball_reference_gap_m = getattr(
+            self, "_ball_reference_gap_m", None)
         if (not ball_capture_hold
                 and not bool((getattr(self, "last_hand", None) or {}).get(
                     "grasp_release_requested", False))
-                and ball_pinch_gap_m is not None
-                and ball_pinch_gap_m
+                and ball_reference_gap_m is not None
+                and ball_reference_gap_m
                 <= BALL_PREGRASP_ALIGNMENT_DISTANCE_M
                 and getattr(self, "ball_pinch_center_local", None) is not None):
             try:
