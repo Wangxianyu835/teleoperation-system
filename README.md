@@ -420,6 +420,24 @@ python -m teleoperation replay l21-hand `
 
 这个独立入口使用 normalized 采集和几何计算，与第 2 节的 world 模型推理流程不同。
 
+### 3.4 FFG 左手离线静态验收
+
+从仓库根目录在 `teleoperation` 环境运行以下命令。映射示例启用四指的 MCP 和 PIP
+屈伸，其他关节使用 L21 参考位。准备一份左手 FFG 录制 H5 和对应的采集标定，
+将两者的完整路径分别填入 PowerShell 变量。
+
+```powershell
+$ffgH5 = Read-Host 'Left FFG capture H5 path'
+$ffgCalibration = Read-Host 'Left FFG calibration JSON path'
+$ffgMap = 'gloves/configs/ffg_l21_left_mapping.example.json'
+python -B devtools/ffg_l21_static_benchmark.py --ffg-calibration $ffgCalibration --ffg-map $ffgMap $ffgH5
+python -B devtools/ffg_l21_static_benchmark.py --ffg-calibration $ffgCalibration --ffg-map $ffgMap --ik --inject-ik-failure --stride 200 $ffgH5
+```
+
+第一条命令报告角度换算、静态关节回读和异指间隙拦截。第二条命令需要 SciPy，
+还会用 L21 自身的 FK 目标检查 IK 求解及不可达目标的保持行为。回读误差衡量
+静态仿真关节是否收到正确的目标角。用同次标定和逐指动作核对实际通道方向与截断情况。
+
 ## 4. 扩展：身体采集、双臂和任务仿真
 
 ### 4.1 同步采集手部与肩、肘、腕

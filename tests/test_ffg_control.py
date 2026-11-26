@@ -1,0 +1,94 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "gloves" / "src")]
+
+from ffg_capture.api import FFGSample
+from ffg_capture.frames import CHANNEL_NAMES, FFGChannelLayout
+from teleoperation.retargeting.hand.ffg_mapping import FFGJointMapper
+from teleoperation.robots.hand_spec import load_hand_spec
+
+
+class FFGMappingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spec = load_hand_spec("l21", "left")
+
+    def setUp(self):
+        temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        directory = Path(temporary_directory.name)
+        self.calibration_path = directory / "calibration.json"
+        self.mapping_path = directory / "mapping.json"
+        self.first_channel = CHANNEL_NAMES.index("index_root_flex")
+        self.second_channel = CHANNEL_NAMES.index("middle_root_flex")
+        self.open_angles = np.full(len(CHANNEL_NAMES), 1.0)
+        self.open_angles[[self.first_channel, self.second_channel]] = [6.1, 3.0]
+        self.fist_angles = self.open_angles.copy()
+        self.fist_angles[[self.first_channel, self.second_channel]] = [0.3, 1.0]
+        self.profile = {
+            "schema_version": "ffg_l21_mapping_v1",
+            "layout_id": FFGChannelLayout().layout_id,
+            "hand_model": "l21",
+            "side": "left",
+            "bindings": [
+                {"channel": "index_root_flex", "joint": "index_mcp_pitch", "fist_target_rad": 0.8},
+                {"channel": "middle_root_flex", "joint": "middle_mcp_pitch", "fist_target_rad": 1.0},
+            ],
+        }
+
+    def make_mapper(self):
+        self.calibration_path.write_text(json.dumps({
+            "schema_version": "ffg_raw_calibration_v2",
+            "device": {"side": "left"},
+            "unit": "rad",
+            "channel_names": list(CHANNEL_NAMES),
+            "anchors": {
+                "open": {"stable": True, "positions_rad": self.open_angles.tolist()},
+                "fist": {"stable": True, "positions_rad": self.fist_angles.tolist()},
+            },
+        }), encoding="utf-8")
+        self.mapping_path.write_text(json.dumps(self.profile), encoding="utf-8")
+        return FFGJointMapper(self.spec, self.calibration_path, self.mapping_path)
+
+    def test_wrap_and_reverse_produce_named_targets_without_moving_other_joints(self):
+        mapper = self.make_mapper()
+        angles = self.open_angles.copy()
+        angles[self.first_channel] = ((6.1 + 0.3 + 2 * np.pi) / 2) % (2 * np.pi)
+        angles[self.second_channel] = 0.8
+        result, fraction = mapper.map(FFGSample(2_000_000_000, 1, "left", angles))
+
+        self.assertEqual(result.spec_hash, self.spec.spec_hash)
+        self.assertEqual(result.joint_names, self.spec.independent_joint_names)
+        self.assertEqual(result.timestamp, 2.0)
+        expected = dict(zip(self.spec.independent_joint_names, self.spec.q_reference))
+        expected.update(index_mcp_pitch=0.4, middle_mcp_pitch=1.0)
+        np.testing.assert_allclose(result.positions, list(expected.values()), rtol=0, atol=1e-12)
+        np.testing.assert_allclose(fraction, [0.5, 1.1], rtol=0, atol=1e-12)
+
+    def test_invalid_status_and_wrong_side_cannot_produce_joint_targets(self):
+        mapper = self.make_mapper()
+        result, fraction = mapper.map(
+            FFGSample(1, 0, "left", self.open_angles, status="disconnected")
+        )
+        self.assertFalse(result.valid)
+        self.assertIsNone(result.positions)
+        self.assertIsNone(fraction)
+        with self.assertRaisesRegex(ValueError, "Expected a left FFG sample"):
+            mapper.map(FFGSample(2, 1, "right", self.open_angles))
+
+    def test_rejects_binding_beyond_robot_limit_and_degenerate_calibration(self):
+        binding = self.profile["bindings"][0]
+        binding["fist_target_rad"] = 10.0
+        with self.assertRaisesRegex(ValueError, "fit URDF limits"):
+            self.make_mapper()
+        binding["fist_target_rad"] = 0.8
+        self.fist_angles[self.first_channel] = self.open_angles[self.first_channel]
+        with self.assertRaisesRegex(ValueError, "below 0.05 rad"):
+            self.make_mapper()
