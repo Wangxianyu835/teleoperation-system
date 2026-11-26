@@ -92,3 +92,18 @@ class FFGMappingTests(unittest.TestCase):
         self.fist_angles[self.first_channel] = self.open_angles[self.first_channel]
         with self.assertRaisesRegex(ValueError, "below 0.05 rad"):
             self.make_mapper()
+
+    def test_optional_flat_thumb_calibration_keeps_reference_and_other_bindings(self):
+        self.profile["bindings"].append({
+            "channel": "thumb_tip_4", "joint": "thumb_ip", "fist_target_rad": 0.6,
+            "hold_reference_on_small_span": True,
+        })
+        with self.assertLogs("teleoperation.retargeting.hand.ffg_mapping", level="WARNING") as logs:
+            mapper = self.make_mapper()
+        self.assertIn("holding thumb_ip at reference", logs.output[0])
+        angles = self.fist_angles.copy()
+        angles[CHANNEL_NAMES.index("thumb_tip_4")] = 2.0
+        result, progress = mapper.map(FFGSample(1, 0, "left", angles))
+        self.assertEqual(result.named_positions()["thumb_ip"], 0.0)
+        self.assertEqual(result.named_positions()["index_mcp_pitch"], 0.8)
+        np.testing.assert_allclose(progress, [1.0, 1.0], rtol=0, atol=1e-12)

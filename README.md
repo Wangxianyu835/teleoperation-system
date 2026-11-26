@@ -423,8 +423,9 @@ python -m teleoperation replay l21-hand `
 ### 3.4 FFG 左手离线静态验收
 
 从仓库根目录在 `teleoperation` 环境运行以下命令。映射示例启用四指的 MCP 和 PIP
-屈伸，其他关节使用 L21 参考位。准备一份左手 FFG 录制 H5 和对应的采集标定，
-将两者的完整路径分别填入 PowerShell 变量。
+屈伸以及拇指的 CMC 屈曲、MCP 和 IP。拇指指尖标定跨度小于 0.05 rad 时，
+脚本会记录原因并将 IP 保持在 L21 参考位。准备一份左手 FFG 录制 H5 和对应的
+采集标定，将两者的完整路径分别填入 PowerShell 变量。
 
 ```powershell
 $ffgH5 = Read-Host 'Left FFG capture H5 path'
@@ -440,6 +441,7 @@ H5 时间戳播放左手姿态。可用 `--speed 0.5` 慢放，用鼠标旋转�
 播完后窗口停在最后一帧，按 `Q` 或关闭窗口退出。第三条命令需要 SciPy，
 还会用 L21 自身的 FK 目标检查 IK 求解及不可达目标的保持行为。回读误差衡量
 静态仿真关节是否收到正确的目标角。用同次标定和逐指动作核对实际通道方向与截断情况。
+通道选择、上游方法和离线对比见 [FFG 到 L21 映射调研](docs/ffg-l21-mapping.md)。
 
 ## 4. 扩展：身体采集、双臂和任务仿真
 
