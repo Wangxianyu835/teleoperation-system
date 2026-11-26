@@ -1,4 +1,4 @@
-"""Drive an L21 hand in PyBullet from an RGB camera using dex retargeting."""
+"""Drive both L21 hands in PyBullet from an RGB camera using dex retargeting."""
 
 import sys
 from pathlib import Path
@@ -15,7 +15,7 @@ def main() -> int:
         "--source", "camera",
         "--backend", "dex",
         "--hand-model", "l21",
-        "--hand", "right",
+        "--hand", "both",
         "--scene", "hands",
         *sys.argv[1:],
     ])
