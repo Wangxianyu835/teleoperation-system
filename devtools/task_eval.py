@@ -405,6 +405,15 @@ def has_knuckle_side_support(link_names):
     )
 
 
+def has_thumb_opposition(link_names):
+    """Require the thumb pad/middle link, not only the web-side proximal link."""
+    lowered = [str(name).lower() for name in link_names]
+    return any(
+        "thumb" in name
+        and ("distal" in name or "intermediate" in name)
+        for name in lowered)
+
+
 def contact_wrench_force_closure(contact_points, object_position,
                                  friction_coefficient=1.0,
                                  moment_scale_m=0.03) -> bool:
@@ -2441,6 +2450,7 @@ class CameraPolicy:
         self._ball_closure_streak = 0
         self._ball_closure_streak_frame = -1
         self._ball_sidewall_assist = set()
+        self._ball_enclosure_assist = set()
         self._ball_finger_holds = {}
         self._ball_finger_held_groups = set()
         self._ball_finger_servo = {}
@@ -2542,9 +2552,7 @@ class CameraPolicy:
                             self.ball_pinch_pose)
                         self.ball_enclosure_targets = {
                             name: float(value)
-                            for name, value in enclosure.items()
-                            if ("ring" in name.lower()
-                                or "pinky" in name.lower())}
+                            for name, value in enclosure.items()}
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
                 self.hand_retargeter, self.hand_backend_name, self.hand_backend_note = \
@@ -3217,6 +3225,8 @@ class CameraPolicy:
                     self, "_ball_closure_streak", 0)),
                 "ball_sidewall_assist": sorted(
                     getattr(self, "_ball_sidewall_assist", set())),
+                "ball_enclosure_assist": sorted(
+                    getattr(self, "_ball_enclosure_assist", set())),
                 "ball_finger_held_groups": sorted(
                     getattr(self, "_ball_finger_held_groups", set())),
                 "ball_finger_forces_n": {
@@ -3592,9 +3602,9 @@ class CameraPolicy:
             self._ball_slip_ratio = None
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
+            self._ball_enclosure_assist = set()
             self._ball_closure_streak = 0
             self._ball_closure_streak_frame = -1
-            self._ball_sidewall_assist = set()
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
             self._ball_finger_servo = {}
@@ -3606,6 +3616,8 @@ class CameraPolicy:
             self._ball_force_closure = False
             self._ball_slip_ratio = None
             self._ball_slip_margin_ok = False
+            self._ball_sidewall_assist = set()
+            self._ball_enclosure_assist = set()
         ball_contact_held = bool(
             getattr(self, "contact_grip_active", False)
             and getattr(self, "contact_grip_object", None) == "ball")
@@ -3645,6 +3657,7 @@ class CameraPolicy:
             self._ball_closure_streak = 0
             self._ball_closure_streak_frame = -1
             self._ball_sidewall_assist = set()
+            self._ball_enclosure_assist = set()
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
             self._ball_finger_servo = {}
@@ -3676,6 +3689,7 @@ class CameraPolicy:
                     self._ball_closure_streak = 0
                     self._ball_closure_streak_frame = -1
                     self._ball_sidewall_assist = set()
+                    self._ball_enclosure_assist = set()
                     self._ball_finger_holds = {}
                     self._ball_finger_held_groups = set()
                     self._ball_finger_servo = {}
@@ -3728,6 +3742,7 @@ class CameraPolicy:
             for part in ("index", "middle", "ring", "pinky")
             if part in name
         }
+        thumb_opposed = has_thumb_opposition(lowered)
         if ball_three_finger:
             action = np.array(self.action, dtype=np.float64, copy=True)
             frame_index = int(getattr(self, "frames", 0))
@@ -3793,6 +3808,7 @@ class CameraPolicy:
                             + tangential_force)
 
             sidewall_assist = set()
+            enclosure_assist = set()
             for finger_name, state in servo.items():
                 observed = float(force_groups.get(finger_name, 0.0))
                 alpha = BALL_CONTACT_FORCE_FILTER_ALPHA
@@ -3815,10 +3831,14 @@ class CameraPolicy:
                     if slot is None or slot < 0 or slot >= action.size:
                         continue
                     desired = self._ball_finger_commands.get(name, previous)
+                    finger_supported = (
+                        force_groups.get(finger_name, 0.0) > 0.05)
+                    if finger_name == "thumb":
+                        finger_supported = (
+                            finger_supported and thumb_opposed)
                     if (assist_sidewalls
                             and bool(force_groups)
-                            and finger_name in ("ring", "pinky")
-                            and force_groups.get(finger_name, 0.0) <= 0.05):
+                            and not finger_supported):
                         enclosure_values = [
                             float(value)
                             for target_name, value in getattr(
@@ -3827,7 +3847,9 @@ class CameraPolicy:
                         if enclosure_values:
                             desired = max(
                                 float(desired), max(enclosure_values))
-                            sidewall_assist.add(finger_name)
+                            enclosure_assist.add(finger_name)
+                            if finger_name in ("ring", "pinky"):
+                                sidewall_assist.add(finger_name)
                     required_force = (
                         filtered_tangent
                         / max(
@@ -3851,6 +3873,7 @@ class CameraPolicy:
                 finger_name for finger_name, force in force_groups.items()
                 if force > 0.05}
             self._ball_sidewall_assist = sidewall_assist
+            self._ball_enclosure_assist = enclosure_assist
             self._ball_slip_ratio = (
                 max(slip_ratios) if slip_ratios else None)
             self._ball_slip_margin_ok = bool(
@@ -3861,6 +3884,7 @@ class CameraPolicy:
             self.action = action
 
             if (len(links) < 5 or not has_thumb
+                    or not thumb_opposed
                     or len(contacted_fingers) < 4
                     or not has_knuckle_side_support(lowered)):
                 self._ball_force_closure = False

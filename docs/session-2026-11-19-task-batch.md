@@ -2232,3 +2232,37 @@ tests.test_task_audit: 79 passed
 ```text
 CameraHandPolicyTests: 43 passed
 ```
+
+### 2026-11-26 拇指对掌与全指缺口补偿
+
+下一轮现场反馈指出：拇指虽然碰到了球，但接触点仍靠近虎口，球会从拇指一侧
+漏出。仅用“拇指任一连杆有接触”不能代表有效对掌，因此新增：
+
+```text
+有效拇指接触 = thumb_distal 或 thumb_intermediate
+thumb_proximal（虎口/近端）单独接触不算对掌
+```
+
+球抓取意图强且至少一个指组已经接触后：
+
+- 对尚未有效接触的拇指，用已实测五指位形只补该指组；
+- 对尚未接触的无名指、小指，继续补侧墙；
+- 已经有效接触的拇指、食指、中指仍保持操作者 Dex 手指动作和力伺服；
+- 全部策略在一个接触周期内逐帧执行，不瞬间替换整只手。
+
+遥测新增：
+
+```text
+ball_sidewall_assist
+ball_enclosure_assist
+```
+
+其中 `ball_enclosure_assist` 会列出当前正在补位的拇指/食指/中指/无名指/小指；
+`ball_sidewall_assist` 只记录无名指和小指侧墙。
+
+验证：
+
+```text
+CameraHandPolicyTests: 44 passed
+tests.test_task_audit: 80 passed
+```

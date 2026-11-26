@@ -588,6 +588,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy._ball_finger_commands = {}
         policy._ball_finger_servo_frame = -1
         policy.ball_enclosure_targets = {
+            "R_thumb_distal_joint": 0.9,
             "R_ring_intermediate_joint": 1.2,
             "R_pinky_intermediate_joint": 1.1,
         }
@@ -621,6 +622,8 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertIn("index", policy._ball_finger_held_groups)
         self.assertEqual(
             {"ring", "pinky"}, policy._ball_sidewall_assist)
+        self.assertEqual(
+            {"thumb", "ring", "pinky"}, policy._ball_enclosure_assist)
         self.assertGreater(policy.action[1], 0.4)
         self.assertLess(policy.action[1], 0.8)
         self.assertGreater(policy.action[2], 0.4)
@@ -824,6 +827,14 @@ class CameraHandPolicyTests(unittest.TestCase):
             "R_pinky_distal"]))
         self.assertFalse(EVAL.has_knuckle_side_support([
             "R_ring_tip"]))
+
+    def test_thumb_opposition_requires_pad_or_middle_link(self):
+        self.assertTrue(EVAL.has_thumb_opposition([
+            "R_thumb_distal"]))
+        self.assertTrue(EVAL.has_thumb_opposition([
+            "R_thumb_intermediate"]))
+        self.assertFalse(EVAL.has_thumb_opposition([
+            "R_thumb_proximal"]))
 
     def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
         half = EVAL.fist_target_strength(0.50, 0.30)
