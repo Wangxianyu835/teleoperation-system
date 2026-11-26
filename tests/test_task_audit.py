@@ -371,6 +371,10 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.contact_grip_count = 0
         policy.contact_grip_open_steps = 0
         policy.grasp_release_confirm_steps = 3
+        policy.frames = 0
+        policy._ball_force_closure = False
+        policy._ball_slip_ratio = None
+        policy._ball_slip_margin_ok = False
         policy.hand_names = ["R_thumb_distal_joint", "R_index_intermediate_joint"]
         policy.names = {name: index for index, name in enumerate(policy.hand_names)}
         policy.action = np.zeros(3, dtype=np.float64)
@@ -480,8 +484,15 @@ class CameraHandPolicyTests(unittest.TestCase):
             info[12] = link_names[link]
             return info
 
+        contact_rows = []
+        for link in range(10, 15):
+            contact = [0] * 14
+            contact[3] = link
+            contact[9] = 1.0
+            contact_rows.append(contact)
+
         with patch.object(EVAL.p, "getContactPoints",
-                          return_value=[{3: link} for link in range(10, 15)]), \
+                          return_value=contact_rows), \
                 patch.object(EVAL.p, "getJointInfo", side_effect=joint_info), \
                 patch.object(EVAL, "contact_wrench_force_closure",
                              return_value=True), \
@@ -490,13 +501,16 @@ class CameraHandPolicyTests(unittest.TestCase):
                     return_value=([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])), \
                 patch.object(EVAL.p, "getJointState",
                              return_value=[0.6, 0.0, 0.0, 0.0, 0.0]):
-            policy._update_contact_grip(env)
+            for frame in (1, 2, 3):
+                policy.frames = frame
+                policy._update_contact_grip(env)
         self.assertTrue(policy.contact_grip_active)
         self.assertEqual("ball", policy.contact_grip_object)
         self.assertEqual({}, policy.contact_grip_targets)
         self.assertTrue(np.all(policy.action > 0.6))
         self.assertTrue(np.all(policy.action <= 1.0))
-        self.assertEqual(8, policy._grasp_settle_frames)
+        self.assertEqual(EVAL.BALL_GRASP_SETTLE_FRAMES,
+                         policy._grasp_settle_frames)
 
     def test_contact_wrench_requires_opposing_force_directions(self):
         center = np.zeros(3, dtype=np.float64)
@@ -530,6 +544,22 @@ class CameraHandPolicyTests(unittest.TestCase):
             one_sided.append(contact)
         self.assertFalse(EVAL.contact_wrench_force_closure(
             one_sided, center, moment_scale_m=0.03))
+        self.assertFalse(EVAL.contact_wrench_force_closure(
+            enclosed, center, friction_coefficient=0.0,
+            moment_scale_m=0.03))
+
+    def test_contact_slip_ratio_uses_tangential_and_normal_forces(self):
+        contact = [0] * 14
+        contact[9] = 4.0
+        contact[10] = 2.0
+        contact[12] = 2.0
+        self.assertAlmostEqual(
+            EVAL.contact_tangential_force(contact),
+            np.sqrt(8.0))
+        self.assertAlmostEqual(
+            EVAL.contact_slip_ratio(contact), np.sqrt(8.0) / 4.0)
+        contact[9] = 0.0
+        self.assertEqual(EVAL.contact_slip_ratio(contact), 0.0)
 
     def test_contact_servo_preloads_without_freezing_after_touch(self):
         self.assertGreater(
@@ -745,6 +775,27 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy._update_contact_grip(object())
         self.assertFalse(policy.contact_grip_active)
         self.assertEqual({}, policy.contact_grip_targets)
+
+    def test_ball_force_closure_does_not_remain_stale_without_contacts(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.last_pinch = {"finger": None, "strength": 0.0}
+        policy.last_hand = {"valid": True}
+        policy._ball_pinch_active = False
+        policy.contact_grip_active = False
+        policy.contact_grip_object = None
+        policy.contact_grip_targets = {}
+        policy.contact_grip_links = []
+        policy.contact_grip_open_steps = 0
+        policy._ball_force_closure = True
+        policy._ball_slip_ratio = 0.2
+        policy._ball_slip_margin_ok = True
+        env = SimpleNamespace(
+            task_name="balltrashcan",
+            task=SimpleNamespace(objects={"ball": 2}))
+        policy._update_contact_grip(env)
+        self.assertFalse(policy._ball_force_closure)
+        self.assertFalse(policy._ball_slip_margin_ok)
+        self.assertIsNone(policy._ball_slip_ratio)
 
     def test_ball_lift_step_is_limited_until_clear_of_the_table(self):
         limited, changed = EVAL.limit_pose_step(
