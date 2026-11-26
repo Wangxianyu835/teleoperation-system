@@ -108,6 +108,8 @@ BALL_THUMB_OPPOSITION_YAW = 1.10
 BALL_THUMB_OPPOSITION_PITCH = 0.50
 BALL_THUMB_MIN_OPPOSITION_YAW = 1.00
 BALL_THUMB_MIN_OPPOSITION_PITCH = 0.43
+BALL_GRASP_CENTER_TOLERANCE_M = 0.015
+BALL_GRASP_ALIGNMENT_STEP_M = 0.005
 HAND_COLLISION_MARGIN_M = 0.006
 HAND_CCD_RADIUS_M = 0.008
 # Distinguishes "read the next frame from the source" from a legitimate empty
@@ -2463,6 +2465,7 @@ class CameraPolicy:
         self._ball_sidewall_assist = set()
         self._ball_enclosure_assist = set()
         self._ball_capture_until_frame = -1
+        self._ball_alignment_error_m = None
         self._ball_finger_holds = {}
         self._ball_finger_held_groups = set()
         self._ball_finger_servo = {}
@@ -3246,6 +3249,11 @@ class CameraPolicy:
                     0, int(getattr(
                         self, "_ball_capture_until_frame", -1))
                     - int(getattr(self, "frames", 0))),
+                "ball_grasp_alignment_error_mm": (
+                    None if getattr(
+                        self, "_ball_alignment_error_m", None) is None
+                    else round(1000.0 * float(
+                        self._ball_alignment_error_m), 2)),
                 "ball_finger_held_groups": sorted(
                     getattr(self, "_ball_finger_held_groups", set())),
                 "ball_finger_forces_n": {
@@ -3429,8 +3437,8 @@ class CameraPolicy:
                 delta = desired_hand - np.asarray(
                     hand_state[4], dtype=np.float64)
                 distance = float(np.linalg.norm(delta))
-                if distance > 0.025:
-                    delta *= 0.025 / distance
+                if distance > BALL_GRASP_ALIGNMENT_STEP_M:
+                    delta *= BALL_GRASP_ALIGNMENT_STEP_M / distance
                 grasp_alignment_m = float(np.linalg.norm(delta))
                 wanted = tuple(
                     float(value + change)
@@ -3630,7 +3638,7 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
-            self._ball_capture_until_frame = -1
+            self._ball_alignment_error_m = None
             self._ball_closure_streak = 0
             self._ball_closure_streak_frame = -1
             self._ball_finger_holds = {}
@@ -3647,6 +3655,7 @@ class CameraPolicy:
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
             self._ball_capture_until_frame = -1
+            self._ball_alignment_error_m = None
         ball_contact_held = bool(
             getattr(self, "contact_grip_active", False)
             and getattr(self, "contact_grip_object", None) == "ball")
@@ -3688,6 +3697,7 @@ class CameraPolicy:
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
             self._ball_capture_until_frame = -1
+            self._ball_alignment_error_m = None
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
             self._ball_finger_servo = {}
@@ -3721,6 +3731,7 @@ class CameraPolicy:
                     self._ball_sidewall_assist = set()
                     self._ball_enclosure_assist = set()
                     self._ball_capture_until_frame = -1
+                    self._ball_alignment_error_m = None
                     self._ball_finger_holds = {}
                     self._ball_finger_held_groups = set()
                     self._ball_finger_servo = {}
@@ -3791,10 +3802,43 @@ class CameraPolicy:
         except (AttributeError, KeyError, TypeError, p.error):
             thumb_pose_opposed = not bool(
                 getattr(self, "ball_enclosure_targets", {}))
+        ball_alignment_error_m = None
+        if (ball_three_finger
+                and getattr(self, "ball_pinch_center_local", None) is not None
+                and getattr(self, "grasp_link", None) is not None):
+            try:
+                ball_body = env.task.objects.get("ball")
+                hand_state = p.getLinkState(
+                    env.robot_id, self.grasp_link,
+                    computeForwardKinematics=True,
+                    physicsClientId=env.client)
+                ball_position = np.asarray(
+                    p.getBasePositionAndOrientation(
+                        ball_body, physicsClientId=env.client)[0],
+                    dtype=np.float64)
+                sphere_center, _ = p.multiplyTransforms(
+                    hand_state[4], hand_state[5],
+                    np.asarray(
+                        self.ball_pinch_center_local,
+                        dtype=np.float64).tolist(),
+                    [0, 0, 0, 1], physicsClientId=env.client)
+                ball_alignment_error_m = float(np.linalg.norm(
+                    ball_position - np.asarray(
+                        sphere_center, dtype=np.float64)))
+            except (AttributeError, KeyError, TypeError, p.error):
+                ball_alignment_error_m = None
+        if ball_three_finger:
+            self._ball_alignment_error_m = ball_alignment_error_m
         if ball_three_finger:
             action = np.array(self.action, dtype=np.float64, copy=True)
             frame_index = int(getattr(self, "frames", 0))
-            if len(links) >= 2:
+            capture_active = bool(
+                frame_index
+                <= int(getattr(self, "_ball_capture_until_frame", -1)))
+            if (len(links) >= 2
+                    and ball_alignment_error_m is not None
+                    and ball_alignment_error_m
+                    <= BALL_GRASP_CENTER_TOLERANCE_M):
                 # Once two real ball contacts exist, hold the wrist briefly
                 # while the remaining fingers close.  Continuing to follow the
                 # operator here changes the ball/palm relation on every frame,
@@ -3900,7 +3944,12 @@ class CameraPolicy:
                     assist_finger = bool(
                         assist_sidewalls
                         and needs_enclosure
-                        and (finger_name == "thumb" or bool(force_groups)))
+                        and (finger_name == "thumb"
+                             or capture_active
+                             or (bool(force_groups)
+                                 and ball_alignment_error_m is not None
+                                 and ball_alignment_error_m
+                                 <= BALL_GRASP_CENTER_TOLERANCE_M)))
                     if assist_finger:
                         enclosure_values = [
                             float(value)

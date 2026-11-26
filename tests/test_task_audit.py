@@ -592,6 +592,8 @@ class CameraHandPolicyTests(unittest.TestCase):
             "R_ring_intermediate_joint": 1.2,
             "R_pinky_intermediate_joint": 1.1,
         }
+        policy.grasp_link = 1
+        policy.ball_pinch_center_local = np.zeros(3, dtype=np.float64)
         policy._grasp_settle_frames = 0
         policy._grasp_settle_hand_frame = None
         policy._ball_grasp_lift_z = None
@@ -617,6 +619,19 @@ class CameraHandPolicyTests(unittest.TestCase):
         with patch.object(EVAL.p, "getContactPoints",
                           return_value=[contact]), \
                 patch.object(EVAL.p, "getJointInfo", side_effect=joint_info), \
+                patch.object(
+                    EVAL.p, "getBasePositionAndOrientation",
+                    return_value=([0.0, 0.0, 0.0],
+                                  [0.0, 0.0, 0.0, 1.0])), \
+                patch.object(
+                    EVAL.p, "getLinkState",
+                    return_value=[[0, 0, 0], [0, 0, 0, 1],
+                                  [0, 0, 0], [0, 0, 0],
+                                  [0, 0, 0], [0, 0, 0, 1]]), \
+                patch.object(
+                    EVAL.p, "multiplyTransforms",
+                    return_value=([0.0, 0.0, 0.0],
+                                  [0.0, 0.0, 0.0, 1.0])), \
                 patch.object(EVAL.p, "getJointState", return_value=[0.4]):
             policy._update_contact_grip(env)
         self.assertIn("index", policy._ball_finger_held_groups)
