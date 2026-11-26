@@ -104,6 +104,10 @@ BALL_CONTACT_MOTOR_FORCE_N = 20.0
 BALL_HAND_LINK_MASS_KG = 0.03
 BALL_GRASP_SETTLE_FRAMES = 16
 BALL_CLOSURE_CONFIRM_FRAMES = 3
+BALL_THUMB_OPPOSITION_YAW = 1.10
+BALL_THUMB_OPPOSITION_PITCH = 0.50
+BALL_THUMB_MIN_OPPOSITION_YAW = 1.00
+BALL_THUMB_MIN_OPPOSITION_PITCH = 0.43
 HAND_COLLISION_MARGIN_M = 0.006
 HAND_CCD_RADIUS_M = 0.008
 # Distinguishes "read the next frame from the source" from a legitimate empty
@@ -412,6 +416,13 @@ def has_thumb_opposition(link_names):
         "thumb" in name
         and ("distal" in name or "intermediate" in name)
         for name in lowered)
+
+
+def thumb_opposition_pose_ready(yaw, pitch) -> bool:
+    """Whether the thumb has crossed out of the web-side approach."""
+    return bool(
+        float(yaw) >= BALL_THUMB_MIN_OPPOSITION_YAW
+        and float(pitch) >= BALL_THUMB_MIN_OPPOSITION_PITCH)
 
 
 def contact_wrench_force_closure(contact_points, object_position,
@@ -2549,8 +2560,11 @@ class CameraPolicy:
                         self.ball_pinch_center_local = np.asarray(
                             MEASURED_BALL_CAGE_CENTER,
                             dtype=np.float64)
+                        enclosure_pose = self.ball_pinch_pose.copy()
+                        enclosure_pose[0] = BALL_THUMB_OPPOSITION_YAW
+                        enclosure_pose[5] = BALL_THUMB_OPPOSITION_PITCH
                         enclosure = self.native_hand_spec.expand(
-                            self.ball_pinch_pose)
+                            enclosure_pose)
                         self.ball_enclosure_targets = {
                             name: float(value)
                             for name, value in enclosure.items()}
@@ -3760,6 +3774,23 @@ class CameraPolicy:
             if part in name
         }
         thumb_opposed = has_thumb_opposition(lowered)
+        thumb_pose_opposed = False
+        try:
+            thumb_yaw_joint = env.robot_loader.all_joints[
+                "R_thumb_proximal_yaw_joint"]
+            thumb_pitch_joint = env.robot_loader.all_joints[
+                "R_thumb_proximal_pitch_joint"]
+            thumb_yaw = float(p.getJointState(
+                env.robot_id, thumb_yaw_joint,
+                physicsClientId=env.client)[0])
+            thumb_pitch = float(p.getJointState(
+                env.robot_id, thumb_pitch_joint,
+                physicsClientId=env.client)[0])
+            thumb_pose_opposed = thumb_opposition_pose_ready(
+                thumb_yaw, thumb_pitch)
+        except (AttributeError, KeyError, TypeError, p.error):
+            thumb_pose_opposed = not bool(
+                getattr(self, "ball_enclosure_targets", {}))
         if ball_three_finger:
             action = np.array(self.action, dtype=np.float64, copy=True)
             frame_index = int(getattr(self, "frames", 0))
@@ -3862,9 +3893,13 @@ class CameraPolicy:
                     if finger_name == "thumb":
                         finger_supported = (
                             finger_supported and thumb_opposed)
+                    needs_enclosure = not finger_supported
+                    if finger_name == "thumb":
+                        needs_enclosure = bool(
+                            needs_enclosure or not thumb_pose_opposed)
                     if (assist_sidewalls
                             and bool(force_groups)
-                            and not finger_supported):
+                            and needs_enclosure):
                         enclosure_values = [
                             float(value)
                             for target_name, value in getattr(
@@ -3911,6 +3946,7 @@ class CameraPolicy:
 
             if (len(links) < 5 or not has_thumb
                     or not thumb_opposed
+                    or not thumb_pose_opposed
                     or len(contacted_fingers) < 4
                     or not has_knuckle_side_support(lowered)):
                 self._ball_force_closure = False

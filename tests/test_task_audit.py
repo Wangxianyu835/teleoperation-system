@@ -835,6 +835,8 @@ class CameraHandPolicyTests(unittest.TestCase):
             "R_thumb_intermediate"]))
         self.assertFalse(EVAL.has_thumb_opposition([
             "R_thumb_proximal"]))
+        self.assertTrue(EVAL.thumb_opposition_pose_ready(1.28, 0.46))
+        self.assertFalse(EVAL.thumb_opposition_pose_ready(1.28, 0.20))
 
     def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
         half = EVAL.fist_target_strength(0.50, 0.30)

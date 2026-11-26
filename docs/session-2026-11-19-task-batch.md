@@ -2294,3 +2294,39 @@ tests.test_task_audit: 80 passed
 
 捕获期间仍允许手指关节闭合，但不再用球心追随手腕移动，避免“每帧追一下、
 刚碰到又滑走”。遥测新增 `ball_capture_frames_remaining`。
+
+### 2026-11-26 拇指运动学扫描与真正对掌位
+
+现场反馈“拇指仍然靠近虎口”。对 H1-2 模型固定其余四指，只扫描拇指
+`yaw`/`pitch` 并计算 `R_thumb_distal` 相对掌内球心的位置：
+
+```text
+原五指位姿拇指：yaw≈1.25, pitch≈0.20
+    指腹仍在虎口附近，常见接触是 thumb_proximal
+
+候选对掌位：yaw=1.10, pitch=0.50
+    thumb_distal 到球心约 42.1 mm
+    与食指/中指平均距离约 36 mm
+```
+
+从已经稳定的五指接触出发，只把拇指目标改到 `yaw=1.10, pitch=0.50`，
+保持 180 步后：
+
+```text
+thumb:  359 contact steps
+index:  180
+middle: 186
+ring:   180
+pinky:  184
+```
+
+其中 `R_thumb_distal` 在 179/180 步接触，说明拇指指腹已经跨向其余手指一侧，
+不是只靠虎口近端顶球。因此拇指补偿目标改为：
+
+```text
+yaw   = 1.10
+pitch = 0.50
+```
+
+并规定实际拇指至少达到 `yaw>=1.00, pitch>=0.43`、且由
+`thumb_distal/thumb_intermediate` 接触球，才允许进入力闭合与抬升。
