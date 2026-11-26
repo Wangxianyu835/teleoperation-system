@@ -1,4 +1,4 @@
-"""Check calibrated FFG replay against a static left L21 in PyBullet DIRECT."""
+"""Check calibrated FFG replay against a static left L21 and optionally preview it."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,7 +70,22 @@ def solve_ik(fk, target, previous, mapper):
     return candidate
 
 
-def benchmark(path, args, mapper, guard, set_pose, read_pose, fk):
+def wait_in_preview(client, deadline=None):
+    while p.isConnected(client):
+        keys = p.getKeyboardEvents(physicsClientId=client)
+        if keys.get(ord("q"), 0) & p.KEY_WAS_TRIGGERED:
+            return False
+        if deadline is None:
+            time.sleep(0.02)
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        time.sleep(min(remaining, 0.02))
+    return False
+
+
+def benchmark(path, args, mapper, guard, set_pose, read_pose, fk, *, preview_client=None):
     capture = read_left_capture(path)
     gaps_ms = np.diff(capture.host_time_ns) / 1_000_000
     logging.info("%s: %d frames, max gap %.3f ms, gaps >100 ms: %d",
@@ -85,10 +101,16 @@ def benchmark(path, args, mapper, guard, set_pose, read_pose, fk):
     clipped = np.zeros(len(mapper.channels), dtype=np.int64)
     errors = []
     injected_hold = False
+    first_sample_ns = int(capture.host_time_ns[0])
+    started = time.monotonic()
     for index, sample in enumerate(iter_samples(capture)):
         is_last = index == capture.sample_count - 1
         if index % args.stride and not is_last:
             continue
+        if preview_client is not None:
+            elapsed = (sample.host_time_ns - first_sample_ns) / 1_000_000_000
+            if not wait_in_preview(preview_client, started + elapsed / args.speed):
+                return False
         result, fraction = mapper.map(sample)
         if not result.valid:
             counts["invalid"] += 1
@@ -154,6 +176,7 @@ def benchmark(path, args, mapper, guard, set_pose, read_pose, fk):
                      np.sqrt(np.mean(residuals[:, i] ** 2)), np.max(np.abs(residuals[:, i])))
     if args.inject_ik_failure and (not injected_hold or counts["ik_ok"] == 0):
         raise RuntimeError("Expected a successful IK solve and an exact hold on injected failure")
+    return True
 
 
 def main():
@@ -161,6 +184,8 @@ def main():
     parser.add_argument("files", nargs="+", type=Path)
     parser.add_argument("--ffg-calibration", required=True, type=Path)
     parser.add_argument("--ffg-map", required=True, type=Path)
+    parser.add_argument("--preview", action="store_true", help="Play the recording in a PyBullet window")
+    parser.add_argument("--speed", type=float, default=1.0, help="Preview speed multiplier")
     parser.add_argument("--stride", type=int, default=1, help="Evaluate every Nth frame and the last frame")
     parser.add_argument("--log-every", type=int, default=100, help="Log details every N evaluated frames")
     parser.add_argument("--ik", action="store_true", help="Diagnostic L21 FK/IK round trip")
@@ -168,6 +193,8 @@ def main():
     args = parser.parse_args()
     if min(args.stride, args.log_every) < 1 or (args.inject_ik_failure and not args.ik):
         parser.error("Stride and log interval must be positive. Injection requires --ik.")
+    if not np.isfinite(args.speed) or args.speed <= 0:
+        parser.error("--speed must be finite and positive")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     spec = load_hand_spec("l21", "left")
@@ -177,9 +204,9 @@ def main():
     def fk(positions):
         return reference_positions(tree, spec.root_link, spec.expand(positions), spec.tip_frames)
 
-    client = p.connect(p.DIRECT)
+    client = p.connect(p.GUI if args.preview else p.DIRECT)
     if client < 0:
-        raise RuntimeError("Cannot open PyBullet DIRECT")
+        raise RuntimeError("Cannot open PyBullet " + ("GUI" if args.preview else "DIRECT"))
     try:
         body = p.loadURDF(str(spec.urdf_path), useFixedBase=True, physicsClientId=client)
         joint_index = {
@@ -200,10 +227,32 @@ def main():
         guard = L21CollisionGuard(scene, "left")
         if guard.violations() is not None:
             raise RuntimeError("L21 reference pose violates the inter-finger clearance")
+        if args.preview:
+            p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=client)
+            p.resetDebugVisualizerCamera(
+                cameraDistance=0.48,
+                cameraYaw=40,
+                cameraPitch=-20,
+                cameraTargetPosition=[0.0, 0.0, 0.10],
+                physicsClientId=client,
+            )
+            logging.info("Preview at %.2fx. Rotate or zoom with the mouse. Press Q to close.", args.speed)
         for path in args.files:
-            benchmark(path, args, mapper, guard, set_pose, read_pose, fk)
+            completed = benchmark(
+                path, args, mapper, guard, set_pose, read_pose, fk,
+                preview_client=client if args.preview else None,
+            )
+            if not completed:
+                return
+        if args.preview:
+            logging.info("Playback finished. The last pose stays visible until Q or window close.")
+            wait_in_preview(client)
+    except p.error:
+        if not args.preview or p.isConnected(client):
+            raise
     finally:
-        p.disconnect(client)
+        if p.isConnected(client):
+            p.disconnect(client)
 
 
 if __name__ == "__main__":
