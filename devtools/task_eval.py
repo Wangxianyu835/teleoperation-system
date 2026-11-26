@@ -2466,6 +2466,7 @@ class CameraPolicy:
         self._ball_sidewall_assist = set()
         self._ball_enclosure_assist = set()
         self._ball_capture_until_frame = -1
+        self._ball_center_hold_until_frame = -1
         self._ball_alignment_error_m = None
         self._ball_pending_center_hold = False
         self._ball_finger_holds = {}
@@ -3261,6 +3262,10 @@ class CameraPolicy:
                         self._ball_alignment_error_m), 2)),
                 "ball_pending_center_hold": bool(getattr(
                     self, "_ball_pending_center_hold", False)),
+                "ball_center_hold_frames_remaining": max(
+                    0, int(getattr(
+                        self, "_ball_center_hold_until_frame", -1))
+                    - int(getattr(self, "frames", 0))),
                 "ball_finger_held_groups": sorted(
                     getattr(self, "_ball_finger_held_groups", set())),
                 "ball_finger_forces_n": {
@@ -3409,10 +3414,16 @@ class CameraPolicy:
             and self.frames
             <= int(getattr(self, "_ball_capture_until_frame", -1))
             and self.last_commanded_target is not None)
+        ball_center_hold = bool(
+            not bool((getattr(self, "last_hand", None) or {}).get(
+                "grasp_release_requested", False))
+            and self.frames
+            <= int(getattr(self, "_ball_center_hold_until_frame", -1))
+            and self.last_commanded_target is not None)
         if grasp_settle_frames > 0:
             self._grasp_settle_frames = grasp_settle_frames - 1
         if ((self._arm_stationary or grasp_settle_hold
-             or ball_capture_hold)
+             or ball_capture_hold or ball_center_hold)
                 and self.last_commanded_target is not None):
             wanted = tuple(float(value) for value in self.last_commanded_target)
             target_slew_limited = False
@@ -3669,6 +3680,7 @@ class CameraPolicy:
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
             self._ball_capture_until_frame = -1
+            self._ball_center_hold_until_frame = -1
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
         ball_contact_held = bool(
@@ -3712,6 +3724,7 @@ class CameraPolicy:
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
             self._ball_capture_until_frame = -1
+            self._ball_center_hold_until_frame = -1
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
             self._ball_finger_holds = {}
@@ -3747,6 +3760,7 @@ class CameraPolicy:
                     self._ball_sidewall_assist = set()
                     self._ball_enclosure_assist = set()
                     self._ball_capture_until_frame = -1
+                    self._ball_center_hold_until_frame = -1
                     self._ball_alignment_error_m = None
                     self._ball_pending_center_hold = False
                     self._ball_finger_holds = {}
@@ -3852,6 +3866,11 @@ class CameraPolicy:
             capture_active = bool(
                 frame_index
                 <= int(getattr(self, "_ball_capture_until_frame", -1)))
+            if len(links) >= 2:
+                self._ball_center_hold_until_frame = max(
+                    int(getattr(
+                        self, "_ball_center_hold_until_frame", -1)),
+                    frame_index + 20)
             if (len(links) >= 2
                     and ball_alignment_error_m is not None
                     and ball_alignment_error_m
