@@ -3966,6 +3966,18 @@ class CameraPolicy:
 
             sidewall_assist = set()
             enclosure_assist = set()
+            envelope_complete = bool(
+                thumb_opposed
+                and thumb_pose_opposed
+                and len(contacted_fingers) >= 4
+                and has_knuckle_side_support(lowered))
+            preclosure_active = bool(
+                assist_sidewalls
+                and bool(force_groups)
+                and (capture_active
+                     or (ball_alignment_error_m is not None
+                         and ball_alignment_error_m
+                         <= BALL_GRASP_CENTER_TOLERANCE_M)))
             for finger_name, state in servo.items():
                 observed = float(force_groups.get(finger_name, 0.0))
                 alpha = BALL_CONTACT_FORCE_FILTER_ALPHA
@@ -3997,6 +4009,8 @@ class CameraPolicy:
                     if finger_name == "thumb":
                         needs_enclosure = bool(
                             needs_enclosure or not thumb_pose_opposed)
+                    if preclosure_active:
+                        needs_enclosure = True
                     assist_finger = bool(
                         assist_sidewalls
                         and needs_enclosure
@@ -4031,8 +4045,10 @@ class CameraPolicy:
                         BALL_CONTACT_MAX_FORCE_N))
                     target = contact_servo_target(
                         previous, desired,
-                        (0.0 if (finger_name == "thumb"
-                                 and not thumb_pose_opposed)
+                        (0.1 if ((finger_name == "thumb"
+                                  and not thumb_pose_opposed)
+                                 or (preclosure_active
+                                     and not envelope_complete))
                          else filtered),
                         target_force=preload_force)
                     state["targets"][name] = float(target)
