@@ -2193,3 +2193,42 @@ ball lift:  17.2 mm
 py_compile: OK
 tests.test_task_audit: 79 passed
 ```
+
+### 2026-11-26 无名指/小指侧墙补偿
+
+恢复操作者原始 Dex 手型后的现场试验（`contact_preload_20261126_v26_right.jsonl`）
+表明，原手型本身无法保证无名指和小指同时形成侧墙：
+
+```text
+接触帧：149 / 803
+有接触的连杆：
+  ring intermediate  75 帧
+  middle intermediate 61 帧
+  pinky intermediate  57 帧
+  thumb proximal      57 帧
+  index intermediate  52 帧
+最大滑动比：1.0
+球高始终约 1.147 m
+```
+
+当拇指、食指和中指先接触时，无名指或小指经常还没有闭合到球侧面，于是球可以从
+掌侧空位漏出。这里没有再次覆盖整只手，而是采用 TacDexGrasp 的渐近闭合规则：
+
+```text
+拇指/食指/中指/掌腕：
+    保持操作者 Dex 映射 + 接触力伺服
+
+无名指/小指：
+    若尚未接触球，则只在该指组上补到实测五指侧墙位形
+    一旦接触，立即转为同样的切向/法向力闭环
+```
+
+侧墙补偿值取自已经验证过五指接触的
+`MEASURED_BALL_CAGE_POSE`，且只提高闭合目标，不降低操作者当前要求。补偿状态
+写入遥测 `ball_sidewall_assist`，可以逐帧检查是哪根手指在补侧墙。
+
+回归测试：
+
+```text
+CameraHandPolicyTests: 43 passed
+```

@@ -587,6 +587,10 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy._ball_finger_forces = {}
         policy._ball_finger_commands = {}
         policy._ball_finger_servo_frame = -1
+        policy.ball_enclosure_targets = {
+            "R_ring_intermediate_joint": 1.2,
+            "R_pinky_intermediate_joint": 1.1,
+        }
         policy._grasp_settle_frames = 0
         policy._grasp_settle_hand_frame = None
         policy._ball_grasp_lift_z = None
@@ -615,6 +619,8 @@ class CameraHandPolicyTests(unittest.TestCase):
                 patch.object(EVAL.p, "getJointState", return_value=[0.4]):
             policy._update_contact_grip(env)
         self.assertIn("index", policy._ball_finger_held_groups)
+        self.assertEqual(
+            {"ring", "pinky"}, policy._ball_sidewall_assist)
         self.assertGreater(policy.action[1], 0.4)
         self.assertLess(policy.action[1], 0.8)
         self.assertGreater(policy.action[2], 0.4)

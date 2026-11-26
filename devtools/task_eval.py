@@ -2440,6 +2440,7 @@ class CameraPolicy:
         self._ball_slip_margin_ok = False
         self._ball_closure_streak = 0
         self._ball_closure_streak_frame = -1
+        self._ball_sidewall_assist = set()
         self._ball_finger_holds = {}
         self._ball_finger_held_groups = set()
         self._ball_finger_servo = {}
@@ -2457,6 +2458,7 @@ class CameraPolicy:
         self._sphere_cage_active = False
         self.ball_pinch_pose = None
         self.ball_pinch_center_local = None
+        self.ball_enclosure_targets = {}
         self._ball_pinch_active = False
         self.pinch_correction_alpha = 0.0
         self.pinch_correction_frames = 0
@@ -2536,6 +2538,13 @@ class CameraPolicy:
                         self.ball_pinch_center_local = np.asarray(
                             MEASURED_BALL_CAGE_CENTER,
                             dtype=np.float64)
+                        enclosure = self.native_hand_spec.expand(
+                            self.ball_pinch_pose)
+                        self.ball_enclosure_targets = {
+                            name: float(value)
+                            for name, value in enclosure.items()
+                            if ("ring" in name.lower()
+                                or "pinky" in name.lower())}
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
                 self.hand_retargeter, self.hand_backend_name, self.hand_backend_note = \
@@ -3206,6 +3215,8 @@ class CameraPolicy:
                     self, "_ball_slip_margin_ok", False)),
                 "ball_closure_streak": int(getattr(
                     self, "_ball_closure_streak", 0)),
+                "ball_sidewall_assist": sorted(
+                    getattr(self, "_ball_sidewall_assist", set())),
                 "ball_finger_held_groups": sorted(
                     getattr(self, "_ball_finger_held_groups", set())),
                 "ball_finger_forces_n": {
@@ -3580,8 +3591,10 @@ class CameraPolicy:
             self._ball_force_closure = False
             self._ball_slip_ratio = None
             self._ball_slip_margin_ok = False
+            self._ball_sidewall_assist = set()
             self._ball_closure_streak = 0
             self._ball_closure_streak_frame = -1
+            self._ball_sidewall_assist = set()
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
             self._ball_finger_servo = {}
@@ -3606,6 +3619,10 @@ class CameraPolicy:
              or (str(getattr(env, "task_name", "")).startswith("ball")
                  and ball_hand_intent))
             and env.task.objects.get("ball") is not None)
+        assist_sidewalls = bool(
+            ball_three_finger
+            and (finger == "fist"
+                 or getattr(self, "_ball_pinch_active", False)))
         if finger == "fist" and not ball_three_finger:
             # An explicit fist must keep closing all four fingers. Contact
             # stopping is a pinch-compliance aid, not a way to freeze a fist
@@ -3623,6 +3640,7 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_closure_streak = 0
             self._ball_closure_streak_frame = -1
+            self._ball_sidewall_assist = set()
             self._ball_finger_holds = {}
             self._ball_finger_held_groups = set()
             self._ball_finger_servo = {}
@@ -3653,6 +3671,7 @@ class CameraPolicy:
                     self._ball_slip_margin_ok = False
                     self._ball_closure_streak = 0
                     self._ball_closure_streak_frame = -1
+                    self._ball_sidewall_assist = set()
                     self._ball_finger_holds = {}
                     self._ball_finger_held_groups = set()
                     self._ball_finger_servo = {}
@@ -3769,6 +3788,7 @@ class CameraPolicy:
                             tangent_groups.get(finger_name, 0.0)
                             + tangential_force)
 
+            sidewall_assist = set()
             for finger_name, state in servo.items():
                 observed = float(force_groups.get(finger_name, 0.0))
                 alpha = BALL_CONTACT_FORCE_FILTER_ALPHA
@@ -3791,6 +3811,18 @@ class CameraPolicy:
                     if slot is None or slot < 0 or slot >= action.size:
                         continue
                     desired = self._ball_finger_commands.get(name, previous)
+                    if (assist_sidewalls
+                            and finger_name in ("ring", "pinky")
+                            and force_groups.get(finger_name, 0.0) <= 0.05):
+                        enclosure_values = [
+                            float(value)
+                            for target_name, value in getattr(
+                                self, "ball_enclosure_targets", {}).items()
+                            if finger_name in target_name.lower()]
+                        if enclosure_values:
+                            desired = max(
+                                float(desired), max(enclosure_values))
+                            sidewall_assist.add(finger_name)
                     required_force = (
                         filtered_tangent
                         / max(
@@ -3813,6 +3845,7 @@ class CameraPolicy:
             self._ball_finger_held_groups = {
                 finger_name for finger_name, force in force_groups.items()
                 if force > 0.05}
+            self._ball_sidewall_assist = sidewall_assist
             self._ball_slip_ratio = (
                 max(slip_ratios) if slip_ratios else None)
             self._ball_slip_margin_ok = bool(
