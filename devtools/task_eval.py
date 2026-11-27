@@ -2589,6 +2589,7 @@ class CameraPolicy:
         self.ball_pinch_pose = None
         self.ball_pinch_center_local = None
         self.ball_enclosure_targets = {}
+        self.ball_open_targets = {}
         self._ball_pinch_active = False
         self.pinch_correction_alpha = 0.0
         self.pinch_correction_frames = 0
@@ -2676,6 +2677,13 @@ class CameraPolicy:
                         self.ball_enclosure_targets = {
                             name: float(value)
                             for name, value in enclosure.items()}
+                        open_pose = np.asarray(
+                            self.native_hand_spec.q_reference,
+                            dtype=np.float64)
+                        self.ball_open_targets = {
+                            name: float(value)
+                            for name, value in
+                            self.native_hand_spec.expand(open_pose).items()}
             else:
                 from teleoperation.applications.realtime_hand_sim import build_retargeter
                 self.hand_retargeter, self.hand_backend_name, self.hand_backend_note = \
@@ -4169,6 +4177,9 @@ class CameraPolicy:
                         BALL_CONTACT_ENGAGE_HOLD_UPDATES)
                 contact_hold = int(state.get(
                     "contact_hold_updates", 0)) > 0
+                if capture_active and not capture_centered:
+                    contact_hold = False
+                    state["contact_engaged"] = False
                 if not finger_supported and not contact_hold:
                     state["contact_engaged"] = False
                 for name, previous in state.get("targets", {}).items():
@@ -4186,7 +4197,9 @@ class CameraPolicy:
                         # Centering comes first. Any finger closure at a 35-60 mm
                         # palm offset pushes the ball away faster than the wrist
                         # can recover.
-                        desired = previous
+                        desired = float(getattr(
+                            self, "ball_open_targets", {}).get(
+                                name, previous))
                     elif (capture_active and not thumb_gate_open
                           and finger_name != "thumb"):
                         # Establish opposition before the other four fingers
