@@ -453,6 +453,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.side = "right"
         policy.last_pinch = {"finger": "fist", "strength": 0.8}
         policy._ball_pinch_active = True
+        policy._ball_thumb_gate_open = False
         policy.grasp_constraint = None
         policy.grasp_feedback = {"object": None}
         policy.contact_grip_active = False
@@ -686,19 +687,40 @@ class CameraHandPolicyTests(unittest.TestCase):
         env = SimpleNamespace(
             robot_id=1, client=0, task_name="balltrashcan",
             task=SimpleNamespace(objects={"ball": 2}),
+            robot_loader=SimpleNamespace(all_joints={
+                "R_thumb_proximal_yaw_joint": 100,
+                "R_thumb_proximal_pitch_joint": 101}),
             action_joint_indices=list(range(10, 15)))
-        link_names = {11: b"R_index_intermediate"}
+        link_names = {
+            10: b"R_thumb_intermediate",
+            11: b"R_index_intermediate",
+        }
 
         def joint_info(_body, link, **_kwargs):
             info = [0] * 13
             info[12] = link_names[link]
             return info
 
-        contact = [0] * 11
-        contact[3] = 11
-        contact[9] = 1.0
+        thumb_contact = [0] * 11
+        thumb_contact[3] = 10
+        thumb_contact[9] = 1.0
+        index_contact = [0] * 11
+        index_contact[3] = 11
+        index_contact[9] = 1.0
+
+        def joint_state(_body, joint, **_kwargs):
+            if joint == 100:
+                return [1.20, 0.0, 0.0]
+            if joint == 101:
+                return [0.50, 0.0, 0.0]
+            return [0.4, 0.0, 0.0, 0.0, 0.0]
+
         with patch.object(EVAL.p, "getContactPoints",
-                          return_value=[contact]), \
+                          side_effect=([
+                              [thumb_contact, index_contact],
+                              [thumb_contact, index_contact],
+                              [index_contact],
+                              [index_contact]])), \
                 patch.object(EVAL.p, "getJointInfo", side_effect=joint_info), \
                 patch.object(
                     EVAL.p, "getBasePositionAndOrientation",
@@ -713,13 +735,16 @@ class CameraHandPolicyTests(unittest.TestCase):
                     EVAL.p, "multiplyTransforms",
                     return_value=([0.0, 0.0, 0.0],
                                   [0.0, 0.0, 0.0, 1.0])), \
-                patch.object(EVAL.p, "getJointState", return_value=[0.4]):
+                patch.object(EVAL.p, "getJointState", side_effect=joint_state):
             policy._update_contact_grip(env)
             policy.frames = 8
             policy._update_contact_grip(env)
+            self.assertTrue(
+                policy._ball_thumb_gate_open,
+                "thumb opposition must open after the capture latch is active")
             self.assertIn("index", policy._ball_finger_held_groups)
             self.assertEqual(
-                {"ring", "pinky"}, policy._ball_sidewall_assist)
+            {"pinky"}, policy._ball_sidewall_assist)
             self.assertEqual(
                 {"thumb", "ring", "pinky"}, policy._ball_enclosure_assist)
             self.assertGreater(policy.action[1], 0.4)
@@ -727,6 +752,11 @@ class CameraHandPolicyTests(unittest.TestCase):
             self.assertGreater(policy.action[2], 0.4)
             self.assertLess(policy.action[2], 0.8)
             policy.frames = 9
+            policy._update_contact_grip(env)
+            self.assertTrue(
+                policy._ball_thumb_gate_open,
+                "thumb opposition must stay latched after contact jitter")
+            policy.frames = 10
             policy._ball_pinch_active = False
             policy.last_hand = {"valid": True}
             policy.last_pinch = {"finger": "fist", "strength": 1.0}
@@ -735,8 +765,9 @@ class CameraHandPolicyTests(unittest.TestCase):
             7 + EVAL.BALL_CAPTURE_LATCH_FRAMES,
             policy._ball_capture_until_frame)
         self.assertGreater(policy._ball_capture_until_frame, policy.frames)
-        self.assertEqual(1, policy._ball_capture_trigger_contacts)
+        self.assertEqual(2, policy._ball_capture_trigger_contacts)
         self.assertIsNotNone(policy._ball_capture_hand_frame)
+        self.assertTrue(policy._ball_thumb_gate_open)
 
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):
         self.assertFalse(EVAL.camera_objects_frozen("on", True))
@@ -936,16 +967,16 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(changed)
 
     def test_pinky_knuckle_not_fingertip_is_required_as_side_wall(self):
-        self.assertTrue(EVAL.has_knuckle_side_support([
+        self.assertTrue(EVAL.has_pinky_side_support([
             "R_thumb_distal", "R_index_intermediate",
             "R_middle_intermediate", "R_ring_intermediate",
             "R_pinky_proximal"]))
-        self.assertTrue(EVAL.has_knuckle_side_support([
+        self.assertTrue(EVAL.has_pinky_side_support([
             "R_pinky_intermediate"]))
-        self.assertFalse(EVAL.has_knuckle_side_support([
+        self.assertFalse(EVAL.has_pinky_side_support([
             "R_pinky_distal"]))
-        self.assertFalse(EVAL.has_knuckle_side_support([
-            "R_ring_tip"]))
+        self.assertFalse(EVAL.has_pinky_side_support([
+            "R_ring_intermediate"]))
 
     def test_thumb_opposition_requires_pad_or_middle_link(self):
         self.assertTrue(EVAL.has_thumb_opposition([
@@ -963,6 +994,10 @@ class CameraHandPolicyTests(unittest.TestCase):
             True, True, False, False))
         self.assertFalse(EVAL.latched_ball_thumb_gate(
             True, False, True, True))
+        self.assertEqual(
+            0.50, EVAL.ball_thumb_capture_target(1.10, 0.50, True))
+        self.assertEqual(
+            1.10, EVAL.ball_thumb_capture_target(1.10, 0.50, False))
 
     def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
         half = EVAL.fist_target_strength(0.50, 0.30)

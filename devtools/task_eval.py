@@ -408,11 +408,11 @@ def limit_pose_step(current, desired, max_step):
     return previous + offset * (limit / distance), True
 
 
-def has_knuckle_side_support(link_names):
-    """Require a ring/pinky proximal or middle joint to close the side wall."""
+def has_pinky_side_support(link_names):
+    """Require the pinky knuckle to close the only side wall."""
     lowered = [str(name).lower() for name in link_names]
     return any(
-        any(finger in name for finger in ("ring", "pinky"))
+        "pinky" in name
         and ("proximal" in name or "intermediate" in name)
         for name in lowered
     )
@@ -614,6 +614,14 @@ def latched_ball_thumb_gate(previous, capture_active,
         return False
     return bool(previous or ball_thumb_gate_open(
         thumb_contact, thumb_pose_ready))
+
+
+def ball_thumb_capture_target(operator_target, validated_target,
+                              capture_active):
+    """Use the contact-validated thumb target while capture is active."""
+    if capture_active and validated_target is not None:
+        return float(validated_target)
+    return float(operator_target)
 
 
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
@@ -3790,7 +3798,6 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
-            self._ball_thumb_gate_open = False
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
         ball_contact_held = bool(
@@ -4064,11 +4071,16 @@ class CameraPolicy:
 
             sidewall_assist = set()
             enclosure_assist = set()
+            thumb_capture_targets = {
+                name: float(value)
+                for name, value in getattr(
+                    self, "ball_enclosure_targets", {}).items()
+                if "thumb" in name.lower()}
             envelope_complete = bool(
                 thumb_opposed
                 and thumb_pose_opposed
                 and len(contacted_fingers) >= 4
-                and has_knuckle_side_support(lowered))
+                and has_pinky_side_support(lowered))
             thumb_gate_open = latched_ball_thumb_gate(
                 getattr(self, "_ball_thumb_gate_open", False),
                 capture_active, thumb_opposed, thumb_pose_opposed)
@@ -4107,6 +4119,14 @@ class CameraPolicy:
                             needs_enclosure or not thumb_pose_opposed)
                     if preclosure_active:
                         needs_enclosure = True
+                    if (capture_active and finger_name == "thumb"
+                            and name in thumb_capture_targets):
+                        # The operator fist can request a larger thumb sweep
+                        # than the pose validated by contact; use the measured
+                        # opposition pose exactly until the cage closes.
+                        desired = ball_thumb_capture_target(
+                            desired, thumb_capture_targets[name],
+                            capture_active)
                     if (capture_active and not thumb_gate_open
                             and finger_name != "thumb"):
                         # Establish opposition before the other four fingers
@@ -4119,7 +4139,7 @@ class CameraPolicy:
                         and (finger_name == "thumb"
                              or (bool(force_groups)
                                  and (capture_active
-                                      or finger_name in ("ring", "pinky")
+                                      or finger_name == "pinky"
                                       or (ball_alignment_error_m is not None
                                           and ball_alignment_error_m
                                           <= BALL_GRASP_CENTER_TOLERANCE_M)))))
@@ -4133,8 +4153,8 @@ class CameraPolicy:
                             desired = max(
                                 float(desired), max(enclosure_values))
                             enclosure_assist.add(finger_name)
-                            if finger_name in ("ring", "pinky"):
-                                sidewall_assist.add(finger_name)
+                            if finger_name == "pinky":
+                                sidewall_assist.add("pinky")
                     required_force = (
                         filtered_tangent
                         / max(
@@ -4180,7 +4200,7 @@ class CameraPolicy:
                     or not thumb_opposed
                     or not thumb_pose_opposed
                     or len(contacted_fingers) < 4
-                    or not has_knuckle_side_support(lowered)):
+                    or not has_pinky_side_support(lowered)):
                 self._ball_force_closure = False
                 self._ball_closure_streak = 0
                 return

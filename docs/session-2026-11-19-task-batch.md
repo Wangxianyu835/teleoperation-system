@@ -2587,6 +2587,39 @@ E:\python3.11.7\Lib\site-packages
 原控制器在 `继续闭合 / 回退` 之间频繁切换。新参数先经过单元测试；由于后续
 摄像头设备在启动时读取失败，尚未取得这一版完整现场 trial。
 
+### 拇指对掌锁存与粉指独侧墙（按最新现场要求）
+
+`ball_mouse_always_v62_20261127_right.jsonl` 是带鼠标的 partial trial，共
+`666` 帧。捕获窗口持续 `51` 帧，掌内误差最小 `12.48 mm`，但
+`ball_thumb_gate_open` 只有 `2` 帧，力闭合 `0` 帧。定位到两个直接问题：
+
+1. 球任务的每帧瞬态初始化仍把 `_ball_thumb_gate_open` 清零，导致对掌门
+   刚建立就失效。
+2. 操作者 `fist` 给出的拇指目标大于实测接触位姿，代码取
+   `max(operator, cage)` 后实际下发到 `yaw≈1.29 / pitch≈0.97`，而验证过的
+   对掌位是 `1.10 / 0.50`；结果 yaw 到位时 pitch 被压回，pitch 到位时 yaw
+   又偏开。
+
+处理：
+
+- 移除每帧对拇指门的清零；只在释放、显式拳头离开球任务或捕获最终结束时清掉。
+- 捕获期间对拇指使用实测对掌位姿作为精确目标，不再被操作者更大的关节目标覆盖。
+- 四指仍等到拇指指腹接触且姿态达标后才放开闭合。
+
+最新分工固定为：
+
+```text
+抓取手指：thumb + index + middle + ring
+唯一侧挡：pinky proximal / intermediate
+```
+
+`ring` 不再计入侧墙，只参与抓取和力闭合。最终判据仍要求五指都真实接触，
+粉指近端或中间关节形成侧挡，并通过摩擦锥 wrench 力闭合。
+
+`ball_thumb_latched_v63_20261127_right.jsonl` 是另一次 partial trial：
+`605` 帧，捕获窗口恰好 `90` 帧，但拇指门 `0` 帧。该轮在修复前运行，
+用于确认“如果对掌姿态没有同时满足，系统仍不会放开四指或误抬升”。
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)
