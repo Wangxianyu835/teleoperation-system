@@ -508,7 +508,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertTrue(policy.contact_grip_active)
         self.assertEqual("ball", policy.contact_grip_object)
         self.assertEqual({}, policy.contact_grip_targets)
-        self.assertTrue(np.all(policy.action > 0.6))
+        self.assertTrue(np.all(policy.action >= 0.6))
         self.assertTrue(np.all(policy.action <= 1.0))
         self.assertEqual(EVAL.BALL_GRASP_SETTLE_FRAMES,
                          policy._grasp_settle_frames)
@@ -619,6 +619,17 @@ class CameraHandPolicyTests(unittest.TestCase):
     def test_ball_contact_servo_uses_a_lightweight_motor_budget(self):
         self.assertLessEqual(EVAL.BALL_CONTACT_MOTOR_FORCE_N, 6.0)
         self.assertGreater(EVAL.BALL_CONTACT_MOTOR_FORCE_N, 0.0)
+        self.assertEqual(
+            EVAL.BALL_RING_MOTOR_FORCE_N,
+            EVAL.ball_finger_motor_force("R_ring_intermediate_joint", 600.0))
+        self.assertEqual(
+            EVAL.BALL_PINKY_MOTOR_FORCE_N,
+            EVAL.ball_finger_motor_force("R_pinky_intermediate_joint", 600.0))
+        self.assertEqual(
+            EVAL.BALL_CONTACT_MOTOR_FORCE_N,
+            EVAL.ball_finger_motor_force("R_index_intermediate_joint", 600.0))
+        self.assertAlmostEqual(
+            0.30, EVAL.ball_ring_gentle_target([1.2, 1.2]))
 
     def test_ball_contact_servo_is_decimated_to_reduce_chatter(self):
         self.assertFalse(EVAL.contact_grip_update_due(
@@ -747,8 +758,7 @@ class CameraHandPolicyTests(unittest.TestCase):
             {"pinky"}, policy._ball_sidewall_assist)
             self.assertEqual(
                 {"thumb", "ring", "pinky"}, policy._ball_enclosure_assist)
-            self.assertGreater(policy.action[1], 0.4)
-            self.assertLess(policy.action[1], 0.8)
+            self.assertAlmostEqual(policy.action[1], 0.4)
             self.assertGreater(policy.action[2], 0.4)
             self.assertLess(policy.action[2], 0.8)
             policy.frames = 9

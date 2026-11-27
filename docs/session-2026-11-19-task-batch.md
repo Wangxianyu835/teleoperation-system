@@ -2648,6 +2648,35 @@ E:\python3.11.7\Lib\site-packages
 
 `R_ring_*` 不再加入 `ball_sidewall_assist`，也不能代替小指满足侧挡条件。
 
+### 主抓取三指与接触制动（按最新手型要求）
+
+最新现场要求改为：
+
+```text
+主抓取：thumb + index + middle
+辅助：ring 只做约 25% 的低幅屈曲，不强制挤球
+侧挡：pinky proximal/intermediate
+```
+
+对应实现：
+
+- 无名指目标不再取完整五指包络，而取实测包络最大值的 `0.25`；电机上限
+  `2 N`。
+- 小指侧挡电机上限 `3 N`，仍要求 proximal 或 intermediate 接触。
+- 拇指/食指/中指保持 `6 N` 上限。
+- 最终力闭合至少要求 `thumb/index/middle/pinky` 四组真实接触；ring
+  可选接触但不作为硬门控。
+- 第一次真实接触时，命令目标立即回收到该关节实测角，并保持
+  `8` 个接触伺服周期，避免继续向球内顶；随后才允许小幅力伺服。
+- 捕获窗口本身视为持续抓取意图，不再因手部手势短时丢失而跳过接触闭环。
+
+相关测试：
+
+```text
+pytest tests/test_task_audit.py -q -k "thumb or ball_servo or ball_capture or pinky or motor_budget"
+12 passed
+```
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)

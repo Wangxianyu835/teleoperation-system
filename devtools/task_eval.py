@@ -103,7 +103,11 @@ BALL_CONTACT_BACKOFF_STEP_RAD = 0.002
 BALL_CONTACT_FORCE_FILTER_ALPHA = 0.18
 BALL_CONTACT_FORCE_DECAY = 0.82
 BALL_CONTACT_SERVO_DECIMATION = 3
+BALL_CONTACT_ENGAGE_HOLD_UPDATES = 8
 BALL_CONTACT_MOTOR_FORCE_N = 6.0
+BALL_RING_MOTOR_FORCE_N = 2.0
+BALL_PINKY_MOTOR_FORCE_N = 3.0
+BALL_RING_CURL_FRACTION = 0.25
 BALL_HAND_LINK_MASS_KG = 0.03
 BALL_GRASP_SETTLE_FRAMES = 16
 BALL_CLOSURE_CONFIRM_FRAMES = 3
@@ -577,6 +581,23 @@ def filter_contact_force(previous, observed):
         return BALL_CONTACT_FORCE_DECAY * prior
     alpha = BALL_CONTACT_FORCE_FILTER_ALPHA
     return (1.0 - alpha) * prior + alpha * measured
+
+
+def ball_finger_motor_force(joint_name, hand_force):
+    """Use compliant budgets for the non-primary ring and pinky fingers."""
+    name = str(joint_name).lower()
+    cap = float(hand_force)
+    if "ring" in name:
+        return min(cap, BALL_RING_MOTOR_FORCE_N)
+    if "pinky" in name:
+        return min(cap, BALL_PINKY_MOTOR_FORCE_N)
+    return min(cap, BALL_CONTACT_MOTOR_FORCE_N)
+
+
+def ball_ring_gentle_target(validated_targets):
+    """Keep the ring lightly flexed instead of driving it into the ball."""
+    values = [abs(float(value)) for value in validated_targets]
+    return BALL_RING_CURL_FRACTION * max(values) if values else 0.0
 
 
 def ball_capture_hand_frame(current, locked, capture_hold):
@@ -3740,8 +3761,7 @@ class CameraPolicy:
             if not self.tracking_started:
                 force = 2000.0
             elif name in ball_servo_names:
-                force = min(
-                    self.hand_force, BALL_CONTACT_MOTOR_FORCE_N)
+                force = ball_finger_motor_force(name, self.hand_force)
             else:
                 force = self.arm_force if name in self.arm_names else self.hand_force
             p.setJointMotorControl2(
@@ -4027,6 +4047,8 @@ class CameraPolicy:
                         "targets": {},
                         "filtered_force_n": 0.0,
                         "filtered_tangent_n": 0.0,
+                        "contact_engaged": False,
+                        "contact_hold_updates": 0,
                     }
                     for name in self.hand_names:
                         if finger_name not in name.lower():
@@ -4078,10 +4100,15 @@ class CameraPolicy:
                 for name, value in getattr(
                     self, "ball_enclosure_targets", {}).items()
                 if "thumb" in name.lower()}
+            ring_capture_values = [
+                float(value)
+                for name, value in getattr(
+                    self, "ball_enclosure_targets", {}).items()
+                if "ring" in name.lower()]
             envelope_complete = bool(
                 thumb_opposed
                 and thumb_pose_opposed
-                and len(contacted_fingers) >= 4
+                and {"index", "middle"} <= contacted_fingers
                 and has_pinky_side_support(lowered))
             thumb_gate_open = latched_ball_thumb_gate(
                 getattr(self, "_ball_thumb_gate_open", False),
@@ -4105,16 +4132,37 @@ class CameraPolicy:
                 filtered_tangent = filter_contact_force(
                     filtered_tangent, observed_tangent)
                 state["filtered_tangent_n"] = filtered_tangent
+                finger_supported = (
+                    force_groups.get(finger_name, 0.0) > 0.05)
+                if finger_name == "thumb":
+                    finger_supported = (
+                        finger_supported and thumb_opposed)
+                if finger_supported and not state.get(
+                        "contact_engaged", False):
+                    # On the first real contact, pull the command target back
+                    # to the measured joint angle and hold it. This removes the
+                    # "keep closing while the ball blocks" conflict.
+                    for name in state.get("targets", {}):
+                        slot = self.names.get(name)
+                        if (slot is None or slot < 0
+                                or slot >= len(env.action_joint_indices)):
+                            continue
+                        joint = int(env.action_joint_indices[slot])
+                        state["targets"][name] = float(p.getJointState(
+                            env.robot_id, joint,
+                            physicsClientId=env.client)[0])
+                    state["contact_engaged"] = True
+                    state["contact_hold_updates"] = (
+                        BALL_CONTACT_ENGAGE_HOLD_UPDATES)
+                contact_hold = int(state.get(
+                    "contact_hold_updates", 0)) > 0
+                if not finger_supported and not contact_hold:
+                    state["contact_engaged"] = False
                 for name, previous in state.get("targets", {}).items():
                     slot = self.names.get(name)
                     if slot is None or slot < 0 or slot >= action.size:
                         continue
                     desired = self._ball_finger_commands.get(name, previous)
-                    finger_supported = (
-                        force_groups.get(finger_name, 0.0) > 0.05)
-                    if finger_name == "thumb":
-                        finger_supported = (
-                            finger_supported and thumb_opposed)
                     needs_enclosure = not finger_supported
                     if finger_name == "thumb":
                         needs_enclosure = bool(
@@ -4157,6 +4205,9 @@ class CameraPolicy:
                             enclosure_assist.add(finger_name)
                             if finger_name == "pinky":
                                 sidewall_assist.add("pinky")
+                    if capture_active and finger_name == "ring":
+                        desired = ball_ring_gentle_target(
+                            ring_capture_values)
                     required_force = (
                         filtered_tangent
                         / max(
@@ -4174,11 +4225,14 @@ class CameraPolicy:
                         servo_force = 0.0
                     elif preclosure_active and not finger_supported:
                         servo_force = 0.0
-                    target = contact_servo_target(
+                    target = previous if contact_hold else contact_servo_target(
                         previous, desired, servo_force,
                         target_force=preload_force)
                     state["targets"][name] = float(target)
                     action[slot] = float(target)
+                if contact_hold:
+                    state["contact_hold_updates"] = max(
+                        0, int(state["contact_hold_updates"]) - 1)
             self._ball_finger_servo = servo
             self._ball_finger_forces = {
                 finger_name: float(state.get("filtered_force_n", 0.0))
@@ -4198,10 +4252,10 @@ class CameraPolicy:
                 * BALL_CONTACT_FRICTION_COEFFICIENT)
             self.action = action
 
-            if (len(links) < 5 or not has_thumb
+            if (len(links) < 4 or not has_thumb
                     or not thumb_opposed
                     or not thumb_pose_opposed
-                    or len(contacted_fingers) < 4
+                    or not {"index", "middle"} <= contacted_fingers
                     or not has_pinky_side_support(lowered)):
                 self._ball_force_closure = False
                 self._ball_closure_streak = 0
@@ -4222,14 +4276,16 @@ class CameraPolicy:
                 closure_ready = bool(
                     self._ball_force_closure
                     and self._ball_slip_margin_ok
-                    and len(force_groups) == 5)
+                    and {"thumb", "index", "middle", "pinky"}
+                    <= set(force_groups))
                 self._ball_closure_streak = (
                     int(getattr(self, "_ball_closure_streak", 0)) + 1
                     if closure_ready else 0)
                 self._ball_closure_streak_frame = closure_frame
             if (not self._ball_force_closure
                     or not self._ball_slip_margin_ok
-                    or len(force_groups) < 5
+                    or not {"thumb", "index", "middle", "pinky"}
+                    <= set(force_groups)
                     or self._ball_closure_streak
                     < BALL_CLOSURE_CONFIRM_FRAMES):
                 return
@@ -4808,8 +4864,7 @@ class DualCameraPolicy:
             if owner is None or not owner.tracking_started:
                 force = 2000.0
             elif (owner, name) in ball_servo_names:
-                force = min(
-                    owner.hand_force, BALL_CONTACT_MOTOR_FORCE_N)
+                force = ball_finger_motor_force(name, owner.hand_force)
             elif name in owner.arm_names:
                 force = owner.arm_force
             else:
