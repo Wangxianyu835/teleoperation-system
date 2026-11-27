@@ -897,6 +897,47 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(args.camera_width, 480)
         self.assertEqual(args.camera_height, 360)
 
+    def test_camera_meta_reports_the_directshow_backend(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.side = "right"
+        policy.substeps = 12
+        policy.input_npz = None
+        policy.telemetry_path = None
+        policy.arm_map = "posture"
+        policy.bridge = SimpleNamespace(calibration_frames=30)
+        policy.hand_enabled = True
+        policy.hand_backend_name = "dex"
+        policy.hand_backend_note = "test"
+        policy.hand_limit_mode = "clamp"
+        policy.camera_resolution = [640, 480]
+        policy.camera_backend = "dshow"
+        policy.pinch_correction_enabled = True
+        policy.mouse_setup = False
+        policy.hand_names = []
+        policy.table_clearance_m = 0.06
+        policy.table_guard_enabled = False
+        policy.grasp_assist_enabled = False
+        policy.manual_grasp = False
+        policy.sphere_cage_gap_m = 0.12
+        policy.grasp_min_contacts = 2
+        policy.grasp_pinch_threshold = 0.35
+        policy.grasp_assist_excluded = set()
+        policy.arm_force = 200.0
+        policy.hand_force = 600.0
+        policy.hand_smoothing = 0.25
+        policy.ik_mode = "pose"
+        policy.ik_solver = "paper"
+        policy.wrist_pose = True
+        policy.target_speed_m_s = 0.6
+        policy.startup_hold_frames = 12
+        policy.startup_motion_m = 0.05
+        policy.startup_confirm_frames = 3
+        policy.target_deadband_m = 0.002
+        policy.freeze_objects = True
+        policy.unmapped = []
+        self.assertEqual(
+            "dshow", policy.meta()["camera"]["camera_backend"])
+
     def test_pickplace_destination_plate_is_not_a_grasp_assist_candidate(self):
         self.assertEqual({"plate"}, set(EVAL.grasp_assist_excluded(
             "pickplacecube")))

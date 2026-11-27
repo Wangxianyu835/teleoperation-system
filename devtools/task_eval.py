@@ -4616,7 +4616,7 @@ class CameraPolicy:
                            "hand_backend_note": self.hand_backend_note,
                            "hand_limit_mode": self.hand_limit_mode,
                            "camera_resolution": list(self.camera_resolution),
-                           "camera_backend": str(camera_backend),
+                           "camera_backend": self.camera_backend,
                            "pinch_correction": self.pinch_correction_enabled,
                            "mouse_setup": self.mouse_setup,
                            "hand_joints": self.hand_names,
