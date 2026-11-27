@@ -2677,6 +2677,23 @@ pytest tests/test_task_audit.py -q -k "thumb or ball_servo or ball_capture or pi
 12 passed
 ```
 
+`ball_live_test_20261127_v67_right.jsonl` 是严格分工修改后的 live partial trial：
+
+```text
+帧数              756
+捕获帧            90
+拇指门帧          0
+力闭合帧          0
+接触帧            116
+最大接触点        9
+最小掌内误差      12.23 mm
+最终球位          [0.507, -0.119, 1.147] m
+```
+
+该轮没有完成抓取，但发现精确拇指目标仍被后续 `assist_finger` 分支用
+`max(operator, cage)` 覆盖，实际下发仍是 `yaw≈1.20 / pitch≈0.60`。
+现在精确对掌目标改到包络补偿之后执行，最终目标不会被再次抬高。
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)

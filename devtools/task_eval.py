@@ -2812,7 +2812,17 @@ class CameraPolicy:
             feedback.get("object") or "-",
             int(feedback.get("contacts", 0)),
             float(feedback.get("normal_force_n", 0.0)))
-        cv2.rectangle(image, (0, 0), (width, 72), (0, 0, 0), -1)
+        ball_align = getattr(self, "_ball_alignment_error_m", None)
+        ball_align_text = ("--" if ball_align is None
+                           else "%.1f" % (1000.0 * float(ball_align)))
+        capture_left = max(
+            0, int(getattr(self, "_ball_capture_until_frame", -1))
+            - int(getattr(self, "frames", 0)))
+        ball_text = "ball align=%smm capture=%d thumb=%s side=pinky" % (
+            ball_align_text, capture_left,
+            "open" if getattr(self, "_ball_thumb_gate_open", False)
+            else "wait")
+        cv2.rectangle(image, (0, 0), (width, 96), (0, 0, 0), -1)
         cv2.putText(image, text, (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.50,
                     (0, 255, 0) if (hits["left"] or hits["right"]) else (0, 0, 255), 1)
         cv2.putText(image, pinch_line, (6, 42), cv2.FONT_HERSHEY_SIMPLEX,
@@ -2824,6 +2834,8 @@ class CameraPolicy:
                        else (180, 180, 180))
         cv2.putText(image, grasp_text, (6, 65), cv2.FONT_HERSHEY_SIMPLEX,
                     0.45, grasp_color, 1)
+        cv2.putText(image, ball_text, (6, 88), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45, (0, 220, 255), 1)
         cv2.putText(image, "stand ~1 m, palm to camera | q/Esc quits",
                     (6, height - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
         cv2.imshow(self._window, image)
@@ -4169,14 +4181,6 @@ class CameraPolicy:
                             needs_enclosure or not thumb_pose_opposed)
                     if preclosure_active:
                         needs_enclosure = True
-                    if (capture_active and finger_name == "thumb"
-                            and name in thumb_capture_targets):
-                        # The operator fist can request a larger thumb sweep
-                        # than the pose validated by contact; use the measured
-                        # opposition pose exactly until the cage closes.
-                        desired = ball_thumb_capture_target(
-                            desired, thumb_capture_targets[name],
-                            capture_active)
                     if (capture_active and not thumb_gate_open
                             and finger_name != "thumb"):
                         # Establish opposition before the other four fingers
@@ -4205,6 +4209,13 @@ class CameraPolicy:
                             enclosure_assist.add(finger_name)
                             if finger_name == "pinky":
                                 sidewall_assist.add("pinky")
+                    if (capture_active and finger_name == "thumb"
+                            and name in thumb_capture_targets):
+                        # Apply after enclosure assistance: max(operator, cage)
+                        # must not re-expand the validated opposition pose.
+                        desired = ball_thumb_capture_target(
+                            desired, thumb_capture_targets[name],
+                            capture_active)
                     if capture_active and finger_name == "ring":
                         desired = ball_ring_gentle_target(
                             ring_capture_values)
