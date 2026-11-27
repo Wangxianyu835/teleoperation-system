@@ -605,8 +605,35 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.last_hand = {"valid": True}
         policy._ball_capture_until_frame = -1
 
-        self.assertFalse(policy._latch_ball_capture(40, 0.016, 2))
+        self.assertFalse(policy._latch_ball_capture(40, 0.036, 2))
         self.assertEqual(-1, policy._ball_capture_until_frame)
+
+    def test_ball_capture_has_contact_entry_and_centering_phases(self):
+        self.assertTrue(EVAL.ball_capture_entered(0.035, 1))
+        self.assertTrue(EVAL.ball_capture_entered(0.014, 0))
+        self.assertFalse(EVAL.ball_capture_entered(0.030, 0))
+        self.assertFalse(EVAL.ball_capture_entered(0.036, 2))
+        self.assertFalse(EVAL.ball_capture_entered(None, 2))
+
+    def test_ball_contact_servo_uses_a_lightweight_motor_budget(self):
+        self.assertLessEqual(EVAL.BALL_CONTACT_MOTOR_FORCE_N, 6.0)
+        self.assertGreater(EVAL.BALL_CONTACT_MOTOR_FORCE_N, 0.0)
+
+    def test_ball_contact_servo_is_decimated_to_reduce_chatter(self):
+        self.assertFalse(EVAL.contact_grip_update_due(
+            "balltrashcan", 1, 3))
+        self.assertTrue(EVAL.contact_grip_update_due(
+            "balltrashcan", 3, 3))
+        self.assertTrue(EVAL.contact_grip_update_due("pickcube", 1, 3))
+
+    def test_contact_force_filter_decays_instead_of_resetting(self):
+        held = EVAL.filter_contact_force(4.0, 0.0)
+        self.assertGreater(held, 0.0)
+        self.assertAlmostEqual(
+            held, 4.0 * EVAL.BALL_CONTACT_FORCE_DECAY)
+        rising = EVAL.filter_contact_force(0.0, 5.0)
+        self.assertGreater(rising, 0.0)
+        self.assertLess(rising, 5.0)
 
     def test_capture_holds_commanded_palm_orientation(self):
         current = np.eye(3, dtype=np.float64)
@@ -929,6 +956,13 @@ class CameraHandPolicyTests(unittest.TestCase):
             "R_thumb_proximal"]))
         self.assertTrue(EVAL.thumb_opposition_pose_ready(1.28, 0.46))
         self.assertFalse(EVAL.thumb_opposition_pose_ready(1.28, 0.20))
+        self.assertTrue(EVAL.ball_thumb_gate_open(True, True))
+        self.assertFalse(EVAL.ball_thumb_gate_open(True, False))
+        self.assertFalse(EVAL.ball_thumb_gate_open(False, True))
+        self.assertTrue(EVAL.latched_ball_thumb_gate(
+            True, True, False, False))
+        self.assertFalse(EVAL.latched_ball_thumb_gate(
+            True, False, True, True))
 
     def test_half_fist_stays_partial_while_strong_fist_reaches_full_range(self):
         half = EVAL.fist_target_strength(0.50, 0.30)

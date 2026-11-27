@@ -84,7 +84,7 @@ ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
 BALL_COLLISION_PADDING_M = 0.003
-BALL_TABLE_EDGE_MARGIN_M = 0.10
+BALL_TABLE_EDGE_MARGIN_M = 0.12
 MEASURED_BALL_CAGE_POSE = (
     1.251770, 1.103450, 0.955700, 1.418860, 1.467590, 0.203380)
 MEASURED_BALL_CAGE_CENTER = (
@@ -99,9 +99,11 @@ BALL_CONTACT_TARGET_FORCE_N = 3.0
 BALL_CONTACT_MAX_FORCE_N = 6.0
 BALL_CONTACT_APPROACH_STEP_RAD = 0.006
 BALL_CONTACT_PRELOAD_STEP_RAD = 0.0015
-BALL_CONTACT_BACKOFF_STEP_RAD = 0.004
+BALL_CONTACT_BACKOFF_STEP_RAD = 0.002
 BALL_CONTACT_FORCE_FILTER_ALPHA = 0.18
-BALL_CONTACT_MOTOR_FORCE_N = 20.0
+BALL_CONTACT_FORCE_DECAY = 0.82
+BALL_CONTACT_SERVO_DECIMATION = 3
+BALL_CONTACT_MOTOR_FORCE_N = 6.0
 BALL_HAND_LINK_MASS_KG = 0.03
 BALL_GRASP_SETTLE_FRAMES = 16
 BALL_CLOSURE_CONFIRM_FRAMES = 3
@@ -109,6 +111,7 @@ BALL_THUMB_OPPOSITION_YAW = 1.10
 BALL_THUMB_OPPOSITION_PITCH = 0.50
 BALL_THUMB_MIN_OPPOSITION_YAW = 1.00
 BALL_THUMB_MIN_OPPOSITION_PITCH = 0.43
+BALL_CAPTURE_ENTRY_TOLERANCE_M = 0.035
 BALL_GRASP_CENTER_TOLERANCE_M = 0.015
 BALL_GRASP_ALIGNMENT_STEP_M = 0.005
 BALL_PREGRASP_ALIGNMENT_DISTANCE_M = 0.250
@@ -559,6 +562,23 @@ def contact_slip_ratio(contact) -> float:
     return contact_tangential_force(contact) / normal
 
 
+def contact_grip_update_due(task_name, step_index, decimation):
+    """Throttle contact feedback on ball tasks to avoid chattering."""
+    if not str(task_name).startswith("ball"):
+        return True
+    return int(step_index) % max(1, int(decimation)) == 0
+
+
+def filter_contact_force(previous, observed):
+    """Low-pass contact force without the zero-contact chatter reset."""
+    prior = max(0.0, float(previous))
+    measured = max(0.0, float(observed))
+    if measured <= 0.05:
+        return BALL_CONTACT_FORCE_DECAY * prior
+    alpha = BALL_CONTACT_FORCE_FILTER_ALPHA
+    return (1.0 - alpha) * prior + alpha * measured
+
+
 def ball_capture_hand_frame(current, locked, capture_hold):
     """Keep the palm orientation fixed while the finger cage closes."""
     if not capture_hold or locked is None:
@@ -569,6 +589,31 @@ def ball_capture_hand_frame(current, locked, capture_hold):
 def ball_capture_is_active(frame_index, until_frame):
     """Whether the ball-task capture latch is still inside its time window."""
     return int(frame_index) <= int(until_frame)
+
+
+def ball_capture_entered(alignment_error_m, contact_count):
+    """Allow a contacted grasp to enter capture before exact centering."""
+    if alignment_error_m is None:
+        return False
+    error = float(alignment_error_m)
+    if error <= BALL_GRASP_CENTER_TOLERANCE_M:
+        return True
+    return (int(contact_count) >= 1
+            and error <= BALL_CAPTURE_ENTRY_TOLERANCE_M)
+
+
+def ball_thumb_gate_open(thumb_contact, thumb_pose_ready):
+    """Require pad contact and the opposition pose before other fingers close."""
+    return bool(thumb_contact and thumb_pose_ready)
+
+
+def latched_ball_thumb_gate(previous, capture_active,
+                            thumb_contact, thumb_pose_ready):
+    """Keep a valid opposition gate through contact-servo fluctuations."""
+    if not capture_active:
+        return False
+    return bool(previous or ball_thumb_gate_open(
+        thumb_contact, thumb_pose_ready))
 
 
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
@@ -2488,6 +2533,7 @@ class CameraPolicy:
         self._ball_closure_streak_frame = -1
         self._ball_sidewall_assist = set()
         self._ball_enclosure_assist = set()
+        self._ball_thumb_gate_open = False
         self._ball_capture_until_frame = -1
         self._ball_capture_started_frame = -1
         self._ball_capture_trigger_reason = None
@@ -3279,6 +3325,8 @@ class CameraPolicy:
                     getattr(self, "_ball_sidewall_assist", set())),
                 "ball_enclosure_assist": sorted(
                     getattr(self, "_ball_enclosure_assist", set())),
+                "ball_thumb_gate_open": bool(getattr(
+                    self, "_ball_thumb_gate_open", False)),
                 "ball_capture_frames_remaining": max(
                     0, int(getattr(
                         self, "_ball_capture_until_frame", -1))
@@ -3478,8 +3526,7 @@ class CameraPolicy:
         grasp_alignment_m = 0.0
         ball_reference_gap_m = getattr(
             self, "_ball_reference_gap_m", None)
-        if (not ball_capture_hold
-                and not bool((getattr(self, "last_hand", None) or {}).get(
+        if (not bool((getattr(self, "last_hand", None) or {}).get(
                     "grasp_release_requested", False))
                 and ball_reference_gap_m is not None
                 and ball_reference_gap_m
@@ -3664,7 +3711,11 @@ class CameraPolicy:
 
     def apply_action(self, env) -> None:
         """Apply arm and hand targets with separate motor-force budgets."""
-        if self.tracking_started:
+        if (self.tracking_started
+                and contact_grip_update_due(
+                    getattr(env, "task_name", ""),
+                    getattr(self, "steps", 0),
+                    BALL_CONTACT_SERVO_DECIMATION)):
             self._update_contact_grip(env)
         ball_servo_names = {
             name
@@ -3718,6 +3769,7 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
+            self._ball_thumb_gate_open = False
             self._ball_capture_until_frame = -1
             self._ball_capture_exit_reason = "release requested"
             self._ball_capture_hand_frame = None
@@ -3738,6 +3790,7 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
+            self._ball_thumb_gate_open = False
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
         ball_contact_held = bool(
@@ -3787,6 +3840,7 @@ class CameraPolicy:
             self._ball_closure_streak_frame = -1
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
+            self._ball_thumb_gate_open = False
             self._ball_capture_until_frame = -1
             self._ball_capture_exit_reason = "explicit fist without ball"
             self._ball_capture_hand_frame = None
@@ -3825,6 +3879,7 @@ class CameraPolicy:
                     self._ball_closure_streak_frame = -1
                     self._ball_sidewall_assist = set()
                     self._ball_enclosure_assist = set()
+                    self._ball_thumb_gate_open = False
                     self._ball_capture_until_frame = -1
                     self._ball_capture_exit_reason = "grip released"
                     self._ball_capture_hand_frame = None
@@ -4014,6 +4069,9 @@ class CameraPolicy:
                 and thumb_pose_opposed
                 and len(contacted_fingers) >= 4
                 and has_knuckle_side_support(lowered))
+            thumb_gate_open = latched_ball_thumb_gate(
+                getattr(self, "_ball_thumb_gate_open", False),
+                capture_active, thumb_opposed, thumb_pose_opposed)
             preclosure_active = bool(
                 assist_sidewalls
                 and bool(force_groups)
@@ -4023,20 +4081,15 @@ class CameraPolicy:
                          <= BALL_GRASP_CENTER_TOLERANCE_M)))
             for finger_name, state in servo.items():
                 observed = float(force_groups.get(finger_name, 0.0))
-                alpha = BALL_CONTACT_FORCE_FILTER_ALPHA
-                filtered = float(state.get("filtered_force_n", 0.0))
-                filtered = (
-                    (1.0 - alpha) * filtered + alpha * observed
-                    if observed > 0.05 else 0.0)
+                filtered = filter_contact_force(
+                    state.get("filtered_force_n", 0.0), observed)
                 state["filtered_force_n"] = filtered
                 observed_tangent = float(
                     tangent_groups.get(finger_name, 0.0))
                 filtered_tangent = float(
                     state.get("filtered_tangent_n", 0.0))
-                filtered_tangent = (
-                    (1.0 - alpha) * filtered_tangent
-                    + alpha * observed_tangent
-                    if observed_tangent > 0.05 else 0.0)
+                filtered_tangent = filter_contact_force(
+                    filtered_tangent, observed_tangent)
                 state["filtered_tangent_n"] = filtered_tangent
                 for name, previous in state.get("targets", {}).items():
                     slot = self.names.get(name)
@@ -4054,6 +4107,12 @@ class CameraPolicy:
                             needs_enclosure or not thumb_pose_opposed)
                     if preclosure_active:
                         needs_enclosure = True
+                    if (capture_active and not thumb_gate_open
+                            and finger_name != "thumb"):
+                        # Establish opposition before the other four fingers
+                        # curl. Otherwise the web/proximal thumb pad becomes
+                        # the first support and leaves an opening on that side.
+                        desired = previous
                     assist_finger = bool(
                         assist_sidewalls
                         and needs_enclosure
@@ -4086,13 +4145,15 @@ class CameraPolicy:
                         max(BALL_CONTACT_MIN_FORCE_N, required_force),
                         BALL_CONTACT_MIN_FORCE_N,
                         BALL_CONTACT_MAX_FORCE_N))
+                    servo_force = filtered
+                    if finger_name == "thumb" and not thumb_gate_open:
+                        # Move the thumb off the web at approach speed. Its
+                        # proximal contact must not freeze the opposition move.
+                        servo_force = 0.0
+                    elif preclosure_active and not finger_supported:
+                        servo_force = 0.0
                     target = contact_servo_target(
-                        previous, desired,
-                        (0.1 if ((finger_name == "thumb"
-                                  and not thumb_pose_opposed)
-                                 or (preclosure_active
-                                     and not envelope_complete))
-                         else filtered),
+                        previous, desired, servo_force,
                         target_force=preload_force)
                     state["targets"][name] = float(target)
                     action[slot] = float(target)
@@ -4105,6 +4166,7 @@ class CameraPolicy:
                 if force > 0.05}
             self._ball_sidewall_assist = sidewall_assist
             self._ball_enclosure_assist = enclosure_assist
+            self._ball_thumb_gate_open = thumb_gate_open
             self._ball_slip_ratio = (
                 max(slip_ratios) if slip_ratios else None)
             self._ball_slip_margin_ok = bool(
@@ -4224,9 +4286,7 @@ class CameraPolicy:
         until = int(getattr(self, "_ball_capture_until_frame", -1))
         if frame <= until:
             return True
-        if (alignment_error_m is None
-                or float(alignment_error_m)
-                > BALL_GRASP_CENTER_TOLERANCE_M):
+        if not ball_capture_entered(alignment_error_m, contact_count):
             return False
         current_frame = None
         try:
@@ -4529,6 +4589,8 @@ class CameraPolicy:
                         self, "_ball_capture_hand_frame", None) is not None),
                     "exit_reason": getattr(
                         self, "_ball_capture_exit_reason", None),
+                    "thumb_gate_open": bool(getattr(
+                        self, "_ball_thumb_gate_open", False)),
                 },
                 "contact_grip_active": self.contact_grip_active,
                 "contact_grip_object": self.contact_grip_object,
@@ -4694,9 +4756,17 @@ class DualCameraPolicy:
 
     def apply_action(self, env) -> None:
         if self.left.tracking_started:
-            self.left._update_contact_grip(env)
+            if contact_grip_update_due(
+                    getattr(env, "task_name", ""),
+                    getattr(self.left, "steps", 0),
+                    BALL_CONTACT_SERVO_DECIMATION):
+                self.left._update_contact_grip(env)
         if self.right.tracking_started:
-            self.right._update_contact_grip(env)
+            if contact_grip_update_due(
+                    getattr(env, "task_name", ""),
+                    getattr(self.right, "steps", 0),
+                    BALL_CONTACT_SERVO_DECIMATION):
+                self.right._update_contact_grip(env)
         self.action = self._merged_action()
         ball_servo_names = {
             (owner, name)
