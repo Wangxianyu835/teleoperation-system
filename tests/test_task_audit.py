@@ -875,6 +875,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(args.camera_table_clearance_mm, 60.0)
         self.assertEqual(args.camera_width, 640)
         self.assertEqual(args.camera_height, 480)
+        self.assertEqual(args.camera_backend, "dshow")
         self.assertEqual(args.camera_arm_force, 200.0)
         self.assertEqual(args.camera_hand_force, 200.0)
         self.assertEqual(args.camera_ik_mode, "pose")

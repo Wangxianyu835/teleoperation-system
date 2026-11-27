@@ -2792,6 +2792,14 @@ v70 累计位置修正  491.338 mm
 
 这直接针对“拇指/食指形成漏斗顶点、另一侧漏球”的接触拓扑问题。
 
+### Windows 摄像头后端
+
+现场 MSMF 偶发能打开设备但首帧读取失败（`OnReadSample` / `grabFrame`）。
+同一相机用 OpenCV DirectShow 后端可稳定读取 `640x480` 首帧。因此
+`CameraPolicy` 新增 `--camera-backend {default,dshow}`，Windows 默认
+使用 `dshow`；只替换 OpenCV 的 `VideoCapture` 后端，不修改 MediaPipe、
+手部映射或任务判据。
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)

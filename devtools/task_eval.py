@@ -2345,6 +2345,7 @@ class CameraPolicy:
 
     def __init__(self, env, side: str = "right", camera_index: int = 0,
                  camera_width: int = 640, camera_height: int = 480,
+                 camera_backend: str = "dshow",
                  input_npz: str = None,
                  source=None,
                  telemetry_path: str = None,
@@ -2482,8 +2483,25 @@ class CameraPolicy:
                 fps=30, landmark_space="world",
                 pose_model_asset_path=pose_model if pose_model.is_file() else None,
                 hand_input_profile=hand_input_profile)
+            if str(camera_backend) == "dshow":
+                import cv2
+
+                cap = self.source._input._cap
+                cap.release()
+                cap = cv2.VideoCapture(int(camera_index), cv2.CAP_DSHOW)
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH,
+                        max(160, int(camera_width)))
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT,
+                        max(120, int(camera_height)))
+                cap.set(cv2.CAP_PROP_FPS, 30)
+                if not cap.isOpened():
+                    raise RuntimeError(
+                        "Cannot open camera %d with DirectShow"
+                        % int(camera_index))
+                self.source._input._cap = cap
         self.camera_resolution = [
             max(160, int(camera_width)), max(120, int(camera_height))]
+        self.camera_backend = str(camera_backend)
         profile = profile_for(env.robot_type)
         self.adapter = PyBulletArmIK(env.robot_id, env.client,
                                      robot_type=env.robot_type, sides=(self.side,),
@@ -4598,6 +4616,7 @@ class CameraPolicy:
                            "hand_backend_note": self.hand_backend_note,
                            "hand_limit_mode": self.hand_limit_mode,
                            "camera_resolution": list(self.camera_resolution),
+                           "camera_backend": str(camera_backend),
                            "pinch_correction": self.pinch_correction_enabled,
                            "mouse_setup": self.mouse_setup,
                            "hand_joints": self.hand_names,
@@ -4693,6 +4712,8 @@ class CameraPolicy:
                 "grasp_rejected_distance": self.grasp_rejected_distance,
                 "grasp_feedback": dict(self.grasp_feedback),
                 "camera_resolution": list(self.camera_resolution),
+                "camera_backend": str(getattr(
+                    self, "camera_backend", "default")),
                 "ball_capture": {
                     "started_frame": int(getattr(
                         self, "_ball_capture_started_frame", -1)),
@@ -5782,6 +5803,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="--policy camera 的采集宽度（降低可提高 CPU 帧率）")
     parser.add_argument("--camera-height", type=int, default=480,
                         help="--policy camera 的采集高度（降低可提高 CPU 帧率）")
+    parser.add_argument("--camera-backend", choices=("default", "dshow"),
+                        default="dshow",
+                        help="OpenCV 摄像头后端；Windows 默认 DirectShow")
     parser.add_argument("--camera-input-npz", default=None,
                         help="--policy camera 用录制帧代替摄像头做可复现回放")
     parser.add_argument("--camera-telemetry", default=None,
@@ -5965,6 +5989,7 @@ def main(argv=None) -> int:
         options = {"side": args.side, "camera_index": args.camera_index,
                    "camera_width": args.camera_width,
                    "camera_height": args.camera_height,
+                   "camera_backend": args.camera_backend,
                    "input_npz": args.camera_input_npz,
                    "telemetry_path": args.camera_telemetry,
                    "substeps": args.substeps, "calibrate_frames": args.calibrate_frames,
