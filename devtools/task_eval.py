@@ -86,9 +86,9 @@ DT = 1.0 / 240.0
 BALL_COLLISION_PADDING_M = 0.003
 BALL_TABLE_EDGE_MARGIN_M = 0.12
 MEASURED_BALL_CAGE_POSE = (
-    1.251770, 1.103450, 0.955700, 1.418860, 1.467590, 0.203380)
+    1.251770, 1.103450, 0.955700, 1.418860, 1.467590, 0.400000)
 MEASURED_BALL_CAGE_CENTER = (
-    -0.037160, -0.115870, 0.018710)
+    -0.037160, -0.118870, 0.012710)
 BALL_LIFT_SLOW_STEP_M = 0.001
 BALL_LIFT_CLEARANCE_M = 0.030
 BALL_FORCE_CLOSURE_MOMENT_M = 0.030
@@ -111,10 +111,10 @@ BALL_RING_CURL_FRACTION = 0.25
 BALL_HAND_LINK_MASS_KG = 0.03
 BALL_GRASP_SETTLE_FRAMES = 16
 BALL_CLOSURE_CONFIRM_FRAMES = 3
-BALL_THUMB_OPPOSITION_YAW = 1.10
-BALL_THUMB_OPPOSITION_PITCH = 0.50
-BALL_THUMB_MIN_OPPOSITION_YAW = 1.00
-BALL_THUMB_MIN_OPPOSITION_PITCH = 0.43
+BALL_THUMB_OPPOSITION_YAW = 1.25
+BALL_THUMB_OPPOSITION_PITCH = 0.40
+BALL_THUMB_MIN_OPPOSITION_YAW = 1.10
+BALL_THUMB_MIN_OPPOSITION_PITCH = 0.32
 BALL_CAPTURE_ENTRY_TOLERANCE_M = 0.060
 BALL_GRASP_CENTER_TOLERANCE_M = 0.015
 BALL_GRASP_ALIGNMENT_STEP_M = 0.005
@@ -4186,7 +4186,7 @@ class CameraPolicy:
                 <= BALL_GRASP_CENTER_TOLERANCE_M)
             thumb_gate_open = latched_ball_thumb_gate(
                 getattr(self, "_ball_thumb_gate_open", False),
-                capture_active and capture_centered,
+                capture_active,
                 thumb_opposed, thumb_pose_opposed)
             preclosure_active = bool(
                 assist_sidewalls
@@ -4450,10 +4450,18 @@ class CameraPolicy:
             return False
         current_frame = None
         try:
-            current_frame = getattr(
-                self, "ball_prepose_hand_frame_base", None)
+            # Freeze the hand frame that actually exists at the capture
+            # instant.  The build-time pre-grasp frame can point in a
+            # different wrist branch; latching it caused a 113-degree
+            # one-frame snap in v75 and threw the ball out of the palm.
+            adapter = getattr(self, "adapter", None)
+            if adapter is not None:
+                current_frame = adapter.hand_geometry_base(self.side)
             if current_frame is None:
                 current_frame = self.bridge.hand_frame_target()[self.side]
+            if current_frame is None:
+                current_frame = getattr(
+                    self, "ball_prepose_hand_frame_base", None)
         except (AttributeError, KeyError, TypeError):
             current_frame = None
         self._ball_capture_started_frame = frame

@@ -2827,3 +2827,152 @@ MediaPipe 推理、GUI/PyBullet 渲染和手部窗口后处理都在同一进程
 `480x360` 只带来约 11% 增益。现阶段不通过“降低物理步数”换帧率，因为那会改变
 遥操作时间尺度；后续若继续优化，应单独做 pose/hand 推理降频并保持时间戳与动作
 下发语义，不能把低帧率掩盖成抓取成功。
+
+### 2026-11-27 捕获手架位姿：从构造姿态改为捕获瞬间实际姿态
+
+#### 根因
+
+逐帧检查
+`outputs/telemetry/ball_funnel_fix_v75_20261127_right.jsonl`：
+
+```text
+frame 1014: align=60.79 mm, capture=true, contacts=5
+frame 1015: align=163.01 mm, capture=true, contacts=0
+```
+
+第 1015 帧的手基四元数相对第 1014 帧发生约 `113.5 deg` 的单帧跳变。
+这不是手指接触伺服造成的，而是捕获时使用了构造场景时记录的
+`ball_prepose_hand_frame_base`。该姿态是静态预抓取姿态，可能位于与操作者
+当前腕关节分支不同的旋转分支；捕获后突然切过去会把手掌整体翻走，球仍在桌面，
+掌内误差随即从 `60.79 mm` 跳到 `163.01 mm`，拇指门始终没有打开。
+
+#### 修改
+
+`CameraPolicy._latch_ball_capture()` 的掌向锁存优先级改为：
+
+```text
+捕获瞬间 adapter.hand_geometry_base(side)
+-> bridge.hand_frame_target()[side]
+-> 构造时的 ball_prepose_hand_frame_base（仅兜底）
+```
+
+不修改 MediaPipe、Dex retargeting、手臂映射、手部关节目标或任务判据。
+
+#### 离线物理台架
+
+新增
+`tests/test_task_audit.py::test_measured_ball_cage_pose_can_hold_and_lift_with_physics`：
+
+1. 固定 H1-2 基座，球保持自由刚体；
+2. 使用已验证 `MEASURED_BALL_CAGE_POSE` 和掌内球心
+   `MEASURED_BALL_CAGE_CENTER`；
+3. 零重力装配 cage，随后恢复 `-9.81 m/s^2`；
+4. 恢复重力后仍必须满足五指真实接触和摩擦锥 wrench 力闭合；
+5. 抬升关节目标在独立空手场景中预计算，接触后不再调用 IK 瞬移；
+6. 球真实抬升超过 `20 mm` 且继续保持，才算通过。
+
+实测结果：五指接触、`force_closure=True`，并成功抬升、保持。该台架同时证明
+当前 Cage 几何本身具有真实承载能力；“从张手状态直接把球悬在最终掌心中心再闭合”
+会因张开的手不能承托球而失败，因此不能把这种夹具问题误判为五指抓取失败。
+
+#### 运行命令与结果
+
+```powershell
+$env:Path="E:\cache\envs\teleop-pin;E:\cache\envs\teleop-pin\Library\bin;$env:Path"
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$env:PYTHONUTF8='1'
+E:\cache\envs\teleop-pin\python.exe -m pytest tests\test_task_audit.py -q
+```
+
+结果：`92 passed, 5 subtests passed`。下一步仍需摄像头现场测试，确认第 1015 帧
+不再出现腕掌翻转；离线台架通过不能替代正式 `balltrashcan` 任务成功。
+
+### 2026-11-27 v76/v77：捕获翻转已修复，剩余问题移到拇指接触拓扑
+
+#### v76：掌向不再翻转
+
+遥测：
+`outputs/telemetry/ball_capture_frame_v76_20261127_right_right.jsonl`。
+
+多次捕获后的手基四元数连续，`hand_frame_error_deg` 基本保持在 `0–1 deg`；
+v75 的 `113.5 deg` 单帧翻转没有复现。该轮没有形成力闭合，`force_closure` 全为
+false。
+
+在最佳捕获中：
+
+```text
+min alignment = 15.62 mm
+thumb gate = false
+```
+
+当时拇指门仍绑在“掌内误差 <= 15 mm”上，因此只差 `0.62 mm` 也不允许对掌。
+
+#### v77：拇指门与居中小误差解耦
+
+修改：捕获窗口内允许拇指开始对掌；食指、中指、无名指、小指仍必须等掌内误差
+进入 15 mm 后才闭合。
+
+遥测：
+`outputs/telemetry/ball_thumb_early_v77_20261127_right_right.jsonl`。
+
+```text
+thumb_gate true frames = 106
+min alignment           = 12.56 mm
+max contacts            = 5
+force closure frames    = 0
+```
+
+逐帧拓扑显示，部分帧虽然有五个手指组，但拇指只接触
+`R_thumb_proximal`，没有 `thumb_distal/intermediate`。因此失败根因已经明确为：
+拇指停在虎口/近端，没有用指腹跨到球对侧。
+
+#### 接触参数扫描
+
+在固定掌姿、掌内球心、正式 `reinforce_hand_object_contacts()` 参数下扫描
+`thumb_yaw × thumb_pitch` 和球心偏移。可用候选必须同时满足：
+
+```text
+index/middle/ring/pinky 真实接触
+thumb_distal 或 thumb_intermediate 真实接触
+pinky proximal/intermediate 侧挡
+contact_wrench_force_closure == true
+```
+
+最终采用：
+
+```text
+MEASURED_BALL_CAGE_POSE =
+  (1.251770, 1.103450, 0.955700, 1.418860, 1.467590, 0.400000)
+MEASURED_BALL_CAGE_CENTER =
+  (-0.037160, -0.118870, 0.012710)
+BALL_THUMB_OPPOSITION_YAW = 1.25
+BALL_THUMB_OPPOSITION_PITCH = 0.40
+```
+
+未使用吸附、鼠标拖动、手球固定约束或球位逐步修正。
+
+#### 物理抬升台架结果
+
+`tests/test_task_audit.py::test_measured_ball_cage_pose_can_hold_and_lift_with_physics`
+现在要求：
+
+1. 使用正式手部碰撞强化参数；
+2. 五指接触，其中拇指必须是 distal/intermediate；
+3. 小指必须是 proximal/intermediate 侧挡；
+4. wrench 力闭合；
+5. 恢复真实重力后保持；
+6. 用独立空手场景预计算“位置 + 固定掌姿”的连续关节轨迹；
+7. 正式速度抬升，球真实上升超过 20 mm 并继续保持。
+
+实测结果：动态抬升全程保持 10 个真实接触点和 `force_closure=True`，测试通过。
+测试文件完整结果：
+
+```text
+92 passed, 5 subtests passed in 97.10s
+```
+
+#### v78 边界
+
+已启动 v78 摄像头测试，但连续多帧未检测到右手，标定停在 `cal=right=0/30`，
+没有产生有效机器人输入。该次运行被主动停止，不记为任务失败，也不计入成功率。
+摄像头现场抓取仍待下一次有人在镜头前完成复测。

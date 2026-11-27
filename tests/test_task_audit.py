@@ -576,8 +576,11 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.frames = 300
         policy.contact_grip_active = False
         policy.last_hand = {"valid": True}
-        locked = np.eye(3, dtype=np.float64)
-        policy.ball_prepose_hand_frame_base = locked
+        locked = np.diag([1.0, -1.0, -1.0])
+        prepose = np.eye(3, dtype=np.float64)
+        policy.ball_prepose_hand_frame_base = prepose
+        policy.adapter = SimpleNamespace(
+            hand_geometry_base=lambda side: locked)
         policy.bridge = SimpleNamespace(
             hand_frame_target=lambda: {
                 "right": np.zeros((3, 3), dtype=np.float64)})
@@ -590,6 +593,9 @@ class CameraHandPolicyTests(unittest.TestCase):
             policy._ball_capture_until_frame)
         self.assertEqual(1, policy._ball_capture_trigger_contacts)
         np.testing.assert_allclose(policy._ball_capture_hand_frame, locked)
+        self.assertFalse(np.allclose(
+            policy._ball_capture_hand_frame, prepose),
+            "capture must store the current hand frame, not the build-time frame")
         np.testing.assert_allclose(
             policy._ball_capture_target_position, target)
 
@@ -1952,6 +1958,7 @@ class SceneLayerTests(unittest.TestCase):
             table = env.task.objects["table"]
             EVAL.p.setCollisionFilterPair(
                 ball, table, -1, -1, 0, physicsClientId=env.client)
+            EVAL.disable_robot_table_collision(env)
             for index in range(EVAL.p.getNumJoints(
                     env.robot_id, physicsClientId=env.client)):
                 name = EVAL.p.getJointInfo(
@@ -2005,6 +2012,245 @@ class SceneLayerTests(unittest.TestCase):
             self.assertEqual(
                 {"thumb", "index", "middle", "ring", "pinky"},
                 contacted)
+        finally:
+            env.close()
+
+    def test_measured_ball_cage_pose_can_hold_and_lift_with_physics(self):
+        """Hold and lift a free ball in the measured cage under gravity.
+
+        This is a deterministic grasp bench, not a task shortcut: the robot base
+        stays fixed, the ball remains a free rigid body, and success requires
+        real multi-finger contacts plus a wrench-cone force closure before the
+        arm is allowed to lift it.  The cage is assembled at zero gravity, then
+        real gravity is restored before the hold is accepted.  Lift joint
+        targets are precomputed in a separate fixture so ``PyBulletArmIK.solve``
+        cannot teleport the arm or ball after contact is established.
+        """
+        from teleoperation.simulation.environment import SimulationEnv
+        from teleoperation.robots.hand_spec import load_hand_spec
+        from teleoperation.simulation.arm_ik import PyBulletArmIK
+        from teleoperation.simulation.hand_mount import find_hand_base_link
+
+        spec = load_hand_spec("h1_2", "right")
+        cage_pose = spec.expand(np.asarray(
+            EVAL.MEASURED_BALL_CAGE_POSE, dtype=np.float64))
+        open_pose = spec.expand(np.asarray(
+            spec.q_reference, dtype=np.float64))
+        local_center = np.asarray(
+            EVAL.MEASURED_BALL_CAGE_CENTER, dtype=np.float64)
+
+        def precompute_lift_solutions():
+            lift_env = SimulationEnv(
+                robot_type="h1_2", task_name="balltrashcan", render=False,
+                record=False,
+                data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+            try:
+                lift_env.reset(randomize=False)
+                arm_ik = PyBulletArmIK(
+                    lift_env.robot_id, lift_env.client, robot_type="h1_2",
+                    sides=("right",), ik_mode="pose", lock_others=True,
+                    arm_force=3000)
+                measured = arm_ik.measure("right")
+                start = np.asarray(measured[0], dtype=np.float64)
+                orientation = tuple(float(value) for value in measured[1])
+                initial = {
+                    name: float(EVAL.p.getJointState(
+                        lift_env.robot_id, index,
+                        physicsClientId=lift_env.client)[0])
+                    for index, name in arm_ik.arm["right"]}
+                final = arm_ik.solve(
+                    "right", tuple(start + np.array([0.0, 0.0, 0.050])),
+                    orientation=orientation, source="world")
+                return [
+                    {name: initial[name] + (step / 50.0)
+                     * (float(final[name]) - initial[name])
+                     for name in initial}
+                    for step in range(1, 51)]
+            finally:
+                lift_env.close()
+
+        lift_solutions = precompute_lift_solutions()
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="balltrashcan", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            # Assemble the deterministic bench at zero gravity, then restore
+            # real gravity before declaring or lifting the grasp.  The open
+            # hand does not support a ball suspended at the final cage centre,
+            # so leaving gravity on would test the fixture rather than the cage.
+            EVAL.p.setGravity(0, 0, 0, physicsClientId=env.client)
+            ball = env.task.objects["ball"]
+            table = env.task.objects["table"]
+            hand_link, _name = find_hand_base_link(
+                env.robot_id, "h1_2", "right", env.client)
+            joints = env.robot_loader.all_joints
+            EVAL.p.setCollisionFilterPair(
+                ball, table, -1, -1, 0, physicsClientId=env.client)
+            EVAL.reinforce_hand_object_contacts(
+                env, side="right", friction=2.0)
+            for index in range(EVAL.p.getNumJoints(
+                    env.robot_id, physicsClientId=env.client)):
+                name = EVAL.p.getJointInfo(
+                    env.robot_id, index, physicsClientId=env.client)[12]
+                name = name.decode("utf-8", errors="ignore")
+                if name.startswith("L_"):
+                    EVAL.p.setCollisionFilterPair(
+                        env.robot_id, ball, index, -1, 0,
+                        physicsClientId=env.client)
+
+            def set_fingers(pose):
+                for name, value in pose.items():
+                    joint = joints.get(name)
+                    if joint is None:
+                        continue
+                    EVAL.p.setJointMotorControl2(
+                        env.robot_id, joint, EVAL.p.POSITION_CONTROL,
+                        targetPosition=float(value),
+                        force=250,
+                        physicsClientId=env.client)
+
+            def contact_state():
+                contacts_now = EVAL.p.getContactPoints(
+                    bodyA=env.robot_id, bodyB=ball,
+                    physicsClientId=env.client)
+                names_now = []
+                for contact in contacts_now:
+                    link = int(contact[3])
+                    if link < 0:
+                        continue
+                    name = EVAL.p.getJointInfo(
+                        env.robot_id, link,
+                        physicsClientId=env.client)[12]
+                    names_now.append(
+                        name.decode("utf-8", errors="ignore").lower())
+                groups_now = {
+                    finger for finger in
+                    ("thumb", "index", "middle", "ring", "pinky")
+                    if any(finger in name for name in names_now)}
+                ball_pose_now = EVAL.p.getBasePositionAndOrientation(
+                    ball, physicsClientId=env.client)[0]
+                closure_now = EVAL.contact_wrench_force_closure(
+                    contacts_now, ball_pose_now,
+                    friction_coefficient=EVAL.BALL_CONTACT_FRICTION_COEFFICIENT,
+                    moment_scale_m=EVAL.BALL_FORCE_CLOSURE_MOMENT_M)
+                return contacts_now, names_now, groups_now, ball_pose_now, closure_now
+
+            for name, value in open_pose.items():
+                joint = joints.get(name)
+                if joint is None:
+                    continue
+                EVAL.p.resetJointState(
+                    env.robot_id, joint, float(value),
+                    targetVelocity=0.0,
+                    physicsClientId=env.client)
+            set_fingers(open_pose)
+            for _ in range(120):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+
+            for name, value in cage_pose.items():
+                joint = joints.get(name)
+                if joint is None:
+                    continue
+                EVAL.p.resetJointState(
+                    env.robot_id, joint, float(value),
+                    targetVelocity=0.0,
+                    physicsClientId=env.client)
+            set_fingers(cage_pose)
+            for _ in range(20):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            hand = EVAL.p.getLinkState(
+                env.robot_id, hand_link, computeForwardKinematics=True,
+                physicsClientId=env.client)
+            center, _orientation = EVAL.p.multiplyTransforms(
+                hand[4], hand[5], local_center.tolist(), [0, 0, 0, 1],
+                physicsClientId=env.client)
+            EVAL.p.resetBasePositionAndOrientation(
+                ball, center, [0, 0, 0, 1], physicsClientId=env.client)
+            EVAL.p.resetBaseVelocity(
+                ball, [0, 0, 0], [0, 0, 0], physicsClientId=env.client)
+            start_ball_z = float(center[2])
+
+            for _ in range(100):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+
+            _contacts, _names, pre_groups, pre_ball, _closed = contact_state()
+            joint_errors = {
+                name: abs(float(EVAL.p.getJointState(
+                    env.robot_id, joints[name],
+                    physicsClientId=env.client)[0]) - float(value))
+                for name, value in cage_pose.items()
+                if name in joints}
+            self.assertEqual(
+                {"thumb", "index", "middle", "ring", "pinky"}, pre_groups,
+                "cage did not contact all fingers before gravity: names=%s "
+                "max_joint_error=%.4f"
+                % (sorted(_names), max(joint_errors.values())))
+            self.assertTrue(
+                EVAL.has_thumb_opposition(_names),
+                "validated cage must use the thumb pad, not only the web-side "
+                "proximal link: %s" % sorted(_names))
+            self.assertTrue(
+                EVAL.has_pinky_side_support(_names),
+                "validated cage must use the pinky knuckle as the side wall: %s"
+                % sorted(_names))
+            EVAL.p.setGravity(0, 0, -9.81, physicsClientId=env.client)
+            for _ in range(120):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            contacts, link_names, groups, ball_pose, closed = contact_state()
+            details = (
+                "pre_groups=%s pre_ball_z=%.4f groups=%s contacts=%d "
+                "force_closure=%s ball_z=%.4f"
+                % (sorted(pre_groups), float(pre_ball[2]), sorted(groups),
+                   len(contacts), closed, float(ball_pose[2])))
+            self.assertEqual(
+                {"thumb", "index", "middle", "ring", "pinky"}, groups, details)
+            self.assertTrue(closed, details)
+
+            wrist_before = EVAL.p.getLinkState(
+                env.robot_id, hand_link, computeForwardKinematics=True,
+                physicsClientId=env.client)[4]
+            arm_ik = PyBulletArmIK(
+                env.robot_id, env.client, robot_type="h1_2",
+                sides=("right",), ik_mode="position", lock_others=True,
+                arm_force=3000)
+            lift_trace = []
+            for lift_step, solution in enumerate(lift_solutions, 1):
+                arm_ik.apply("right", solution)
+                for _ in range(48):
+                    EVAL.p.stepSimulation(physicsClientId=env.client)
+                step_contacts, step_names, step_groups, step_ball, step_closed = (
+                    contact_state())
+                lift_trace.append((
+                    lift_step,
+                    sorted(step_groups),
+                    len(step_contacts),
+                    bool(step_closed),
+                    round(float(step_ball[2]), 4)))
+            wrist_after = EVAL.p.getLinkState(
+                env.robot_id, hand_link, computeForwardKinematics=True,
+                physicsClientId=env.client)[4]
+            lifted_z = float(EVAL.p.getBasePositionAndOrientation(
+                ball, physicsClientId=env.client)[0][2])
+            self.assertGreater(
+                lifted_z, start_ball_z + 0.020,
+                "measured cage did not lift the free ball: %s start=%.4f "
+                "end=%.4f wrist_before=%s wrist_after=%s "
+                "last_solution=%s"
+                % (details, start_ball_z, lifted_z,
+                   [round(float(value), 4) for value in wrist_before],
+                   [round(float(value), 4) for value in wrist_after],
+                   {name: round(float(value), 4)
+                    for name, value in lift_solutions[-1].items()})
+                + " trace=%s" % lift_trace)
+            for _ in range(120):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            held_z = float(EVAL.p.getBasePositionAndOrientation(
+                ball, physicsClientId=env.client)[0][2])
+            self.assertGreater(
+                held_z, start_ball_z + 0.020,
+                "measured cage lost the ball after lift: start=%.4f held=%.4f"
+                % (start_ball_z, held_z))
         finally:
             env.close()
 
