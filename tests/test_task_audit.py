@@ -582,12 +582,16 @@ class CameraHandPolicyTests(unittest.TestCase):
             hand_frame_target=lambda: {
                 "right": np.zeros((3, 3), dtype=np.float64)})
 
-        self.assertTrue(policy._latch_ball_capture(300, 0.014, 1))
+        target = np.array([0.42, -0.18, 1.14])
+        self.assertTrue(policy._latch_ball_capture(
+            300, 0.014, 1, ball_position=target))
         self.assertEqual(
             300 + EVAL.BALL_CAPTURE_LATCH_FRAMES,
             policy._ball_capture_until_frame)
         self.assertEqual(1, policy._ball_capture_trigger_contacts)
         np.testing.assert_allclose(policy._ball_capture_hand_frame, locked)
+        np.testing.assert_allclose(
+            policy._ball_capture_target_position, target)
 
         policy.frames = 301
         self.assertTrue(policy._latch_ball_capture(301, 0.080, 0))
@@ -616,6 +620,14 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertTrue(EVAL.ball_capture_entered(0.014, 0))
         self.assertFalse(EVAL.ball_capture_entered(0.061, 2))
         self.assertFalse(EVAL.ball_capture_entered(None, 2))
+
+    def test_capture_uses_ball_position_snapshot(self):
+        current = np.array([0.5, 0.0, 1.1])
+        latched = np.array([0.42, -0.18, 1.14])
+        np.testing.assert_allclose(
+            EVAL.ball_capture_target_position(current, latched), latched)
+        np.testing.assert_allclose(
+            EVAL.ball_capture_target_position(current, None), current)
 
     def test_ball_contact_servo_uses_a_lightweight_motor_budget(self):
         self.assertLessEqual(EVAL.BALL_CONTACT_MOTOR_FORCE_N, 6.0)

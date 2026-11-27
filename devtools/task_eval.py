@@ -622,6 +622,15 @@ def ball_capture_entered(alignment_error_m, contact_count):
     return error <= BALL_CAPTURE_ENTRY_TOLERANCE_M
 
 
+def ball_capture_target_position(current_ball_position, latched_position):
+    """Use the ball pose from the capture instant as the wrist target."""
+    if latched_position is not None:
+        return np.asarray(latched_position, dtype=np.float64).copy()
+    if current_ball_position is None:
+        return None
+    return np.asarray(current_ball_position, dtype=np.float64).copy()
+
+
 def ball_thumb_gate_open(thumb_contact, thumb_pose_ready):
     """Open the finger gate from the shaped pose; contact is checked at closure."""
     return bool(thumb_pose_ready)
@@ -2589,6 +2598,7 @@ class CameraPolicy:
         self._ball_capture_trigger_reason = None
         self._ball_capture_trigger_contacts = None
         self._ball_capture_hand_frame = None
+        self._ball_capture_target_position = None
         self._ball_capture_exit_reason = None
         self._ball_center_hold_until_frame = -1
         self._ball_alignment_error_m = None
@@ -3410,6 +3420,11 @@ class CameraPolicy:
                     self, "_ball_capture_trigger_reason", None),
                 "ball_capture_trigger_contacts": getattr(
                     self, "_ball_capture_trigger_contacts", None),
+                "ball_capture_target_position": (
+                    None if getattr(
+                        self, "_ball_capture_target_position", None) is None
+                    else [round(float(value), 6) for value in
+                          self._ball_capture_target_position]),
                 "ball_capture_hand_frame_locked": bool(
                     getattr(self, "_ball_capture_hand_frame", None)
                     is not None),
@@ -3608,9 +3623,12 @@ class CameraPolicy:
                     self.env.robot_id, self.grasp_link,
                     computeForwardKinematics=True,
                     physicsClientId=self.env.client)
-                ball_position = np.asarray(p.getBasePositionAndOrientation(
+                observed_ball_position = np.asarray(p.getBasePositionAndOrientation(
                     ball, physicsClientId=self.env.client)[0],
                     dtype=np.float64)
+                ball_position = ball_capture_target_position(
+                    observed_ball_position,
+                    getattr(self, "_ball_capture_target_position", None))
                 local_offset, _ = p.multiplyTransforms(
                     [0.0, 0.0, 0.0], hand_state[5],
                     self.ball_pinch_center_local, [0.0, 0.0, 0.0, 1.0],
@@ -3842,6 +3860,7 @@ class CameraPolicy:
             self._ball_capture_until_frame = -1
             self._ball_capture_exit_reason = "release requested"
             self._ball_capture_hand_frame = None
+            self._ball_capture_target_position = None
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
             self._ball_closure_streak = 0
@@ -3914,6 +3933,7 @@ class CameraPolicy:
             self._ball_capture_until_frame = -1
             self._ball_capture_exit_reason = "explicit fist without ball"
             self._ball_capture_hand_frame = None
+            self._ball_capture_target_position = None
             self._ball_center_hold_until_frame = -1
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
@@ -3953,6 +3973,7 @@ class CameraPolicy:
                     self._ball_capture_until_frame = -1
                     self._ball_capture_exit_reason = "grip released"
                     self._ball_capture_hand_frame = None
+                    self._ball_capture_target_position = None
                     self._ball_center_hold_until_frame = -1
                     self._ball_alignment_error_m = None
                     self._ball_pending_center_hold = False
@@ -4064,8 +4085,16 @@ class CameraPolicy:
                     int(getattr(
                         self, "_ball_center_hold_until_frame", -1)),
                     frame_index + 20)
+            try:
+                capture_ball_position = np.asarray(
+                    p.getBasePositionAndOrientation(
+                        body, physicsClientId=env.client)[0],
+                    dtype=np.float64)
+            except p.error:
+                capture_ball_position = None
             self._latch_ball_capture(
-                frame_index, ball_alignment_error_m, len(links))
+                frame_index, ball_alignment_error_m, len(links),
+                ball_position=capture_ball_position)
             self._ball_pending_center_hold = bool(
                 len(links) >= 2
                 and ball_alignment_error_m is not None
@@ -4351,6 +4380,7 @@ class CameraPolicy:
                 self._grasp_settle_frames = BALL_GRASP_SETTLE_FRAMES
                 self._ball_capture_until_frame = -1
                 self._ball_capture_hand_frame = None
+                self._ball_capture_target_position = None
                 self._ball_capture_exit_reason = "force closure confirmed"
                 try:
                     self._grasp_settle_hand_frame = np.asarray(
@@ -4398,7 +4428,7 @@ class CameraPolicy:
         self.action = action
 
     def _latch_ball_capture(self, frame_index, alignment_error_m,
-                            contact_count) -> bool:
+                            contact_count, ball_position=None) -> bool:
         """Latch a centered palm before contact count has fully developed.
 
         Finger contacts arrive at different times. Requiring two contacts at
@@ -4433,6 +4463,8 @@ class CameraPolicy:
         self._ball_capture_hand_frame = (
             None if current_frame is None
             else np.asarray(current_frame, dtype=np.float64).copy())
+        self._ball_capture_target_position = ball_capture_target_position(
+            None, ball_position)
         self._ball_capture_exit_reason = None
         print("[camera:%s] ball capture latched at %.1f mm with %d contact(s)"
               % (getattr(self, "side", "?"),
@@ -4721,6 +4753,11 @@ class CameraPolicy:
                         self, "_ball_capture_trigger_reason", None),
                     "trigger_contacts": getattr(
                         self, "_ball_capture_trigger_contacts", None),
+                    "target_position": (
+                        None if getattr(
+                            self, "_ball_capture_target_position", None) is None
+                        else [round(float(value), 6) for value in
+                              self._ball_capture_target_position]),
                     "hand_frame_locked": bool(getattr(
                         self, "_ball_capture_hand_frame", None) is not None),
                     "exit_reason": getattr(
