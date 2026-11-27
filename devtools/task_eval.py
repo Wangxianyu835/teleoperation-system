@@ -4121,16 +4121,18 @@ class CameraPolicy:
                 and thumb_pose_opposed
                 and {"index", "middle"} <= contacted_fingers
                 and has_pinky_side_support(lowered))
+            capture_centered = bool(
+                ball_alignment_error_m is not None
+                and ball_alignment_error_m
+                <= BALL_GRASP_CENTER_TOLERANCE_M)
             thumb_gate_open = latched_ball_thumb_gate(
                 getattr(self, "_ball_thumb_gate_open", False),
-                capture_active, thumb_opposed, thumb_pose_opposed)
+                capture_active and capture_centered,
+                thumb_opposed, thumb_pose_opposed)
             preclosure_active = bool(
                 assist_sidewalls
                 and bool(force_groups)
-                and (capture_active
-                     or (ball_alignment_error_m is not None
-                         and ball_alignment_error_m
-                         <= BALL_GRASP_CENTER_TOLERANCE_M)))
+                and capture_centered)
             for finger_name, state in servo.items():
                 observed = float(force_groups.get(finger_name, 0.0))
                 filtered = filter_contact_force(
@@ -4180,8 +4182,13 @@ class CameraPolicy:
                             needs_enclosure or not thumb_pose_opposed)
                     if preclosure_active:
                         needs_enclosure = True
-                    if (capture_active and not thumb_gate_open
-                            and finger_name != "thumb"):
+                    if capture_active and not capture_centered:
+                        # Centering comes first. Any finger closure at a 35-60 mm
+                        # palm offset pushes the ball away faster than the wrist
+                        # can recover.
+                        desired = previous
+                    elif (capture_active and not thumb_gate_open
+                          and finger_name != "thumb"):
                         # Establish opposition before the other four fingers
                         # curl. Otherwise the web/proximal thumb pad becomes
                         # the first support and leaves an opening on that side.

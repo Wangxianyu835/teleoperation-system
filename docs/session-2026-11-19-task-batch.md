@@ -2700,6 +2700,35 @@ pytest tests/test_task_audit.py -q -k "thumb or ball_servo or ball_capture or pi
 `<=60 mm` 时先进入捕获，再由腕部闭环主动收回到 `15 mm`；最终力闭合
 和抬升判据没有放宽。
 
+`ball_live_test_20261127_v70_right.jsonl` 的完整 trial 为：
+
+```text
+success             false
+sim_time            46.104 s
+frames              923
+hand_valid_frames   490
+capture_started     294
+capture_frames      90
+min_alignment       35.06 mm
+force_closure       0 frames
+thumb_gate          0 frames
+gui_mouse_picking   true
+```
+
+这轮说明问题不是“没触发捕获”，而是捕获后拇指在球仍偏离掌心中心
+`35-50 mm` 时先闭合，把球从 `x=0.450 m` 推到 `x=0.338 m`；手腕追赶速度
+低于球被推出的速度。最终拇指实际达到 `1.10/0.50`，但球已经离开接触区。
+
+因此现在进一步明确两个阶段：
+
+```text
+60 mm 内：锁存捕获，但冻结全部手指
+15 mm 内：只驱动拇指对掌
+拇指指腹接触并锁存后：食指/中指抓取，ring 低幅，pinky 侧挡
+```
+
+也就是说，掌心中心未达到 15 mm 前，任何手指都不再继续闭合，避免先碰球把球推走。
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)
