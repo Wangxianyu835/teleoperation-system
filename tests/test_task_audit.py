@@ -998,7 +998,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.thumb_opposition_pose_ready(1.28, 0.20))
         self.assertTrue(EVAL.ball_thumb_gate_open(True, True))
         self.assertFalse(EVAL.ball_thumb_gate_open(True, False))
-        self.assertFalse(EVAL.ball_thumb_gate_open(False, True))
+        self.assertTrue(EVAL.ball_thumb_gate_open(False, True))
         self.assertTrue(EVAL.latched_ball_thumb_gate(
             True, True, False, False))
         self.assertFalse(EVAL.latched_ball_thumb_gate(

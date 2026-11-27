@@ -2729,6 +2729,28 @@ gui_mouse_picking   true
 
 也就是说，掌心中心未达到 15 mm 前，任何手指都不再继续闭合，避免先碰球把球推走。
 
+### 官方 TeleOpBench/DexPilot 源码对照
+
+重新阅读了参考源码：
+
+- `teleop/robot_control/dex_retargeting/optimizer.py`
+  - `DexPilotOptimizer` 在拇指和其他手指的相对距离进入
+    `project_dist=0.03 m` 时启用投影，到 `escape_dist=0.05 m` 才退出；
+  - 对手指间距离使用高权重 `200`，对标指间耦合使用 `400`；
+  - 目标是保持拇指与其他手指之间的包络距离，而不是等接触后再决定是否收指。
+- `teleop/robot_control/camera_ik_h1_2_media.py`
+  - MediaPipe 的输出经 vector retargeting 直接写成 12 个手关节目标；
+  - 原仓库没有我们后来加入的 240 Hz 接触“继续/回退”状态机。
+
+据此修正了我们与上游最大的行为差异：
+
+- 掌心进入 15 mm 后，拇指姿态达到 `yaw>=1.00 / pitch>=0.43` 就锁存对掌门；
+- 不再要求拇指先“已经接触”才允许其余手指闭合；
+- 其余手指先按包络姿态闭合，最终仍必须由真实
+  `thumb_distal/intermediate + index + middle + pinky sidewall`
+  接触和 wrench 力闭合才能抬升；
+- 这样不会出现“拇指已经摆好、但因球尚未接触，其他手指永远不动”的死锁。
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)

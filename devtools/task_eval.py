@@ -623,8 +623,8 @@ def ball_capture_entered(alignment_error_m, contact_count):
 
 
 def ball_thumb_gate_open(thumb_contact, thumb_pose_ready):
-    """Require pad contact and the opposition pose before other fingers close."""
-    return bool(thumb_contact and thumb_pose_ready)
+    """Open the finger gate from the shaped pose; contact is checked at closure."""
+    return bool(thumb_pose_ready)
 
 
 def latched_ball_thumb_gate(previous, capture_active,
