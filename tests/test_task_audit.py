@@ -606,14 +606,14 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.last_hand = {"valid": True}
         policy._ball_capture_until_frame = -1
 
-        self.assertFalse(policy._latch_ball_capture(40, 0.036, 2))
+        self.assertFalse(policy._latch_ball_capture(40, 0.051, 2))
         self.assertEqual(-1, policy._ball_capture_until_frame)
 
     def test_ball_capture_has_contact_entry_and_centering_phases(self):
-        self.assertTrue(EVAL.ball_capture_entered(0.035, 1))
+        self.assertTrue(EVAL.ball_capture_entered(0.050, 1))
         self.assertTrue(EVAL.ball_capture_entered(0.014, 0))
         self.assertFalse(EVAL.ball_capture_entered(0.030, 0))
-        self.assertFalse(EVAL.ball_capture_entered(0.036, 2))
+        self.assertFalse(EVAL.ball_capture_entered(0.051, 2))
         self.assertFalse(EVAL.ball_capture_entered(None, 2))
 
     def test_ball_contact_servo_uses_a_lightweight_motor_budget(self):
