@@ -2444,3 +2444,136 @@ pitch ≈ 0.46
 现在球距离掌心抓取区 `25 cm` 内时，腕目标相对上一帧最多移动 `4 mm`
 （约 80 mm/s）；离开该区域后恢复正常的整体速度。该限制只作用于
 `balltrashcan` 球任务，不改变其他任务或手臂映射。
+
+## 2026-11-27 球捕获锁存、鼠标演示与初始球位
+
+### 根因
+
+- `CameraPolicy._update_contact_grip()` 在每帧球任务开始时把
+  `_ball_capture_until_frame` 和 `_ball_center_hold_until_frame` 清零。
+  即使某帧锁存成功，下一次调用也会立即失效。
+- 旧捕获门同时要求“至少两个接触”和“掌内中心误差 `<= 15 mm`”。
+  `contact_preload_20261127_v49_right.jsonl` 在误差 `14.08 mm` 时只有一个
+  接触，所以没有触发捕获。
+- 旧捕获只保持腕部位置，不保持掌向；同时短暂失去球距离候选会被
+  `explicit fist without ball` 分支提前清掉捕获。
+- v52 现场记录 `602` 帧、`120.04 s`，约 `5.02 FPS`。Dex 求解均值仅
+  `6.08 ms`，不是低帧率主因。腕目标单帧步长 p50/p95 为
+  `5.02 / 39.79 mm`，实际腕位为 `4.71 / 34.46 mm`。
+
+### 修改
+
+- 只改 `devtools/task_eval.py` 的球任务状态机和既有测试，不改手臂/手部映射。
+- 掌内中心进入 `15 mm` 即锁存，不再要求当帧已有两个接触。
+- 锁存窗口为 `90` 个摄像头帧；显式张开手仍立即释放，力闭合确认后退出捕获，
+  进入原有预紧与抬升。
+- 捕获期间同时保持腕目标位置和掌向；球与球的接触、摩擦、质量和成功判据不变。
+- 捕获锁存期间不再因短暂 `ball_three_finger=false` 被
+  `explicit fist without ball` 分支清除。
+- 新增 `--camera-width` / `--camera-height`，用于 CPU 帧率对比；默认仍为
+  `640x480`。
+- `balltrashcan` 相机初始球心到桌面近边的安全距离从 `60 mm` 增至 `100 mm`。
+- 鼠标拖动保留在显式演示档：
+  `--allow-gui-mouse-picking`。该档小球保持动态，报告写
+  `gui_mouse_picking_enabled=true` / `gui_mouse_picking_mode=always`，
+  不能计入正式成功率。正式测试不传此开关。
+
+### 验证
+
+改前：
+
+```text
+pytest tests/test_task_audit.py -q
+80 passed, 5 subtests passed
+```
+
+改后：
+
+```text
+pytest tests/test_task_audit.py -q
+84 passed, 5 subtests passed
+
+check_gbk_safe.py --strict
+[OK]
+```
+
+全量测试使用 E 盘隔离环境：
+
+```text
+E:\cache\envs\teleop-pin\python.exe -m pytest tests -q
+692 passed, 5 skipped, 549 subtests passed
+5 subfailures (RobotRecording 子进程握手；与本次改动无关)
+```
+
+原 `E:\python3.11.7` 全量测试的第一处阻塞是缺少 Pinocchio：
+
+```text
+ModuleNotFoundError: No module named 'pinocchio'
+```
+
+已在 E 盘建立 conda-forge 隔离环境：
+
+```text
+E:\cache\envs\teleop-pin
+pinocchio 4.1.0
+```
+
+并通过以下路径复用现有依赖：
+
+```text
+F:\simulation_platform\src
+F:\simulation_platform\lib
+E:\cache\teleop-pin-path
+E:\python3.11.7\Lib\site-packages
+```
+
+### 现场遥测
+
+- `ball_capture_latch_20261127_v51_right.jsonl`
+  - `646` 帧；掌内误差最小 `31.60 mm`，因此没有触发捕获。
+  - 接触帧 `157`，最大 `7` 个接触点；成功 `false`。
+  - 结论是未进入 15 mm 门，不能用这轮评价锁存效果。
+- `ball_capture_latch_20261127_v52_right.jsonl`
+  - `602` 帧；约 `5.02 FPS`；手部有效 `461` 帧。
+  - 第一轮在 `14.5 mm / 3 接触` 锁存，第二轮在 `14.0 mm / 1 接触` 锁存，
+    证明“单接触可锁存”已生效。
+  - 两轮力闭合均为 `0` 帧，任务成功 `false`。
+  - `grasp_assist=false`、`gui_mouse_picking_enabled=false`。
+  - 第一轮捕获内腕目标漂移 `7.46 mm`；旧代码随后被
+    `explicit fist without ball` 取消。捕获保持修复在本轮之后完成。
+- `ball_capture_latch_20261127_v54_right.jsonl`
+  - `480x360`、`480` 帧、`86 s`，约 `5.58 FPS`。
+  - 相比 `640x480` 的 `5.02 FPS` 只提升约 `11%`，未解决低帧率主因。
+  - 未触发捕获，任务成功 `false`。
+- `ball_mouse_demo_20261127_v55_right.jsonl`
+  - 明确传入 `--allow-gui-mouse-picking`；报告记录
+    `gui_mouse_picking_enabled=true`、`gui_mouse_picking_mode=always`。
+  - 初始球心为 `[0.402, -0.188, 1.144] m`，桌面近边为 `x=0.302 m`，
+    安全距离 `100 mm`。
+  - `1040` 帧 / `180.22 s`，约 `5.78 FPS`；手部有效 `523` 帧。
+  - 掌内误差最小 `22.64 mm`，仍未进入 15 mm 门；任务成功 `false`。
+  - 该轮只证明鼠标演示档和初始球位已生效，不能作为正式成功率。
+
+### 资料核对
+
+- [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)
+  的成功评价同时检查物体到达目标、机器人静止和 `is_grasped`，不把鼠标拖动当抓取。
+- [diverse-and-stable-grasp](https://github.com/tengyu-liu/diverse-and-stable-grasp)
+  使用可微力闭合估计；与本项目已有的摩擦锥 wrench 检查方向一致。
+- [UniFucGrasp](https://arxiv.org/abs/2508.03339)、
+  [TaskDexGrasp](https://arxiv.org/abs/2309.13586)、
+  [RealDex](https://arxiv.org/abs/2402.13853) 支持“接触分阶段建立、
+  多指依次闭合、力闭合后再抬升”的原则。
+- [dex-retargeting](https://github.com/dexsuite/dex-retargeting)
+  用作现有 18D/原生手映射的上游参考，本次没有改动映射参数。
+- 知网检索页在未登录时返回安全验证/JavaScript 页面，无法取得可核验正文；
+  未把不可读页面内容当作方法依据。
+
+### 帧率边界
+
+同一场景、无 GUI、关闭手部输出但保留 MediaPipe pose 的 `20.02 s` 基准为
+`144` 帧，约 `7.19 FPS`。因此当前 `5.0-5.8 FPS` 不是单一 Dex 求解造成：
+MediaPipe 推理、GUI/PyBullet 渲染和手部窗口后处理都在同一进程争用 CPU。
+`480x360` 只带来约 11% 增益。现阶段不通过“降低物理步数”换帧率，因为那会改变
+遥操作时间尺度；后续若继续优化，应单独做 pose/hand 推理降频并保持时间戳与动作
+下发语义，不能把低帧率掩盖成抓取成功。

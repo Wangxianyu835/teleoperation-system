@@ -84,6 +84,7 @@ ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
 BALL_COLLISION_PADDING_M = 0.003
+BALL_TABLE_EDGE_MARGIN_M = 0.10
 MEASURED_BALL_CAGE_POSE = (
     1.251770, 1.103450, 0.955700, 1.418860, 1.467590, 0.203380)
 MEASURED_BALL_CAGE_CENTER = (
@@ -112,6 +113,7 @@ BALL_GRASP_CENTER_TOLERANCE_M = 0.015
 BALL_GRASP_ALIGNMENT_STEP_M = 0.005
 BALL_PREGRASP_ALIGNMENT_DISTANCE_M = 0.250
 BALL_NEAR_WRIST_STEP_M = 0.004
+BALL_CAPTURE_LATCH_FRAMES = 90
 HAND_COLLISION_MARGIN_M = 0.006
 HAND_CCD_RADIUS_M = 0.008
 # Distinguishes "read the next frame from the source" from a legitimate empty
@@ -555,6 +557,18 @@ def contact_slip_ratio(contact) -> float:
     if normal <= 1e-9:
         return 0.0
     return contact_tangential_force(contact) / normal
+
+
+def ball_capture_hand_frame(current, locked, capture_hold):
+    """Keep the palm orientation fixed while the finger cage closes."""
+    if not capture_hold or locked is None:
+        return current
+    return np.asarray(locked, dtype=np.float64).copy()
+
+
+def ball_capture_is_active(frame_index, until_frame):
+    """Whether the ball-task capture latch is still inside its time window."""
+    return int(frame_index) <= int(until_frame)
 
 
 def stabilize_hand_targets(previous, desired, raw_closure, gesture,
@@ -1715,15 +1729,17 @@ class TaskScene:
         ])
         collision_shell = None
         table = self.task.objects.get(TABLE_KEY)
+        table_edge_margin = None
         if table is not None:
             low, high = aabb(self.client, table)
-            margin = 0.06
+            margin = BALL_TABLE_EDGE_MARGIN_M
+            table_edge_margin = margin
             target[0] = min(max(target[0], float(low[0]) + margin),
                             float(high[0]) - margin)
             target[1] = min(max(target[1], float(low[1]) + margin),
                             float(high[1]) - margin)
             target[2] = float(high[2]) + 0.03
-            support_edge = float(target[0] - 0.06)
+            support_edge = float(target[0] - margin)
             if float(low[0]) > support_edge:
                 move_body(self.client, table,
                           np.array([support_edge - float(low[0]), 0.0, 0.0]))
@@ -1816,6 +1832,7 @@ class TaskScene:
             "trashcan_forward_shift_m": round(actual_forward_shift, 4),
             "grasp_pose": "true_fist",
             "ball_collision_shell": collision_shell,
+            "table_edge_margin_m": table_edge_margin,
         }
         self.report["camera_balltrashcan_setup"] = details
         print("[scene] camera balltrashcan: ball pre-grasp %s; trashcan fixed"
@@ -2254,6 +2271,7 @@ class CameraPolicy:
     """
 
     def __init__(self, env, side: str = "right", camera_index: int = 0,
+                 camera_width: int = 640, camera_height: int = 480,
                  input_npz: str = None,
                  source=None,
                  telemetry_path: str = None,
@@ -2386,9 +2404,13 @@ class CameraPolicy:
         else:
             self.source = CameraFrameSource(
                 model_asset_path=hand_model, camera_index=int(camera_index),
-                width=640, height=480, fps=30, landmark_space="world",
+                width=max(160, int(camera_width)),
+                height=max(120, int(camera_height)),
+                fps=30, landmark_space="world",
                 pose_model_asset_path=pose_model if pose_model.is_file() else None,
                 hand_input_profile=hand_input_profile)
+        self.camera_resolution = [
+            max(160, int(camera_width)), max(120, int(camera_height))]
         profile = profile_for(env.robot_type)
         self.adapter = PyBulletArmIK(env.robot_id, env.client,
                                      robot_type=env.robot_type, sides=(self.side,),
@@ -2467,6 +2489,11 @@ class CameraPolicy:
         self._ball_sidewall_assist = set()
         self._ball_enclosure_assist = set()
         self._ball_capture_until_frame = -1
+        self._ball_capture_started_frame = -1
+        self._ball_capture_trigger_reason = None
+        self._ball_capture_trigger_contacts = None
+        self._ball_capture_hand_frame = None
+        self._ball_capture_exit_reason = None
         self._ball_center_hold_until_frame = -1
         self._ball_alignment_error_m = None
         self._ball_pending_center_hold = False
@@ -3256,6 +3283,20 @@ class CameraPolicy:
                     0, int(getattr(
                         self, "_ball_capture_until_frame", -1))
                     - int(getattr(self, "frames", 0))),
+                "ball_capture_active": ball_capture_is_active(
+                    getattr(self, "frames", 0),
+                    getattr(self, "_ball_capture_until_frame", -1)),
+                "ball_capture_started_frame": int(getattr(
+                    self, "_ball_capture_started_frame", -1)),
+                "ball_capture_trigger_reason": getattr(
+                    self, "_ball_capture_trigger_reason", None),
+                "ball_capture_trigger_contacts": getattr(
+                    self, "_ball_capture_trigger_contacts", None),
+                "ball_capture_hand_frame_locked": bool(
+                    getattr(self, "_ball_capture_hand_frame", None)
+                    is not None),
+                "ball_capture_exit_reason": getattr(
+                    self, "_ball_capture_exit_reason", None),
                 "ball_grasp_alignment_error_mm": (
                     None if getattr(
                         self, "_ball_alignment_error_m", None) is None
@@ -3526,6 +3567,9 @@ class CameraPolicy:
         orientation_frame = "absolute"
         hand_frame = self.bridge.hand_frame_target()[self.side]
         settle_frame = getattr(self, "_grasp_settle_hand_frame", None)
+        capture_frame = getattr(self, "_ball_capture_hand_frame", None)
+        hand_frame = ball_capture_hand_frame(
+            hand_frame, capture_frame, ball_capture_hold)
         if grasp_settle_hold and settle_frame is not None:
             hand_frame = np.asarray(settle_frame, dtype=np.float64).copy()
         if self.wrist_pose and hand_frame is not None:
@@ -3583,6 +3627,7 @@ class CameraPolicy:
             "grasp_settle_frames_remaining": int(getattr(
                 self, "_grasp_settle_frames", 0)),
             "ball_lift_slow_limited": bool(lift_slow_limited),
+            "ball_capture_hold": bool(ball_capture_hold),
             "target_slew_limited": target_slew_limited,
             "target_slew_limited_frames": self.target_slew_limited,
             "wrist_pose": self.wrist_pose,
@@ -3673,6 +3718,9 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
+            self._ball_capture_until_frame = -1
+            self._ball_capture_exit_reason = "release requested"
+            self._ball_capture_hand_frame = None
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
             self._ball_closure_streak = 0
@@ -3690,8 +3738,6 @@ class CameraPolicy:
             self._ball_slip_margin_ok = False
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
-            self._ball_capture_until_frame = -1
-            self._ball_center_hold_until_frame = -1
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
         ball_contact_held = bool(
@@ -3719,7 +3765,10 @@ class CameraPolicy:
                  or getattr(self, "_ball_pinch_active", False)
                  or float((getattr(self, "last_hand", None) or {}).get(
                      "dex_raw_finger_closure", 0.0) or 0.0) >= 0.35))
-        if finger == "fist" and not ball_three_finger:
+        capture_active = ball_capture_is_active(
+            getattr(self, "frames", 0),
+            getattr(self, "_ball_capture_until_frame", -1))
+        if finger == "fist" and not ball_three_finger and not capture_active:
             # An explicit fist must keep closing all four fingers. Contact
             # stopping is a pinch-compliance aid, not a way to freeze a fist
             # halfway closed against the ball or an obstacle.
@@ -3739,6 +3788,8 @@ class CameraPolicy:
             self._ball_sidewall_assist = set()
             self._ball_enclosure_assist = set()
             self._ball_capture_until_frame = -1
+            self._ball_capture_exit_reason = "explicit fist without ball"
+            self._ball_capture_hand_frame = None
             self._ball_center_hold_until_frame = -1
             self._ball_alignment_error_m = None
             self._ball_pending_center_hold = False
@@ -3775,6 +3826,8 @@ class CameraPolicy:
                     self._ball_sidewall_assist = set()
                     self._ball_enclosure_assist = set()
                     self._ball_capture_until_frame = -1
+                    self._ball_capture_exit_reason = "grip released"
+                    self._ball_capture_hand_frame = None
                     self._ball_center_hold_until_frame = -1
                     self._ball_alignment_error_m = None
                     self._ball_pending_center_hold = False
@@ -3886,18 +3939,8 @@ class CameraPolicy:
                     int(getattr(
                         self, "_ball_center_hold_until_frame", -1)),
                     frame_index + 20)
-            if (len(links) >= 2
-                    and ball_alignment_error_m is not None
-                    and ball_alignment_error_m
-                    <= BALL_GRASP_CENTER_TOLERANCE_M):
-                # Once two real ball contacts exist, hold the wrist briefly
-                # while the remaining fingers close.  Continuing to follow the
-                # operator here changes the ball/palm relation on every frame,
-                # so the missing thumb or sidewall can never make contact.
-                self._ball_capture_until_frame = max(
-                    int(getattr(
-                        self, "_ball_capture_until_frame", -1)),
-                    frame_index + 12)
+            self._latch_ball_capture(
+                frame_index, ball_alignment_error_m, len(links))
             self._ball_pending_center_hold = bool(
                 len(links) >= 2
                 and ball_alignment_error_m is not None
@@ -4114,6 +4157,9 @@ class CameraPolicy:
                 self.contact_grip_count += 1
                 self.contact_grip_open_steps = 0
                 self._grasp_settle_frames = BALL_GRASP_SETTLE_FRAMES
+                self._ball_capture_until_frame = -1
+                self._ball_capture_hand_frame = None
+                self._ball_capture_exit_reason = "force closure confirmed"
                 try:
                     self._grasp_settle_hand_frame = np.asarray(
                         self.bridge.hand_frame_target()[self.side],
@@ -4158,6 +4204,48 @@ class CameraPolicy:
             if slot is not None and slot < action.size:
                 action[slot] = float(value)
         self.action = action
+
+    def _latch_ball_capture(self, frame_index, alignment_error_m,
+                            contact_count) -> bool:
+        """Latch a centered palm before contact count has fully developed.
+
+        Finger contacts arrive at different times. Requiring two contacts at
+        the exact frame the ball enters the palm centre misses the capture and
+        lets the operator move the hand away while the cage is still closing.
+        Once latched, position and palm orientation stay fixed for a bounded
+        window; force closure still has to pass before any lift is allowed.
+        """
+        if getattr(self, "contact_grip_active", False):
+            return False
+        if (getattr(self, "last_hand", None) or {}).get(
+                "grasp_release_requested", False):
+            return False
+        frame = int(frame_index)
+        until = int(getattr(self, "_ball_capture_until_frame", -1))
+        if frame <= until:
+            return True
+        if (alignment_error_m is None
+                or float(alignment_error_m)
+                > BALL_GRASP_CENTER_TOLERANCE_M):
+            return False
+        current_frame = None
+        try:
+            current_frame = self.bridge.hand_frame_target()[self.side]
+        except (AttributeError, KeyError, TypeError):
+            current_frame = None
+        self._ball_capture_started_frame = frame
+        self._ball_capture_until_frame = frame + BALL_CAPTURE_LATCH_FRAMES
+        self._ball_capture_trigger_reason = "palm center entered capture zone"
+        self._ball_capture_trigger_contacts = int(contact_count)
+        self._ball_capture_hand_frame = (
+            None if current_frame is None
+            else np.asarray(current_frame, dtype=np.float64).copy())
+        self._ball_capture_exit_reason = None
+        print("[camera:%s] ball capture latched at %.1f mm with %d contact(s)"
+              % (getattr(self, "side", "?"),
+                 1000.0 * float(alignment_error_m), int(contact_count)),
+              flush=True)
+        return True
 
     def _update_grasp_assist(self, env) -> None:
         """Latch a physically contacted object only while the operator is closing."""
@@ -4334,6 +4422,7 @@ class CameraPolicy:
                            "hand_backend": self.hand_backend_name,
                            "hand_backend_note": self.hand_backend_note,
                            "hand_limit_mode": self.hand_limit_mode,
+                           "camera_resolution": list(self.camera_resolution),
                            "pinch_correction": self.pinch_correction_enabled,
                            "mouse_setup": self.mouse_setup,
                            "hand_joints": self.hand_names,
@@ -4428,6 +4517,19 @@ class CameraPolicy:
                 "grasp_max_attach_gap_m": self.grasp_max_attach_gap_m,
                 "grasp_rejected_distance": self.grasp_rejected_distance,
                 "grasp_feedback": dict(self.grasp_feedback),
+                "camera_resolution": list(self.camera_resolution),
+                "ball_capture": {
+                    "started_frame": int(getattr(
+                        self, "_ball_capture_started_frame", -1)),
+                    "trigger_reason": getattr(
+                        self, "_ball_capture_trigger_reason", None),
+                    "trigger_contacts": getattr(
+                        self, "_ball_capture_trigger_contacts", None),
+                    "hand_frame_locked": bool(getattr(
+                        self, "_ball_capture_hand_frame", None) is not None),
+                    "exit_reason": getattr(
+                        self, "_ball_capture_exit_reason", None),
+                },
                 "contact_grip_active": self.contact_grip_active,
                 "contact_grip_object": self.contact_grip_object,
                 "contact_grip_count": self.contact_grip_count,
@@ -5498,6 +5600,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--actions", default=None, help="--policy replay 的动作文件")
     parser.add_argument("--camera-index", type=int, default=0, help="--policy camera 的相机编号")
+    parser.add_argument("--camera-width", type=int, default=640,
+                        help="--policy camera 的采集宽度（降低可提高 CPU 帧率）")
+    parser.add_argument("--camera-height", type=int, default=480,
+                        help="--policy camera 的采集高度（降低可提高 CPU 帧率）")
     parser.add_argument("--camera-input-npz", default=None,
                         help="--policy camera 用录制帧代替摄像头做可复现回放")
     parser.add_argument("--camera-telemetry", default=None,
@@ -5679,6 +5785,8 @@ def main(argv=None) -> int:
 
     else:
         options = {"side": args.side, "camera_index": args.camera_index,
+                   "camera_width": args.camera_width,
+                   "camera_height": args.camera_height,
                    "input_npz": args.camera_input_npz,
                    "telemetry_path": args.camera_telemetry,
                    "substeps": args.substeps, "calibrate_frames": args.calibrate_frames,

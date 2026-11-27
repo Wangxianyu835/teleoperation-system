@@ -569,10 +569,63 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertLess(
             EVAL.contact_servo_target(0.40, 0.80, 150.0), 0.40)
 
+    def test_ball_capture_latches_with_one_contact_and_survives_frames(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.side = "right"
+        policy.frames = 300
+        policy.contact_grip_active = False
+        policy.last_hand = {"valid": True}
+        locked = np.eye(3, dtype=np.float64)
+        policy.bridge = SimpleNamespace(
+            hand_frame_target=lambda: {"right": locked})
+
+        self.assertTrue(policy._latch_ball_capture(300, 0.014, 1))
+        self.assertEqual(
+            300 + EVAL.BALL_CAPTURE_LATCH_FRAMES,
+            policy._ball_capture_until_frame)
+        self.assertEqual(1, policy._ball_capture_trigger_contacts)
+        np.testing.assert_allclose(policy._ball_capture_hand_frame, locked)
+
+        policy.frames = 301
+        self.assertTrue(policy._latch_ball_capture(301, 0.080, 0))
+        self.assertEqual(
+            300 + EVAL.BALL_CAPTURE_LATCH_FRAMES,
+            policy._ball_capture_until_frame)
+        self.assertTrue(EVAL.ball_capture_is_active(
+            301, policy._ball_capture_until_frame))
+        self.assertFalse(EVAL.ball_capture_is_active(
+            policy._ball_capture_until_frame + 1,
+            policy._ball_capture_until_frame))
+
+    def test_ball_capture_does_not_latch_outside_the_grasp_center(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.side = "right"
+        policy.frames = 40
+        policy.contact_grip_active = False
+        policy.last_hand = {"valid": True}
+        policy._ball_capture_until_frame = -1
+
+        self.assertFalse(policy._latch_ball_capture(40, 0.016, 2))
+        self.assertEqual(-1, policy._ball_capture_until_frame)
+
+    def test_capture_holds_commanded_palm_orientation(self):
+        current = np.eye(3, dtype=np.float64)
+        locked = np.array(
+            [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+        np.testing.assert_allclose(
+            EVAL.ball_capture_hand_frame(current, locked, True), locked)
+        np.testing.assert_allclose(
+            EVAL.ball_capture_hand_frame(current, locked, False), current)
+
     def test_ball_servo_keeps_uncontacted_fingers_closing(self):
         policy = object.__new__(EVAL.CameraPolicy)
+        policy.side = "right"
+        policy.frames = 7
         policy.last_pinch = {"finger": "fist", "strength": 1.0}
         policy.last_hand = {"valid": True}
+        policy.bridge = SimpleNamespace(
+            hand_frame_target=lambda: {
+                "right": np.eye(3, dtype=np.float64)})
         policy._ball_pinch_active = True
         policy.grasp_constraint = None
         policy.contact_grip_active = False
@@ -604,7 +657,8 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.names = {name: index for index, name in enumerate(policy.hand_names)}
         policy.action = np.array([0.2, 0.8, 0.8, 0.8, 0.8])
         env = SimpleNamespace(
-            robot_id=1, client=0, task=SimpleNamespace(objects={"ball": 2}),
+            robot_id=1, client=0, task_name="balltrashcan",
+            task=SimpleNamespace(objects={"ball": 2}),
             action_joint_indices=list(range(10, 15)))
         link_names = {11: b"R_index_intermediate"}
 
@@ -634,20 +688,35 @@ class CameraHandPolicyTests(unittest.TestCase):
                                   [0.0, 0.0, 0.0, 1.0])), \
                 patch.object(EVAL.p, "getJointState", return_value=[0.4]):
             policy._update_contact_grip(env)
-        self.assertIn("index", policy._ball_finger_held_groups)
+            policy.frames = 8
+            policy._update_contact_grip(env)
+            self.assertIn("index", policy._ball_finger_held_groups)
+            self.assertEqual(
+                {"ring", "pinky"}, policy._ball_sidewall_assist)
+            self.assertEqual(
+                {"thumb", "ring", "pinky"}, policy._ball_enclosure_assist)
+            self.assertGreater(policy.action[1], 0.4)
+            self.assertLess(policy.action[1], 0.8)
+            self.assertGreater(policy.action[2], 0.4)
+            self.assertLess(policy.action[2], 0.8)
+            policy.frames = 9
+            policy._ball_pinch_active = False
+            policy.last_hand = {"valid": True}
+            policy.last_pinch = {"finger": "fist", "strength": 1.0}
+            policy._update_contact_grip(env)
         self.assertEqual(
-            {"ring", "pinky"}, policy._ball_sidewall_assist)
-        self.assertEqual(
-            {"thumb", "ring", "pinky"}, policy._ball_enclosure_assist)
-        self.assertGreater(policy.action[1], 0.4)
-        self.assertLess(policy.action[1], 0.8)
-        self.assertGreater(policy.action[2], 0.4)
-        self.assertLess(policy.action[2], 0.8)
+            7 + EVAL.BALL_CAPTURE_LATCH_FRAMES,
+            policy._ball_capture_until_frame)
+        self.assertGreater(policy._ball_capture_until_frame, policy.frames)
+        self.assertEqual(1, policy._ball_capture_trigger_contacts)
+        self.assertIsNotNone(policy._ball_capture_hand_frame)
 
     def test_camera_objects_stay_dynamic_in_manual_mouse_demo(self):
         self.assertFalse(EVAL.camera_objects_frozen("on", True))
         self.assertTrue(EVAL.camera_objects_frozen("on", False))
         self.assertFalse(EVAL.camera_objects_frozen("off", False))
+        args = EVAL.build_parser().parse_args(["--allow-gui-mouse-picking"])
+        self.assertTrue(args.allow_gui_mouse_picking)
 
     def test_dual_camera_policy_merges_each_side_by_joint_name(self):
         from types import SimpleNamespace
@@ -735,6 +804,8 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(args.hand_limit_mode, "clamp")
         self.assertEqual(args.camera_pinch_correction, "on")
         self.assertEqual(args.camera_table_clearance_mm, 60.0)
+        self.assertEqual(args.camera_width, 640)
+        self.assertEqual(args.camera_height, 480)
         self.assertEqual(args.camera_arm_force, 200.0)
         self.assertEqual(args.camera_hand_force, 200.0)
         self.assertEqual(args.camera_ik_mode, "pose")
@@ -749,6 +820,12 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(args.camera_table_guard)
         self.assertFalse(args.allow_gui_mouse_picking)
         self.assertFalse(args.setup_gui_mouse_picking)
+
+    def test_cli_accepts_lower_camera_resolution_for_cpu_frame_rate(self):
+        args = EVAL.build_parser().parse_args([
+            "--camera-width", "480", "--camera-height", "360"])
+        self.assertEqual(args.camera_width, 480)
+        self.assertEqual(args.camera_height, 360)
 
     def test_pickplace_destination_plate_is_not_a_grasp_assist_candidate(self):
         self.assertEqual({"plate"}, set(EVAL.grasp_assist_excluded(
@@ -1640,11 +1717,17 @@ class SceneLayerTests(unittest.TestCase):
                 shell["collision_radius_m"], shell["visible_radius_m"])
             setup = report["camera_balltrashcan_setup"]
             self.assertEqual("true_fist", setup["grasp_pose"])
+            self.assertEqual(
+                EVAL.BALL_TABLE_EDGE_MARGIN_M,
+                setup["table_edge_margin_m"])
             self.assertGreaterEqual(setup["trashcan_left_shift_m"], 0.08)
             self.assertGreaterEqual(
                 setup["trashcan_forward_shift_m"], 0.05)
             low, _high = EVAL.aabb(env.client, env.task.objects["table"])
-            self.assertGreaterEqual(float(ball[0]) - float(low[0]), 0.05)
+            self.assertGreaterEqual(
+                float(ball[0]) - float(low[0]),
+                EVAL.BALL_TABLE_EDGE_MARGIN_M - 0.005,
+                "camera ball must start safely inside the table edge")
 
             can_position = EVAL.body_pose(
                 env.client, env.task.objects["trashcan"])[0]
