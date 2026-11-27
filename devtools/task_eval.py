@@ -115,7 +115,7 @@ BALL_THUMB_OPPOSITION_YAW = 1.10
 BALL_THUMB_OPPOSITION_PITCH = 0.50
 BALL_THUMB_MIN_OPPOSITION_YAW = 1.00
 BALL_THUMB_MIN_OPPOSITION_PITCH = 0.43
-BALL_CAPTURE_ENTRY_TOLERANCE_M = 0.050
+BALL_CAPTURE_ENTRY_TOLERANCE_M = 0.060
 BALL_GRASP_CENTER_TOLERANCE_M = 0.015
 BALL_GRASP_ALIGNMENT_STEP_M = 0.005
 BALL_PREGRASP_ALIGNMENT_DISTANCE_M = 0.250
@@ -613,14 +613,13 @@ def ball_capture_is_active(frame_index, until_frame):
 
 
 def ball_capture_entered(alignment_error_m, contact_count):
-    """Allow a contacted grasp to enter capture before exact centering."""
+    """Enter capture before first touch, while the wrist closes the distance."""
     if alignment_error_m is None:
         return False
     error = float(alignment_error_m)
     if error <= BALL_GRASP_CENTER_TOLERANCE_M:
         return True
-    return (int(contact_count) >= 1
-            and error <= BALL_CAPTURE_ENTRY_TOLERANCE_M)
+    return error <= BALL_CAPTURE_ENTRY_TOLERANCE_M
 
 
 def ball_thumb_gate_open(thumb_contact, thumb_pose_ready):
