@@ -3811,8 +3811,12 @@ class CameraPolicy:
                 "ball_grasp_near_candidate", False)))
         ball_gap_mm = (getattr(self, "last_hand", None) or {}).get(
             "ball_pinch_gap_mm")
+        capture_active = ball_capture_is_active(
+            getattr(self, "frames", 0),
+            getattr(self, "_ball_capture_until_frame", -1))
         ball_three_finger = bool(
-            (getattr(self, "_ball_pinch_active", False)
+            (capture_active
+             or getattr(self, "_ball_pinch_active", False)
              or ball_contact_held
              or (str(getattr(env, "task_name", "")).startswith("ball")
                  and ball_hand_intent
@@ -3823,11 +3827,9 @@ class CameraPolicy:
             ball_three_finger
             and (finger == "fist"
                  or getattr(self, "_ball_pinch_active", False)
+                 or capture_active
                  or float((getattr(self, "last_hand", None) or {}).get(
                      "dex_raw_finger_closure", 0.0) or 0.0) >= 0.35))
-        capture_active = ball_capture_is_active(
-            getattr(self, "frames", 0),
-            getattr(self, "_ball_capture_until_frame", -1))
         if finger == "fist" and not ball_three_finger and not capture_active:
             # An explicit fist must keep closing all four fingers. Contact
             # stopping is a pinch-compliance aid, not a way to freeze a fist

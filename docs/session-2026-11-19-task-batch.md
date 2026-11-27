@@ -2620,6 +2620,34 @@ E:\python3.11.7\Lib\site-packages
 `605` 帧，捕获窗口恰好 `90` 帧，但拇指门 `0` 帧。该轮在修复前运行，
 用于确认“如果对掌姿态没有同时满足，系统仍不会放开四指或误抬升”。
 
+`ball_pinky_grasp_v64_20261127_right.jsonl` 为鼠标始终开启的 partial trial：
+
+```text
+帧数              590
+捕获起点          210, 461
+捕获帧            100
+拇指门帧          4
+力闭合帧          0
+接触帧            70
+最大接触点        6
+最小掌内误差      11.91 mm
+最终球位          [0.338, -0.021, 1.147] m
+```
+
+该轮又定位到一个门控缺陷：捕获计时仍在，但手部手势或球距离候选短暂丢失时，
+`ball_three_finger` 会变为 false，`_update_contact_grip()` 直接返回，导致此后
+仍执行操作者手型，拇指目标冻结在 `yaw≈0.77`。现在捕获窗口本身视为持续抓取
+意图；只有显式释放会退出，持握期间即使分类短时丢失也继续执行接触闭环。
+
+本轮同时确认最终分工已改为：
+
+```text
+拇指、食指、中指、无名指负责抓取
+小指 proximal/intermediate 是唯一侧挡
+```
+
+`R_ring_*` 不再加入 `ball_sidewall_assist`，也不能代替小指满足侧挡条件。
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)
