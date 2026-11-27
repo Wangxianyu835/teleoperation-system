@@ -577,8 +577,10 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.contact_grip_active = False
         policy.last_hand = {"valid": True}
         locked = np.eye(3, dtype=np.float64)
+        policy.ball_prepose_hand_frame_base = locked
         policy.bridge = SimpleNamespace(
-            hand_frame_target=lambda: {"right": locked})
+            hand_frame_target=lambda: {
+                "right": np.zeros((3, 3), dtype=np.float64)})
 
         self.assertTrue(policy._latch_ball_capture(300, 0.014, 1))
         self.assertEqual(

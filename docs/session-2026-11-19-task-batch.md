@@ -2775,6 +2775,23 @@ v70 累计位置修正  491.338 mm
 `resetBasePositionAndOrientation`，报告中的
 `sphere_contact_correction_steps` 必须为 0。
 
+### 倒扣漏斗根因与预抓取腕姿
+
+现场观察到手指闭合后形成“倒扣漏斗”：拇指和食指构成漏口顶点，球从掌尺侧滑出。
+这与 v70 中“手掌尚未对准就开始闭指”一致，也说明只锁腕位置、不修正腕掌方向不够。
+
+现在 `CameraPolicy` 在场景重置后记录机器人自身的几何手掌坐标系
+`hand_geometry_base(side)`；该姿态就是摆球时使用的预抓取姿态。
+
+捕获时：
+
+1. 使用该已验证掌向，而不是操作者当时倾斜的掌向；
+2. 保持腕位闭环进入 15 mm；
+3. 手指在居中阶段保持张开；
+4. 居中后进入拇指对掌和主抓取。
+
+这直接针对“拇指/食指形成漏斗顶点、另一侧漏球”的接触拓扑问题。
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)

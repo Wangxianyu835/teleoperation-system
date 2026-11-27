@@ -2493,6 +2493,10 @@ class CameraPolicy:
                                      lock_others=True,
                                      arm_force=self.arm_force,
                                      ik_solver=self.ik_solver)
+        prepose_frame = self.adapter.hand_geometry_base(self.side)
+        self.ball_prepose_hand_frame_base = (
+            None if prepose_frame is None
+            else np.asarray(prepose_frame, dtype=np.float64).copy())
         # 方向口径要的「机器人自己的量」：连杆长 + 加载时的肩/肘/腕（基座系）
         points = self.adapter.arm_points(self.side)
         self.startup_position = np.asarray(
@@ -4398,7 +4402,10 @@ class CameraPolicy:
             return False
         current_frame = None
         try:
-            current_frame = self.bridge.hand_frame_target()[self.side]
+            current_frame = getattr(
+                self, "ball_prepose_hand_frame_base", None)
+            if current_frame is None:
+                current_frame = self.bridge.hand_frame_target()[self.side]
         except (AttributeError, KeyError, TypeError):
             current_frame = None
         self._ball_capture_started_frame = frame
