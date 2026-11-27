@@ -2121,6 +2121,29 @@ class TrialRunnerTests(unittest.TestCase):
         env.reset(randomize=False)
         return env
 
+    def test_ball_trial_never_teleports_the_sphere_out_of_penetration(self):
+        env = SimpleNamespace(
+            task_name="balltrashcan",
+            client=0,
+            robot_id=1,
+            _render=False,
+            action_joint_names=[],
+            action_joint_indices=[],
+            task=SimpleNamespace(
+                objects={"ball": 2},
+                check_success=lambda: False,
+                apply_action=lambda *_args, **_kwargs: None))
+        with patch.object(EVAL.p, "stepSimulation"), \
+                patch.object(
+                    EVAL.p, "resetBasePositionAndOrientation") as reset, \
+                patch.object(
+                    EVAL, "task_objects_supported",
+                    return_value=(True, "")):
+            result = EVAL.run_trial(env, None, 3)
+        reset.assert_not_called()
+        self.assertEqual(
+            0, result["sphere_contact_correction_steps"])
+
     def test_run_trial_accepts_a_callable_policy(self):
         """callable 策略必须与"整段先算好"的数组策略走出同一条轨迹。"""
         env = self._env()

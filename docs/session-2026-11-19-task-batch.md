@@ -2761,6 +2761,20 @@ gui_mouse_picking   true
 
 相关测试仍为 `88 passed, 5 subtests passed`（完整任务测试文件）。
 
+进一步核对完整 trial 后，发现旧辅助函数
+`stabilize_sphere_hand_contact()` 在每个物理步直接重置球位来消除穿透：
+
+```text
+v51 累计位置修正 1683.566 mm
+v70 累计位置修正  491.338 mm
+```
+
+这不是固定约束，但同样会向球注入非物理位移，造成球被弹走和“接触后抖动”。
+正式 trial 已停止调用该位置重置；球只能由碰撞、接触力、摩擦和重力改变状态。
+回归测试检查 `balltrashcan` trial 不再调用
+`resetBasePositionAndOrientation`，报告中的
+`sphere_contact_correction_steps` 必须为 0。
+
 ### 资料核对
 
 - [ManiSkill PickCube](https://github.com/mani-skill/ManiSkill)

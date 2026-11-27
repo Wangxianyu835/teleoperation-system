@@ -5024,12 +5024,6 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
         p.stepSimulation(physicsClientId=env.client)
         if hasattr(actions, "post_step"):
             actions.post_step(env)
-        if str(getattr(env, "task_name", "")) in (
-                "balltrashcan", "ballmug", "ballbimanual"):
-            correction = stabilize_sphere_hand_contact(env)
-            if correction > 0.0:
-                sphere_correction_steps += 1
-                sphere_correction_total_m += correction
         criterion = bool(env.task.check_success())
         supported, support_reason = task_objects_supported(env)
         if criterion and supported:
