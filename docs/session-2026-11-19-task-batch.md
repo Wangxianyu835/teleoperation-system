@@ -3131,6 +3131,57 @@ grasp attached: ball -> R_thumb_intermediate (hand gap 39 mm)
 抓取链路可用，不证明纯摩擦抓取，也不证明 `balltrashcan` 任务已经成功。
 本轮由用户手动关闭窗口，没有生成完整 trial JSON，不计入任务成功率。
 
+### 2026-11-28 焊接保持：真实接触优先，明确张手才释放
+
+修改前检查点：
+`checkpoint-20261128-1535-contact-latch-release`，提交 `8e7ce25`。
+
+#### 根因
+
+v99 实际上已经触发两次焊接，但用户仍感觉“焊不住”。遥测显示两个独立的
+状态判断冲突：
+
+1. 焊接候选要求当前 MediaPipe 手部帧有效。三根手指接触球后，球容易遮住
+   手部关键点，`hand window is not ready` 会让真实三指接触被丢弃；
+2. 焊接后只要 pinch 分类短暂变成 `none`，旧逻辑就开始释放倒计时。
+   握拳遮住球时 pinch 标签会闪断，但手掌并没有张开，因此球会被错误释放。
+
+#### 修改
+
+1. 焊接候选以真实三指物理接触为准，不再要求当前手部 21 点帧有效；
+2. pinch 强度只保留为操作者闭合意图的锁存条件；
+3. 焊接后的释放必须由手部链路连续两帧明确观察到张手
+   （`grasp_release_requested`），pinch 标签暂时丢失不再释放；
+4. 每帧遥测增加 `grasp_constraint_active`、
+   `grasp_constraint_parent_link/name`、`grasp_constraint_anchor_world`
+   和 `grasp_release_requested`。
+
+#### 验证
+
+```text
+CameraHandPolicyTests: Ran 55 tests / OK
+tests.test_task_audit: Ran 93 tests / OK
+check_gbk_safe.py --strict: [OK]
+```
+
+现场命令与 v99 相同，遥测改为：
+`outputs/telemetry/contact_latch_v100_20261128_right.jsonl`。
+
+v100 日志：
+
+```text
+grasp attached: ball -> R_index_intermediate (hand gap 54 mm)
+```
+
+从第 `302` 帧到第 `507` 帧，`grasp_constraint_active=true` 连续保持
+`206` 个摄像头帧；约束 parent 始终为 `R_index_intermediate`。
+球从初始 `z≈1.147 m` 被抬到 `z≈1.398 m`，同时手基座也从
+`z≈1.201 m` 上升到约 `z≈1.327 m`。这证明“三指接触后焊接到指腹，
+且手和球能一起移动”已经实际发生。
+
+现场窗口由测试主动停止，未生成完整 trial JSON，因此本条仍不计
+`balltrashcan` 任务成功，只证明抓取/焊接阶段通过。
+
 ### 2026-11-28 手臂流畅度：移除任务层腕位冻结
 
 #### 与 `run_arm_quickcheck.py` 的差异

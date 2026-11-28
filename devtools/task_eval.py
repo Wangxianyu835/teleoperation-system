@@ -3573,6 +3573,20 @@ class CameraPolicy:
                         self, "grasp_candidate_anchor_local", None) is None
                     else [round(float(value), 6) for value in
                           self.grasp_candidate_anchor_local]),
+                "grasp_constraint_active": bool(
+                    self.grasp_constraint is not None),
+                "grasp_constraint_parent_link": getattr(
+                    self, "grasp_constraint_parent_link", None),
+                "grasp_constraint_parent_name": getattr(
+                    self, "grasp_constraint_parent_name", None),
+                "grasp_constraint_anchor_world": (
+                    None if getattr(
+                        self, "grasp_constraint_anchor_world", None) is None
+                    else [round(float(value), 6) for value in
+                          self.grasp_constraint_anchor_world]),
+                "grasp_release_requested": bool(
+                    (self.last_hand or {}).get(
+                        "grasp_release_requested", False)),
             }
             self._telemetry_file.write(json.dumps(
                 payload, ensure_ascii=False, separators=(",", ":"),
@@ -4609,8 +4623,13 @@ class CameraPolicy:
         strength = float((self.last_pinch or {}).get("strength") or 0.0)
         if self.grasp_constraint is not None:
             hand_valid = bool((self.last_hand or {}).get("valid"))
-            finger = (self.last_pinch or {}).get("finger")
-            open_hand = (hand_valid and finger is None and strength < 0.10)
+            # Missing pinch classification while the ball occludes the hand is
+            # not an open-hand command.  Release only after the hand pipeline
+            # has positively observed an open hand for two camera frames.
+            open_hand = bool(
+                hand_valid
+                and (self.last_hand or {}).get(
+                    "grasp_release_requested", False))
             if open_hand:
                 self.grasp_open_steps += 1
                 if self.grasp_open_steps >= self.grasp_release_confirm_steps:
@@ -4642,15 +4661,6 @@ class CameraPolicy:
                 self.grasp_open_steps = 0
             return
         if strength < getattr(self, "grasp_pinch_threshold", 0.35):
-            self.grasp_candidate_steps = 0
-            self.grasp_candidate_key = None
-            self.grasp_candidate_anchor_link = None
-            self.grasp_candidate_anchor_world = None
-            self.grasp_candidate_anchor_local = None
-            return
-        if not bool((self.last_hand or {}).get("valid")):
-            # A missing camera hand frame must not reuse a stale pinch signal
-            # and weld the object while the operator has stopped closing.
             self.grasp_candidate_steps = 0
             self.grasp_candidate_key = None
             self.grasp_candidate_anchor_link = None

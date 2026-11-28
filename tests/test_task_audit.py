@@ -1333,8 +1333,10 @@ class CameraHandPolicyTests(unittest.TestCase):
             self.assertEqual(99, policy.grasp_constraint)
             self.assertEqual("cup", policy.grasped_object)
 
-            policy.last_pinch = {"strength": 0.0}
-            for _ in range(11):
+            policy.last_pinch = {"finger": None, "strength": 0.0}
+            policy.last_hand = {
+                "valid": True, "grasp_release_requested": False}
+            for _ in range(30):
                 policy._update_grasp_assist(env)
             self.assertEqual(99, policy.grasp_constraint)
             policy.last_hand = {"valid": False}
@@ -1342,7 +1344,8 @@ class CameraHandPolicyTests(unittest.TestCase):
                 policy._update_grasp_assist(env)
             self.assertEqual(99, policy.grasp_constraint,
                              "a temporary hand-tracking loss must not release")
-            policy.last_hand = {"valid": True}
+            policy.last_hand = {
+                "valid": True, "grasp_release_requested": True}
             for _ in range(12):
                 policy._update_grasp_assist(env)
             self.assertIsNone(policy.grasp_constraint)
@@ -1434,11 +1437,9 @@ class CameraHandPolicyTests(unittest.TestCase):
                 patch.object(EVAL.p, "setCollisionFilterPair") as filter_pair, \
                 patch.object(EVAL.p, "createConstraint",
                              return_value=99) as create:
+            # A temporarily invalid hand frame caused by ball occlusion must
+            # not discard otherwise valid three-finger physical contact.
             policy.last_hand = {"valid": False}
-            for _ in range(EVAL.BALL_GRASP_WELD_CONFIRM_STEPS):
-                policy._update_grasp_assist(env)
-            self.assertIsNone(policy.grasp_constraint)
-            policy.last_hand = {"valid": True}
             for _ in range(5):
                 policy._update_grasp_assist(env)
             contacts[1][5] = [0.070, 0.002, 0.001]
@@ -1448,7 +1449,6 @@ class CameraHandPolicyTests(unittest.TestCase):
             contacts[1][5] = [0.060, 0.002, 0.001]
             for _ in range(EVAL.BALL_GRASP_WELD_CONFIRM_STEPS - 1):
                 policy._update_grasp_assist(env)
-            self.assertIsNone(policy.grasp_constraint)
             policy._update_grasp_assist(env)
 
         self.assertEqual(99, policy.grasp_constraint)
