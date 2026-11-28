@@ -1351,6 +1351,28 @@ class CameraHandPolicyTests(unittest.TestCase):
             EVAL.camera_position_first_fallback_required(
                 hand_frame, None, 100.0))
 
+    def test_position_first_fallback_is_latched_instead_of_chattering(self):
+        active, hold, triggered = EVAL.position_first_fallback_step(
+            0, True, True)
+        self.assertTrue(active)
+        self.assertTrue(triggered)
+        self.assertEqual(EVAL.CAMERA_POSITION_FIRST_HOLD_FRAMES - 1, hold)
+        for _ in range(EVAL.CAMERA_POSITION_FIRST_HOLD_FRAMES - 1):
+            active, hold, triggered = EVAL.position_first_fallback_step(
+                hold, False, True)
+            self.assertTrue(active)
+            self.assertFalse(triggered)
+        self.assertEqual(0, hold)
+        active, hold, triggered = EVAL.position_first_fallback_step(
+            hold, False, True)
+        self.assertFalse(active)
+        self.assertFalse(triggered)
+        active, hold, triggered = EVAL.position_first_fallback_step(
+            5, True, False)
+        self.assertFalse(active)
+        self.assertEqual(0, hold)
+        self.assertFalse(triggered)
+
     def test_open_guard_never_overwrites_the_thumb(self):
         positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])
         reference = np.zeros(6)

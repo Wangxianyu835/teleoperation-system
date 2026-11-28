@@ -2501,6 +2501,7 @@ CAMERA_SUBSTEPS = 12
 #: Pose+position IK missing by more than this falls back to wrist/elbow
 #: position first, then palm-orientation refinement on the fixed arm posture.
 CAMERA_POSITION_FIRST_FALLBACK_MM = 25.0
+CAMERA_POSITION_FIRST_HOLD_FRAMES = 12
 
 
 def camera_position_first_fallback_required(
@@ -2511,6 +2512,18 @@ def camera_position_first_fallback_required(
         hand_frame is not None
         and orientation is not None
         and float(residual_mm) > float(threshold_mm))
+
+
+def position_first_fallback_step(current_hold: int, requested: bool,
+                                 valid: bool) -> tuple[bool, int, bool]:
+    """Advance fallback hysteresis; return active, remaining hold, new trigger."""
+    if not valid:
+        return False, 0, False
+    if int(current_hold) > 0:
+        return True, int(current_hold) - 1, False
+    if requested:
+        return True, CAMERA_POSITION_FIRST_HOLD_FRAMES - 1, True
+    return False, 0, False
 
 
 class CameraPolicy:
@@ -2665,6 +2678,8 @@ class CameraPolicy:
         self.last_commanded_target = None
         self.target_slew_limited = 0
         self.position_first_fallback_count = 0
+        self.position_first_fallback_trigger_count = 0
+        self._position_first_fallback_hold = 0
         self.table_guard_count = 0
         self.last_table_guard = {}
         self._window = "task_eval camera (q/Esc quits)"
@@ -4026,8 +4041,15 @@ class CameraPolicy:
             orientation=orientation, orientation_frame=orientation_frame,
             posture=posture, elbow_pass="last")
         first_pass_residual_mm = float(self.adapter.residual_mm(self.side))
-        position_first_fallback = camera_position_first_fallback_required(
+        fallback_requested = camera_position_first_fallback_required(
             hand_frame, orientation, first_pass_residual_mm)
+        (position_first_fallback, self._position_first_fallback_hold,
+         fallback_triggered) = position_first_fallback_step(
+            self._position_first_fallback_hold,
+            fallback_requested,
+            hand_frame is not None and orientation is not None)
+        if fallback_triggered:
+            self.position_first_fallback_trigger_count += 1
         if position_first_fallback:
             # Crossing the body can let the palm-orientation objective trap the
             # elbow in the wrong branch.  Secure wrist+elbow position first,
@@ -4096,6 +4118,8 @@ class CameraPolicy:
             "position_first_fallback": position_first_fallback,
             "position_first_fallback_count": (
                 self.position_first_fallback_count),
+            "position_first_fallback_trigger_count": (
+                self.position_first_fallback_trigger_count),
             "wrist_pose": self.wrist_pose,
             "hand_frame_source": ("hand_base" if hand_frame is not None
                                   else "wrist_relative"),
@@ -5490,6 +5514,8 @@ class CameraPolicy:
                 "target_slew_limited_frames": self.target_slew_limited,
                 "position_first_fallback_count": (
                     self.position_first_fallback_count),
+                "position_first_fallback_trigger_count": (
+                    self.position_first_fallback_trigger_count),
                 "last_arm_target_world": (None if self.last_arm_target_world is None else
                                           [round(float(v), 4)
                                            for v in self.last_arm_target_world]),

@@ -4298,6 +4298,47 @@ git diff --check: OK
 
 摄像头现场复测在下一小节记录。
 
+#### fallback 分支抖动修复
+
+现场报告指标：
+
+```text
+任务          手部有效率  腕误差 p90  上臂误差 p90  前臂误差 p90
+pushcube         47%       22.28 mm      3.87°         9.11°
+pickcube         81%       23.28 mm      2.85°         5.78°
+pickplacecube    65%       21.20 mm      3.79°         4.54°
+uprearcup        65%       27.56 mm      4.92°         7.77°
+```
+
+Task 04 的力/速度/增益与前三项相同，腕 p90 也已接近，但仍略差。逐帧检查
+发现位置优先 fallback 在相邻帧之间切换了 `33` 次：
+
+```text
+frame 183 enter
+frame 190 exit
+frame 191 enter
+...
+```
+
+两套求解分支快速交替会让机械臂看起来不连续。现在 fallback 带
+`12` 个摄像头帧（约 0.6 s）的锁存与滞回：
+
+- 首次超过阈值时进入位置优先；
+- 至少保持 12 帧，不因下一帧残差变低立即切回；
+- 手部/姿态输入无效时立即清除；
+- 报告分别统计 fallback 帧数和触发次数。
+
+验证：
+
+```text
+targeted fallback hysteresis tests: 2 tests / OK
+tests.test_task_audit: 107 tests / OK
+py_compile: OK
+git diff --check: OK
+```
+
+现场复测在下一小节记录。
+
 #### 跨胸 fallback 现场结果
 
 摄像头试次完整生成报告：
