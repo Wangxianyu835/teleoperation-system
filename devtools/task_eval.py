@@ -659,6 +659,23 @@ def ball_ring_gentle_target(validated_targets):
     return BALL_RING_CURL_FRACTION * max(values) if values else 0.0
 
 
+def ball_enclosure_finger_assist(finger_name, *, needs_enclosure,
+                                 assist_sidewalls, capture_active,
+                                 pinch_active, has_contact,
+                                 capture_centered):
+    """Select precontact cage targets for the three gripping fingers."""
+    if not needs_enclosure or not assist_sidewalls:
+        return False
+    finger_name = str(finger_name).lower()
+    if finger_name == "thumb":
+        return True
+    if finger_name in ("index", "middle"):
+        return bool(capture_active or pinch_active)
+    if finger_name == "pinky":
+        return bool(has_contact and (capture_active or capture_centered))
+    return False
+
+
 def ball_capture_hand_frame(current, locked, capture_hold):
     """Keep the palm orientation fixed while the finger cage closes."""
     if not capture_hold or locked is None:
@@ -4405,20 +4422,25 @@ class CameraPolicy:
                             needs_enclosure or not thumb_pose_opposed)
                     if preclosure_active:
                         needs_enclosure = True
-                    assist_finger = bool(
-                        assist_sidewalls
-                        and needs_enclosure
-                        and (finger_name == "thumb"
-                             or (bool(force_groups)
-                                 and (capture_active
-                                      or finger_name == "pinky"
-                                      or (ball_alignment_error_m is not None
-                                          and ball_alignment_error_m
-                                          <= BALL_GRASP_CENTER_TOLERANCE_M)))))
-                    if capture_active and not capture_centered:
-                        # Centering must complete using an open hand.  The
-                        # enclosure override below otherwise re-closes the
-                        # fingers immediately after `desired = open`.
+                    assist_finger = ball_enclosure_finger_assist(
+                        finger_name,
+                        needs_enclosure=needs_enclosure,
+                        assist_sidewalls=assist_sidewalls,
+                        capture_active=capture_active,
+                        pinch_active=bool(getattr(
+                            self, "_ball_pinch_active", False)),
+                        has_contact=bool(force_groups),
+                        capture_centered=bool(
+                            ball_alignment_error_m is not None
+                            and ball_alignment_error_m
+                            <= BALL_GRASP_CENTER_TOLERANCE_M))
+                    if (capture_active and not capture_centered
+                            and finger_name not in (
+                                "thumb", "index", "middle")):
+                        # Keep the sidewall fingers conservative while the
+                        # wrist centers, but the three gripping fingers must
+                        # continue closing or they miss the short contact
+                        # window entirely.
                         assist_finger = False
                     if assist_finger:
                         enclosure_values = [

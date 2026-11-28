@@ -536,6 +536,25 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(EVAL.BALL_GRASP_SETTLE_FRAMES,
                          policy._grasp_settle_frames)
 
+    def test_capture_precloses_thumb_index_and_middle_without_contact(self):
+        for finger in ("thumb", "index", "middle"):
+            self.assertTrue(EVAL.ball_enclosure_finger_assist(
+                finger, needs_enclosure=True, assist_sidewalls=True,
+                capture_active=True, pinch_active=True,
+                has_contact=False, capture_centered=False))
+        self.assertFalse(EVAL.ball_enclosure_finger_assist(
+            "index", needs_enclosure=True, assist_sidewalls=True,
+            capture_active=False, pinch_active=False,
+            has_contact=True, capture_centered=True))
+        self.assertFalse(EVAL.ball_enclosure_finger_assist(
+            "ring", needs_enclosure=True, assist_sidewalls=True,
+            capture_active=True, pinch_active=True,
+            has_contact=True, capture_centered=True))
+        self.assertTrue(EVAL.ball_enclosure_finger_assist(
+            "pinky", needs_enclosure=True, assist_sidewalls=True,
+            capture_active=True, pinch_active=True,
+            has_contact=True, capture_centered=True))
+
     def test_contact_wrench_requires_opposing_force_directions(self):
         center = np.zeros(3, dtype=np.float64)
         directions = (
@@ -816,7 +835,8 @@ class CameraHandPolicyTests(unittest.TestCase):
             self.assertEqual(
             {"pinky"}, policy._ball_sidewall_assist)
             self.assertEqual(
-                {"thumb", "ring", "pinky"}, policy._ball_enclosure_assist)
+                {"thumb", "pinky"},
+                policy._ball_enclosure_assist)
             self.assertAlmostEqual(policy.action[1], 0.4)
             self.assertGreater(policy.action[2], 0.4)
             self.assertLess(policy.action[2], 0.8)
