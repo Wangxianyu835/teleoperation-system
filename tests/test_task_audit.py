@@ -1335,6 +1335,22 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(4, details["num_substeps"])
         self.assertEqual(120, details["num_solver_iterations"])
 
+    def test_cross_body_pose_uses_position_first_only_after_a_real_miss(self):
+        hand_frame = np.eye(3, dtype=np.float64)
+        orientation = (0.0, 0.0, 0.0, 1.0)
+        self.assertTrue(
+            EVAL.camera_position_first_fallback_required(
+                hand_frame, orientation, 25.01))
+        self.assertFalse(
+            EVAL.camera_position_first_fallback_required(
+                hand_frame, orientation, 25.0))
+        self.assertFalse(
+            EVAL.camera_position_first_fallback_required(
+                None, orientation, 100.0))
+        self.assertFalse(
+            EVAL.camera_position_first_fallback_required(
+                hand_frame, None, 100.0))
+
     def test_open_guard_never_overwrites_the_thumb(self):
         positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])
         reference = np.zeros(6)

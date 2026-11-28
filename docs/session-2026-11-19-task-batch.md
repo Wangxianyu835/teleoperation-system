@@ -4237,3 +4237,63 @@ cup initial = [0.337, -0.003, 1.154] m
 杯子位于机器人前方桌面，不再进入躯干后方。该次运行 675 帧内左右手始终
 为 `L=0 R=0`，标定没有开始，因此主动停止；没有覆盖旧报告或 `.done`，
 不计成功或失败。手臂控制质量仍需下一次操作者完整入镜后验证。
+
+### 2026-11-28 手臂无法横在胸前
+
+修改前检查点：
+`checkpoint-20261128-cross-body-position-first`。
+
+共享工作区后的 Task 04 正式报告仍然失败：
+
+```text
+camera frames = 598
+right-arm valid frames = 348
+wrist task error p90 = 205.23 mm
+wrist task error max = 316.08 mm
+upper-arm direction error p90 = 27.52°
+forearm direction error p90 = 72.13°
+shoulder travel = 324.87°
+```
+
+第 367 帧是最直接证据：
+
+```text
+腕目标       = [0.245, 0.012, 0.223] m（基座系）
+肘目标       = [0.161, -0.199, 0.197] m
+腕目标世界系 = [0.244, -0.026, 1.157] m
+要求前臂方向 = [0.368, 0.923, 0.114]
+实际前臂方向 = [0.855, -0.517, 0.049]
+方向误差     = 99.05°
+IK 残差      = 306.01 mm
+```
+
+目标确实要求前臂从机器人右侧横到身体中线；失败不是目标点不可达，而是
+“位置 + 肋姿”同时求解时，掌面姿态把肘锁在向右外侧的支路。
+
+用同一帧离线 A/B：
+
+| 解算顺序 | 腕残差 | 掌面误差 |
+|---|---:|---:|
+| 姿态 + 位置一起解 | 17.2 mm | 0.0° |
+| 先腕/肘位置，再腕姿态精修 | **2.8 mm** | **0.0°** |
+
+任务控制现在增加自动 fallback：
+
+- 原路径仍先执行；
+- 当前掌面帧可用、姿态目标存在且 IK 残差超过 `25 mm` 时；
+- 重新用 `orientation=None` 解腕+肘位置；
+- 然后在肩肘固定的解上调用 `refine_orientation()` 精修掌面；
+- 记录 `position_first_fallback` 和累计次数。
+
+正常帧不会进入 fallback，避免改变前三项已经验收过的控制。
+
+回归：
+
+```text
+targeted fallback test: 1 test / OK
+tests.test_task_audit: 106 tests / OK
+py_compile: OK
+git diff --check: OK
+```
+
+摄像头现场复测在下一小节记录。
