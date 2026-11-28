@@ -3610,9 +3610,10 @@ class CameraPolicy:
                         physicsClientId=self.env.client)[0]), 5)
             ball = self.env.task.objects.get("ball")
             ball_data = None
-            grasp_key = "ball" if ball is not None else (
-                "cube" if self.env.task.objects.get("cube") is not None
-                else None)
+            grasp_key = next(
+                (key for key in ("ball", "cube", "cup")
+                 if self.env.task.objects.get(key) is not None),
+                None)
             grasp_body = self.env.task.objects.get(grasp_key)
             grasp_data = None
             contacts = []
@@ -3672,6 +3673,7 @@ class CameraPolicy:
                 "arm_info": self.last_info,
                 "ball": ball_data,
                 "grasp_object": grasp_data,
+                "task_success": bool(self.env.task.check_success()),
                 "contacts": contacts,
                 "ball_force_closure": bool(getattr(
                     self, "_ball_force_closure", False)),
