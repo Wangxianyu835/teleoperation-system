@@ -3738,6 +3738,40 @@ CameraHandPolicyTests: Ran 62 tests / OK
 tests.test_task_audit: Ran 101 tests / OK
 ```
 
+### 2026-11-28 30 任务统一入口与顺序执行
+
+修改前检查点：
+`checkpoint-20261128-2210-camera30-entrypoints`，提交 `4df983e`。
+
+新增统一清单 `devtools/camera30_manifest.json`、中央运行器
+`devtools/run_camera_task.ps1` 和 30 个双击入口
+`devtools/task_entries/run_NN_<task>.cmd`。
+
+中央运行器统一设置：
+
+```text
+robot = h1_2
+policy = camera
+mouse picking = always
+hand force = 600
+hand smoothing = 0.50
+max wall = 120 s
+```
+
+清单为双手任务 `ballbimanual/potbimanual/pottray/plateoven` 指定
+`side=both`，其余为右手。顺序门检查前一项的 `_state/*.done` 标记；
+调试时可用 `-Force` 跳过，正式采集不使用。
+
+静态验证：
+
+```text
+manifest tasks = 30
+entry wrappers = 30
+PowerShell syntax = OK
+Task 2 before Task 1 -> rejected
+tests.test_task_audit: Ran 102 tests / OK
+```
+
 #### 两指提前冻结修复
 
 现场 `pushcube` 控制台反复出现：

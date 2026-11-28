@@ -20,6 +20,7 @@
 """
 
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -1960,6 +1961,29 @@ class SceneRegistryTests(unittest.TestCase):
         self.assertEqual(
             [("resize", "cube", (0.02, 0.02, 0.02))],
             EVAL.SCENE_OPS["pushcube"])
+
+    def test_camera30_manifest_is_complete_ordered_and_selects_strategies(self):
+        path = (Path(__file__).resolve().parents[1]
+                / "devtools" / "camera30_manifest.json")
+        entries = json.loads(path.read_text(encoding="utf-8"))["tasks"]
+        self.assertEqual(list(range(1, 31)), [entry["id"] for entry in entries])
+        names = [entry["task"] for entry in entries]
+        self.assertEqual(30, len(names))
+        self.assertEqual(30, len(set(names)))
+        self.assertEqual(set(registered_tasks()), set(names))
+        cube_tasks = {"pushcube", "pickcube", "pickplacecube"}
+        ball_tasks = {"balltrashcan", "ballmug", "ballbimanual"}
+        for entry in entries:
+            expected = ("cube_two_finger" if entry["task"] in cube_tasks
+                        else "ball_three_finger"
+                        if entry["task"] in ball_tasks
+                        else "generic_contact")
+            self.assertEqual(expected, entry["strategy"], entry["task"])
+            self.assertIn(entry["side"], {"left", "right", "both"})
+        self.assertEqual(
+            {"ballbimanual", "potbimanual", "pottray", "plateoven"},
+            {entry["task"] for entry in entries
+             if entry["side"] == "both"})
 
     def test_shift_oracle_only_moves_absolute_z(self):
         ops = EVAL.shift_oracle([("set_z", "cube", 0.66),

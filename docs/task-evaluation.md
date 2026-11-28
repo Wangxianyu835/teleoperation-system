@@ -545,4 +545,26 @@ resize cube (0.02, 0.02, 0.02)
 weld 前现改为跳过该 stop，继续实时闭合前三指；只有三组真实接触才进入
 cube weld。cube 遥测新增 `grasp_object` 和对应 `contacts`。
 
+### 8.5 30 任务统一摄像头入口（2026-11-28）
+
+30 个任务现在由同一份清单和中央运行器驱动：
+
+```text
+devtools/camera30_manifest.json
+devtools/run_camera_task.ps1
+devtools/task_entries/run_01_pushcube.cmd ... run_30_breadtoaster.cmd
+```
+
+清单固定任务编号、机械臂侧别和抓取策略；中央运行器统一处理摄像头、
+Pinocchio/Python 环境、鼠标 picking、trial JSON、逐帧遥测、快照和完成标记。
+
+抓取策略由任务名自动切换：
+
+- `ball*`：拇指 + 食指 + 中指；
+- `pushcube/pickcube/pickplacecube`：拇指 + 食指；
+- 其他对象：通用真实接触辅助。
+
+任务必须按编号顺序运行；前一项没有生成完整报告时，后一项入口拒绝启动。
+三项静态验收为任务数 `30`、入口数 `30`、乱序启动被拒绝。
+
 
