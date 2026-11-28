@@ -150,6 +150,7 @@ DEFAULT_CAMERA = {
 DEFAULT_TASKS = ("pushcube", "pickcube", "pickplacecube", "uprearcup", "balltrashcan",
                  "ballmug", "ballbimanual", "potbimanual", "pottomatoplate",
                  "penbrushpot")
+CUBE_GRASP_TASKS = frozenset(("pushcube", "pickcube", "pickplacecube"))
 #: 判据在 reset 时就成立（阈值 <= 物体半宽），成功率只能是 100%，不能计入。
 #: The originally listed liftmug / opendrawer / openmicrowave cases were fixed
 #: by using seated-pose thresholds and non-overlapping closed geometry.
@@ -471,6 +472,16 @@ def ball_tip_collision_link(link_name) -> bool:
     thumb = "thumb" in lower
     return bool(
         (primary or thumb)
+        and ("distal" in lower or "intermediate" in lower)
+        and "proximal" not in lower)
+
+
+def cube_three_finger_tip_link(link_name) -> bool:
+    """Only thumb/index/middle pads may touch a cube during grasp."""
+    lower = str(link_name).lower()
+    selected = any(finger in lower for finger in ("thumb", "index", "middle"))
+    return bool(
+        selected
         and ("distal" in lower or "intermediate" in lower)
         and "proximal" not in lower)
 
@@ -2675,6 +2686,7 @@ class CameraPolicy:
         self.grasp_candidate_anchor_link = None
         self.grasp_candidate_anchor_world = None
         self.grasp_candidate_anchor_local = None
+        self.grasp_hold_targets = {}
         self.grasp_open_steps = 0
         self.grasp_rejected_distance = 0
         self.grasp_feedback = {
@@ -2830,32 +2842,36 @@ class CameraPolicy:
                 ranges, _names = read_joint_ranges(env.robot_id, env.client)
                 self.hand_adapter = NativeHandAdapter(
                     env.robot_type, self.side, ranges, limit_mode=self.hand_limit_mode)
-        if (task_name.startswith("ball")
-                and self.grasp_assist_enabled
+        proxy_key = ("ball" if task_name.startswith("ball")
+                     else "cube" if task_name in CUBE_GRASP_TASKS else None)
+        if (proxy_key is not None and self.grasp_assist_enabled
                 and not self.manual_grasp):
-            ball = env.task.objects.get("ball")
-            if ball is not None:
+            proxy_object = env.task.objects.get(proxy_key)
+            if proxy_object is not None:
                 disabled = 0
                 for name in self.hand_names:
                     index = env.robot_loader.all_joints.get(name)
                     if index is None:
                         continue
-                    if ball_tip_collision_link(name):
+                    enabled = (cube_three_finger_tip_link(name)
+                               if proxy_key == "cube"
+                               else ball_tip_collision_link(name))
+                    if enabled:
                         self.ball_tip_collision_indices.add(int(index))
                     else:
                         p.setCollisionFilterPair(
-                            env.robot_id, ball, int(index), -1, 0,
+                            env.robot_id, proxy_object, int(index), -1, 0,
                             physicsClientId=env.client)
                         disabled += 1
                 if self.grasp_link is not None:
                     p.setCollisionFilterPair(
-                        env.robot_id, ball, int(self.grasp_link), -1, 0,
+                        env.robot_id, proxy_object, int(self.grasp_link), -1, 0,
                         physicsClientId=env.client)
                     disabled += 1
                 print(
-                    "[contact] ball tip-only collisions: %d finger pads kept, "
-                    "%d palm/proximal links disabled"
-                    % (len(self.ball_tip_collision_indices), disabled),
+                    "[contact] %s three-finger collisions: %d finger pads kept, "
+                    "%d palm/proximal/side-finger links disabled"
+                    % (proxy_key, len(self.ball_tip_collision_indices), disabled),
                     flush=True)
         self.steps = 0
         self.frames = 0
@@ -4048,6 +4064,13 @@ class CameraPolicy:
                         if slot is not None and slot < action.size:
                             action[slot] = float(value)
                 self.action = action
+            elif getattr(self, "grasp_hold_targets", None):
+                action = np.array(self.action, dtype=np.float64, copy=True)
+                for name, value in self.grasp_hold_targets.items():
+                    slot = self.names.get(name)
+                    if slot is not None and slot < action.size:
+                        action[slot] = float(value)
+                self.action = action
             return
         if str(getattr(env, "task_name", "")).startswith("ball"):
             self._ball_force_closure = False
@@ -4698,7 +4721,8 @@ class CameraPolicy:
                     released_body = env.task.objects.get(released_key)
                     released_links = list(getattr(
                         self, "grasp_constraint_collision_links", []))
-                    if released_body is not None and released_key == "ball":
+                    if (released_body is not None
+                            and released_key in ("ball", "cube")):
                         try:
                             linear, _angular = p.getBaseVelocity(
                                 released_body, physicsClientId=env.client)
@@ -4732,6 +4756,7 @@ class CameraPolicy:
                     self.grasp_constraint_parent_link = None
                     self.grasp_constraint_parent_name = None
                     self.grasp_constraint_anchor_world = None
+                    self.grasp_hold_targets = {}
                     self.grasp_open_steps = 0
                     self.grasp_release_count += 1
                     print("[camera] grasp released: sustained open hand detected",
@@ -4739,7 +4764,9 @@ class CameraPolicy:
             else:
                 self.grasp_open_steps = 0
             return
-        if (not str(getattr(env, "task_name", "")).startswith("ball")
+        task_name = str(getattr(env, "task_name", ""))
+        if (not task_name.startswith("ball")
+                and task_name not in CUBE_GRASP_TASKS
                 and strength < getattr(
                     self, "grasp_pinch_threshold", 0.35)):
             self.grasp_candidate_steps = 0
@@ -4766,7 +4793,8 @@ class CameraPolicy:
             parent_link = self.grasp_link
             anchor_world = None
             anchor_local = None
-            if key == "ball" and not self.manual_grasp:
+            if (key in ("ball", "cube")
+                    and not self.manual_grasp):
                 contact_links = []
                 link_names = []
                 for contact in contacts:
@@ -4811,8 +4839,9 @@ class CameraPolicy:
                 physicsClientId=env.client)
             distance = float(np.linalg.norm(
                 np.asarray(state[4], dtype=np.float64) - position))
-            if key == "ball" and not self.manual_grasp:
-                # A fingertip pinch legitimately leaves the ball 12-15 cm
+            if (key in ("ball", "cube")
+                    and not self.manual_grasp):
+                # A fingertip pinch legitimately leaves the object 12-15 cm
                 # from the hand-base origin.  The contact itself is the
                 # proximity proof; measure from the selected finger link.
                 distance = float(np.linalg.norm(
@@ -4843,7 +4872,8 @@ class CameraPolicy:
          parent_state, anchor_world, anchor_local) = min(
              candidates, key=lambda item: item[0])
         anchor_changed = False
-        if key == "ball" and not self.manual_grasp:
+        if (key in ("ball", "cube")
+                and not self.manual_grasp):
             previous_anchor = getattr(
                 self, "grasp_candidate_anchor_local", None)
             if previous_anchor is not None:
@@ -4865,7 +4895,8 @@ class CameraPolicy:
             self.grasp_candidate_key = key
             self.grasp_candidate_steps = 1
         confirm_steps = self.grasp_attach_confirm_steps
-        if key == "ball" and not self.manual_grasp:
+        if (key in ("ball", "cube")
+                and not self.manual_grasp):
             # Reject one-frame impacts, then latch the three-finger pinch at
             # one physical contact point without waiting for a full camera
             # frame (the contact solver can expel the ball before that).
@@ -4907,22 +4938,37 @@ class CameraPolicy:
         self.grasp_constraint_anchor_world = (
             None if anchor_world is None else
             np.asarray(anchor_world, dtype=np.float64).copy())
-        if key == "ball" and not self.manual_grasp:
-            primary_targets = {
-                name: float(value)
-                for name, value in getattr(
-                    self, "ball_enclosure_targets", {}).items()
-                if any(finger in name.lower()
-                       for finger in ("thumb", "index", "middle"))}
-            for state in getattr(
-                    self, "_ball_finger_servo", {}).values():
-                for name in state.get("targets", {}):
-                    if name in primary_targets:
-                        state["targets"][name] = primary_targets[name]
-            self._ball_capture_until_frame = -1
-            self._ball_capture_exit_reason = "finger contact proxy attached"
-            self._ball_capture_hand_frame = None
-            self._ball_capture_target_position = None
+        if (key in ("ball", "cube")
+                and not self.manual_grasp):
+            if key == "ball":
+                primary_targets = {
+                    name: float(value)
+                    for name, value in getattr(
+                        self, "ball_enclosure_targets", {}).items()
+                    if any(finger in name.lower()
+                           for finger in ("thumb", "index", "middle"))}
+                for state in getattr(
+                        self, "_ball_finger_servo", {}).values():
+                    for name in state.get("targets", {}):
+                        if name in primary_targets:
+                            state["targets"][name] = primary_targets[name]
+                self._ball_capture_until_frame = -1
+                self._ball_capture_exit_reason = "finger contact proxy attached"
+                self._ball_capture_hand_frame = None
+                self._ball_capture_target_position = None
+            else:
+                self.grasp_hold_targets = {}
+                for name in getattr(self, "hand_names", ()):
+                    if not cube_three_finger_tip_link(name):
+                        continue
+                    slot = self.names.get(name)
+                    if (slot is None
+                            or slot >= len(env.action_joint_indices)):
+                        continue
+                    joint = int(env.action_joint_indices[slot])
+                    self.grasp_hold_targets[name] = float(p.getJointState(
+                        env.robot_id, joint,
+                        physicsClientId=env.client)[0])
             links = {
                 int(index)
                 for name, index in getattr(
@@ -4936,7 +4982,8 @@ class CameraPolicy:
                     env.robot_id, body, int(link), -1, 0,
                     physicsClientId=env.client)
             self.grasp_constraint_collision_links = sorted(links)
-            if getattr(self, "_ball_grasp_lift_z", None) is None:
+            if (key == "ball"
+                    and getattr(self, "_ball_grasp_lift_z", None) is None):
                 self._ball_grasp_lift_z = float(obj_pos[2])
         if parent_link == self.grasp_link:
             self.grasp_constraint_parent_name = getattr(

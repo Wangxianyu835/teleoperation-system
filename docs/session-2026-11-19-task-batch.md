@@ -3713,3 +3713,27 @@ v114 在最新“下一物理步删除 weld”版本上完成了有效释放：
 ```text
 SceneRegistryTests: Ran 5 tests / OK
 ```
+
+### 2026-11-28 方块改为对向三指捏取
+
+修改前检查点：
+`checkpoint-20261128-1950-cube-three-finger`，提交 `b8b2c5b`。
+
+现场指出方块不需要五指 cage：食指和中指在一侧，拇指在另一侧即可。
+
+修改：
+
+1. `pushcube` / `pickcube` / `pickplacecube` 使用独立的
+   `cube_three_finger_tip_link()`；
+2. 只保留拇指、食指、中指 distal/intermediate 与 cube 的碰撞；
+3. 掌根、proximal、无名指和小指与 cube 的碰撞关闭；
+4. 焊接要求 thumb/index/middle 三组真实接触，并使用实际接触点；
+5. 焊接后继续锁定这三指的关节目标；
+6. 方块释放复用自然下落处理：立即删 weld、延迟恢复碰撞、清除横向冲量。
+
+验证：
+
+```text
+CameraHandPolicyTests: Ran 61 tests / OK
+tests.test_task_audit: Ran 100 tests / OK
+```

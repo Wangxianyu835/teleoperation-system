@@ -555,6 +555,42 @@ class CameraHandPolicyTests(unittest.TestCase):
             capture_active=True, pinch_active=True,
             has_contact=True, capture_centered=True))
 
+    def test_cube_grasp_uses_only_thumb_index_middle_pads(self):
+        for name in (
+                "R_thumb_distal", "R_thumb_intermediate",
+                "R_index_distal", "R_index_intermediate",
+                "R_middle_distal", "R_middle_intermediate"):
+            self.assertTrue(EVAL.cube_three_finger_tip_link(name), name)
+        for name in (
+                "R_hand_base_link", "R_thumb_proximal",
+                "R_index_proximal", "R_ring_intermediate",
+                "R_pinky_intermediate"):
+            self.assertFalse(EVAL.cube_three_finger_tip_link(name), name)
+
+    def test_attached_cube_holds_the_three_contact_finger_targets(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.last_hand = {"valid": True}
+        policy.last_pinch = {"finger": "index", "strength": 0.5}
+        policy.grasp_constraint = 99
+        policy.grasp_hold_targets = {
+            "R_thumb_proximal_yaw_joint": 1.1,
+            "R_index_proximal_joint": 0.8,
+            "R_middle_proximal_joint": 0.7,
+        }
+        policy.names = {
+            "R_thumb_proximal_yaw_joint": 0,
+            "R_index_proximal_joint": 1,
+            "R_middle_proximal_joint": 2,
+        }
+        policy.action = np.zeros(3, dtype=np.float64)
+        env = SimpleNamespace(
+            task_name="pickcube",
+            task=SimpleNamespace(objects={"cube": 7}))
+
+        policy._update_contact_grip(env)
+
+        np.testing.assert_allclose(policy.action, [1.1, 0.8, 0.7])
+
     def test_contact_wrench_requires_opposing_force_directions(self):
         center = np.zeros(3, dtype=np.float64)
         directions = (
