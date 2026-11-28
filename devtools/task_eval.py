@@ -157,6 +157,10 @@ CRITERIA_INVALID = {}
 #: 场景层里对**单个任务**的额外摆法（op 语义见 apply_scene_ops）。
 #: 只在"通用阶梯救不了"的地方写，写一条就要在 docs/task-evaluation.md 里留一句为什么。
 SCENE_OPS = {
+    # PushCube's authored 6 cm cube exceeds the native thumb/index pinch
+    # envelope, especially across its 8.5 cm diagonal.  Use the same 4 cm cube
+    # already validated by pickcube/pickplacecube.
+    "pushcube": [("resize", "cube", (0.02, 0.02, 0.02))],
     # 抽屉的 box 半宽 0.14 比柜体半宽 0.15 还大，物理上必然和柜体互相嵌 -> 弹飞 1.2 m。
     # 改成"贴在柜面上的薄抽屉面板"：关上时 |dx| = 0.155 < 0.17（closedrawer / drawerbook 的阈值），
     # 拉开 3 cm 以上就 > 0.17，判据仍然有意义；opendrawer 的阈值 0.12 小于柜体半宽，单独标 invalid。

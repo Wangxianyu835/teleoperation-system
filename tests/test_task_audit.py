@@ -1893,6 +1893,11 @@ class SceneRegistryTests(unittest.TestCase):
                 self.assertIn(op[0], arity, task)
                 self.assertEqual(arity[op[0]], len(op), "%s: %r" % (task, op))
 
+    def test_pushcube_uses_the_validated_four_centimetre_size(self):
+        self.assertEqual(
+            [("resize", "cube", (0.02, 0.02, 0.02))],
+            EVAL.SCENE_OPS["pushcube"])
+
     def test_shift_oracle_only_moves_absolute_z(self):
         ops = EVAL.shift_oracle([("set_z", "cube", 0.66),
                                  ("above", "cube", "plate", 0.06),

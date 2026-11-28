@@ -516,4 +516,18 @@ v15 现场报告：右臂有效 851/950 帧、右手最终有效并写入 12 个
 `robot_object_contacts={}`。此时机械臂/手的抖动与卡桌已分离；方块仍在桌面上，
 下一阶段只处理“抓取接触深度与闭合时机”。
 
+### 8.4 pushcube 方块尺寸校正（2026-11-28）
+
+`pushcube` 原任务使用半边长 `3 cm` 的方块，实际宽度 `6 cm`、对角约
+`8.5 cm`，超过 H1-2 原生拇指/食指捏取包络；同批次的 `pickcube` 和
+`pickplacecube` 已经使用 `4 cm` 方块。场景层现对 `pushcube` 增加：
+
+```text
+resize cube (0.02, 0.02, 0.02)
+```
+
+因此实际方块为 `4 cm x 4 cm x 4 cm`，但任务判据、质量、摩擦和摆放逻辑
+不变。修改位于 `devtools/task_eval.py::SCENE_OPS`，没有修改队友任务源码。
+回归：`tests.test_task_audit.SceneRegistryTests` 5/5 通过。
+
 

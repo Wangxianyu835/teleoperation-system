@@ -3695,3 +3695,21 @@ v114 在最新“下一物理步删除 weld”版本上完成了有效释放：
 
 遥测：
 `outputs/telemetry/natural_release_v114_20261128_right.jsonl`。
+
+### 2026-11-28 pushcube 缩小到 4 cm
+
+现场反馈 6 cm 方块明显大于球形抓取物体。原任务 `pushcube` 的
+`load_box(..., [0.03, 0.03, 0.03], ...)` 是半边长，因此真实尺寸为
+6 cm，对角约 8.5 cm；`pickcube` / `pickplacecube` 已经是 4 cm。
+
+修改前检查点：
+`checkpoint-20261128-1930-pushcube-4cm`，提交 `da11dc8`。
+
+通过场景层把 `pushcube` 的 cube 设为半边长 `0.02 m`，即
+`4 cm x 4 cm x 4 cm`。未修改任务源码、判据、质量和摩擦。
+
+验证：
+
+```text
+SceneRegistryTests: Ran 5 tests / OK
+```
