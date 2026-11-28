@@ -1335,43 +1335,13 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(4, details["num_substeps"])
         self.assertEqual(120, details["num_solver_iterations"])
 
-    def test_cross_body_pose_uses_position_first_only_after_a_real_miss(self):
+    def test_hand_base_tasks_share_the_position_first_solve_order(self):
         hand_frame = np.eye(3, dtype=np.float64)
         orientation = (0.0, 0.0, 0.0, 1.0)
-        self.assertTrue(
-            EVAL.camera_position_first_fallback_required(
-                hand_frame, orientation, 25.01))
-        self.assertFalse(
-            EVAL.camera_position_first_fallback_required(
-                hand_frame, orientation, 25.0))
-        self.assertFalse(
-            EVAL.camera_position_first_fallback_required(
-                None, orientation, 100.0))
-        self.assertFalse(
-            EVAL.camera_position_first_fallback_required(
-                hand_frame, None, 100.0))
-
-    def test_position_first_fallback_is_latched_instead_of_chattering(self):
-        active, hold, triggered = EVAL.position_first_fallback_step(
-            0, True, True)
-        self.assertTrue(active)
-        self.assertTrue(triggered)
-        self.assertEqual(EVAL.CAMERA_POSITION_FIRST_HOLD_FRAMES - 1, hold)
-        for _ in range(EVAL.CAMERA_POSITION_FIRST_HOLD_FRAMES - 1):
-            active, hold, triggered = EVAL.position_first_fallback_step(
-                hold, False, True)
-            self.assertTrue(active)
-            self.assertFalse(triggered)
-        self.assertEqual(0, hold)
-        active, hold, triggered = EVAL.position_first_fallback_step(
-            hold, False, True)
-        self.assertFalse(active)
-        self.assertFalse(triggered)
-        active, hold, triggered = EVAL.position_first_fallback_step(
-            5, True, False)
-        self.assertFalse(active)
-        self.assertEqual(0, hold)
-        self.assertFalse(triggered)
+        self.assertIsNone(EVAL.camera_first_pass_orientation(
+            hand_frame, orientation))
+        self.assertEqual(orientation, EVAL.camera_first_pass_orientation(
+            None, orientation))
 
     def test_open_guard_never_overwrites_the_thumb(self):
         positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])

@@ -2498,32 +2498,11 @@ _ARM_CACHE: dict = {}
 CAMERA_NOMINAL_FPS = 20.0
 #: 一个摄像头帧对应多少个物理步（12 步 = 0.05 s 仿真，与 20 fps 的相机同节奏）
 CAMERA_SUBSTEPS = 12
-#: Pose+position IK missing by more than this falls back to wrist/elbow
-#: position first, then palm-orientation refinement on the fixed arm posture.
-CAMERA_POSITION_FIRST_FALLBACK_MM = 25.0
-CAMERA_POSITION_FIRST_HOLD_FRAMES = 12
 
 
-def camera_position_first_fallback_required(
-        hand_frame, orientation, residual_mm,
-        threshold_mm: float = CAMERA_POSITION_FIRST_FALLBACK_MM) -> bool:
-    """Whether pose+position IK should retry with position priority."""
-    return bool(
-        hand_frame is not None
-        and orientation is not None
-        and float(residual_mm) > float(threshold_mm))
-
-
-def position_first_fallback_step(current_hold: int, requested: bool,
-                                 valid: bool) -> tuple[bool, int, bool]:
-    """Advance fallback hysteresis; return active, remaining hold, new trigger."""
-    if not valid:
-        return False, 0, False
-    if int(current_hold) > 0:
-        return True, int(current_hold) - 1, False
-    if requested:
-        return True, CAMERA_POSITION_FIRST_HOLD_FRAMES - 1, True
-    return False, 0, False
+def camera_first_pass_orientation(hand_frame, orientation):
+    """Hand-base tasks solve position first; other modes keep the old order."""
+    return None if hand_frame is not None else orientation
 
 
 class CameraPolicy:
@@ -2677,9 +2656,6 @@ class CameraPolicy:
         self.last_frame_dt = 1.0 / float(CAMERA_NOMINAL_FPS)
         self.last_commanded_target = None
         self.target_slew_limited = 0
-        self.position_first_fallback_count = 0
-        self.position_first_fallback_trigger_count = 0
-        self._position_first_fallback_hold = 0
         self.table_guard_count = 0
         self.last_table_guard = {}
         self._window = "task_eval camera (q/Esc quits)"
@@ -4036,29 +4012,17 @@ class CameraPolicy:
         bend = self.bridge.elbow_bend_target()[self.side]
         posture = (None if bend is None
                    else self.adapter.posture_from_bend(self.side, bend))
+        # Every hand-base task uses the same order: wrist+elbow position first,
+        # then palm orientation on the fixed arm posture.  Mixing the two
+        # objectives lets the palm target trap a cross-body arm in the wrong
+        # elbow branch, while threshold-based switching adds task-dependent
+        # branch chatter.
+        solve_orientation = camera_first_pass_orientation(
+            hand_frame, orientation)
         values = self.adapter.solve(
             self.side, wanted, source="base", elbow=elbow,
-            orientation=orientation, orientation_frame=orientation_frame,
+            orientation=solve_orientation, orientation_frame=orientation_frame,
             posture=posture, elbow_pass="last")
-        first_pass_residual_mm = float(self.adapter.residual_mm(self.side))
-        fallback_requested = camera_position_first_fallback_required(
-            hand_frame, orientation, first_pass_residual_mm)
-        (position_first_fallback, self._position_first_fallback_hold,
-         fallback_triggered) = position_first_fallback_step(
-            self._position_first_fallback_hold,
-            fallback_requested,
-            hand_frame is not None and orientation is not None)
-        if fallback_triggered:
-            self.position_first_fallback_trigger_count += 1
-        if position_first_fallback:
-            # Crossing the body can let the palm-orientation objective trap the
-            # elbow in the wrong branch.  Secure wrist+elbow position first,
-            # then refine wrist orientation with shoulder/elbow pinned.
-            values = self.adapter.solve(
-                self.side, wanted, source="base", elbow=elbow,
-                orientation=None, orientation_frame=orientation_frame,
-                posture=posture, elbow_pass="last")
-            self.position_first_fallback_count += 1
         if orientation is not None:
             values = self.adapter.refine_orientation(
                 self.side, wanted, orientation, source="base",
@@ -4115,11 +4079,9 @@ class CameraPolicy:
             "ball_capture_hold": bool(ball_capture_hold),
             "target_slew_limited": target_slew_limited,
             "target_slew_limited_frames": self.target_slew_limited,
-            "position_first_fallback": position_first_fallback,
-            "position_first_fallback_count": (
-                self.position_first_fallback_count),
-            "position_first_fallback_trigger_count": (
-                self.position_first_fallback_trigger_count),
+            "arm_solve_order": (
+                "position_then_orientation"
+                if hand_frame is not None else "combined"),
             "wrist_pose": self.wrist_pose,
             "hand_frame_source": ("hand_base" if hand_frame is not None
                                   else "wrist_relative"),
@@ -5512,10 +5474,7 @@ class CameraPolicy:
                     self.delayed_physics_object is not None),
                 "delayed_physics_object": self.delayed_physics_object,
                 "target_slew_limited_frames": self.target_slew_limited,
-                "position_first_fallback_count": (
-                    self.position_first_fallback_count),
-                "position_first_fallback_trigger_count": (
-                    self.position_first_fallback_trigger_count),
+                "arm_solve_order": "position_then_orientation",
                 "last_arm_target_world": (None if self.last_arm_target_world is None else
                                           [round(float(v), 4)
                                            for v in self.last_arm_target_world]),

@@ -4339,6 +4339,31 @@ git diff --check: OK
 
 现场复测在下一小节记录。
 
+### 2026-11-28 所有摄像头任务统一手臂解算顺序
+
+修改前检查点：
+`checkpoint-20261128-universal-position-first`。
+
+为了彻底满足“前几项与 Task 04 使用同一套手臂控制”，不再保留按残差阈值
+开启的任务相关 fallback。所有带 `hand_base` 掌面目标的摄像头任务现在统一：
+
+1. 先解腕和肘的笛卡尔位置（`orientation=None`）；
+2. 肩肘固定后，调用 `refine_orientation()` 单独精修掌面姿态。
+
+相对腕姿态模式仍保留原路径。这样前三项和 Task 04 真正使用同一条手臂求解
+链，不存在任务名触发、fallback 锁存或两套分支来回切换。
+
+验证：
+
+```text
+targeted unified-solve-order test: 1 test / OK
+tests.test_task_audit: 106 tests / OK
+py_compile: OK
+git diff --check: OK
+```
+
+摄像头现场复测待下一次完整 trial。
+
 #### 跨胸 fallback 现场结果
 
 摄像头试次完整生成报告：
