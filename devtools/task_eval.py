@@ -97,12 +97,14 @@ BALL_CONTACT_SLIP_MARGIN = 0.78
 BALL_CONTACT_MIN_FORCE_N = 1.5
 BALL_CONTACT_TARGET_FORCE_N = 3.0
 BALL_CONTACT_MAX_FORCE_N = 6.0
-BALL_CONTACT_APPROACH_STEP_RAD = 0.006
-BALL_CONTACT_PRELOAD_STEP_RAD = 0.0015
+BALL_CONTACT_APPROACH_STEP_RAD = 0.002
+BALL_CONTACT_PRELOAD_STEP_RAD = 0.0005
 BALL_CONTACT_BACKOFF_STEP_RAD = 0.002
+BALL_CONTACT_DEPTH_BACKOFF_STEP_RAD = 0.004
+BALL_CONTACT_DEPTH_LIMIT_M = 0.001
 BALL_CONTACT_FORCE_FILTER_ALPHA = 0.18
 BALL_CONTACT_FORCE_DECAY = 0.82
-BALL_CONTACT_SERVO_DECIMATION = 3
+BALL_CONTACT_SERVO_DECIMATION = 1
 BALL_CONTACT_ENGAGE_HOLD_UPDATES = 8
 BALL_CONTACT_MOTOR_FORCE_N = 6.0
 BALL_RING_MOTOR_FORCE_N = 2.0
@@ -117,12 +119,13 @@ BALL_THUMB_MIN_OPPOSITION_YAW = 1.10
 BALL_THUMB_MIN_OPPOSITION_PITCH = 0.32
 BALL_CAPTURE_ENTRY_TOLERANCE_M = 0.060
 BALL_GRASP_CENTER_TOLERANCE_M = 0.015
+BALL_PROXY_ATTACH_CENTER_TOLERANCE_M = 0.020
 BALL_GRASP_ALIGNMENT_STEP_M = 0.005
 BALL_PREGRASP_ALIGNMENT_DISTANCE_M = 0.250
 BALL_NEAR_WRIST_STEP_M = 0.004
 BALL_CAPTURE_LATCH_FRAMES = 90
-HAND_COLLISION_MARGIN_M = 0.006
-HAND_CCD_RADIUS_M = 0.008
+HAND_COLLISION_MARGIN_M = 0.001
+HAND_CCD_RADIUS_M = 0.003
 # Distinguishes "read the next frame from the source" from a legitimate empty
 # temporal window supplied by a shared dual-side camera owner.
 _FRAME_UNSET = object()
@@ -432,12 +435,12 @@ def has_thumb_opposition(link_names):
 
 
 def ball_grasp_assist_contact_ready(link_names) -> bool:
-    """Require a thumb-to-primary-finger contact pair before the proxy weld."""
+    """Require a three-point thumb/index/middle clamp before the proxy weld."""
     lowered = [str(name).lower() for name in link_names]
-    has_thumb = any("thumb" in name for name in lowered)
-    has_primary = any(
-        "index" in name or "middle" in name for name in lowered)
-    return bool(has_thumb and has_primary)
+    groups = {
+        finger for finger in ("thumb", "index", "middle")
+        if any(finger in name for name in lowered)}
+    return groups == {"thumb", "index", "middle"}
 
 
 def ball_grasp_anchor_priority(link_name) -> int:
@@ -454,6 +457,17 @@ def ball_grasp_anchor_priority(link_name) -> int:
     if "index" in lower or "middle" in lower:
         return 1
     return 0
+
+
+def ball_tip_collision_link(link_name) -> bool:
+    """Whether a robot link is a finger pad allowed to touch the ball."""
+    lower = str(link_name).lower()
+    primary = any(part in lower for part in ("index", "middle", "ring", "pinky"))
+    thumb = "thumb" in lower
+    return bool(
+        (primary or thumb)
+        and ("distal" in lower or "intermediate" in lower)
+        and "proximal" not in lower)
 
 
 def thumb_opposition_pose_ready(yaw, pitch) -> bool:
@@ -541,7 +555,10 @@ def contact_servo_target(previous, desired, contact_force,
                          max_force=BALL_CONTACT_MAX_FORCE_N,
                          approach_step=BALL_CONTACT_APPROACH_STEP_RAD,
                          preload_step=BALL_CONTACT_PRELOAD_STEP_RAD,
-                         backoff_step=BALL_CONTACT_BACKOFF_STEP_RAD):
+                         backoff_step=BALL_CONTACT_BACKOFF_STEP_RAD,
+                         penetration_m=0.0,
+                         penetration_limit_m=BALL_CONTACT_DEPTH_LIMIT_M,
+                         depth_backoff_step=BALL_CONTACT_DEPTH_BACKOFF_STEP_RAD):
     """One bounded step of contact-aware finger closure.
 
     Before contact the target approaches the operator's requested closure at
@@ -556,6 +573,10 @@ def contact_servo_target(previous, desired, contact_force,
         1.0 if wanted > prior + 1e-9
         else -1.0 if wanted < prior - 1e-9
         else 0.0)
+    if float(penetration_m) > float(penetration_limit_m):
+        if direction == 0.0:
+            return prior
+        return prior - direction * max(0.0, float(depth_backoff_step))
     if direction == 0.0:
         return prior
     if force <= 0.05:
@@ -589,6 +610,13 @@ def contact_slip_ratio(contact) -> float:
     if normal <= 1e-9:
         return 0.0
     return contact_tangential_force(contact) / normal
+
+
+def contact_penetration_m(contact) -> float:
+    """Positive penetration depth from PyBullet's signed contact distance."""
+    if len(contact) < 9:
+        return 0.0
+    return max(0.0, -float(contact[8]))
 
 
 def contact_grip_update_due(task_name, step_index, decimation):
@@ -2465,6 +2493,7 @@ class CameraPolicy:
         self.grasp_constraint_parent_link = None
         self.grasp_constraint_parent_name = None
         self.grasp_constraint_collision_links = []
+        self.grasp_constraint_anchor_world = None
         self.grasp_assist_excluded = grasp_assist_excluded(
             str(getattr(env, "task_name", "")))
         task_name = str(getattr(env, "task_name", ""))
@@ -2692,6 +2721,7 @@ class CameraPolicy:
         self.max_pinch_strength = 0.0
         self.max_fist_strength = 0.0
         self.hand_calibration_status = {}
+        self.ball_tip_collision_indices = set()
         if self.hand_enabled:
             checkpoint = Path(hand_checkpoint) if hand_checkpoint else realtime_checkpoint("world")
             if self.hand_backend == "dex":
@@ -2761,6 +2791,33 @@ class CameraPolicy:
                 ranges, _names = read_joint_ranges(env.robot_id, env.client)
                 self.hand_adapter = NativeHandAdapter(
                     env.robot_type, self.side, ranges, limit_mode=self.hand_limit_mode)
+        if (task_name.startswith("ball")
+                and self.grasp_assist_enabled
+                and not self.manual_grasp):
+            ball = env.task.objects.get("ball")
+            if ball is not None:
+                disabled = 0
+                for name in self.hand_names:
+                    index = env.robot_loader.all_joints.get(name)
+                    if index is None:
+                        continue
+                    if ball_tip_collision_link(name):
+                        self.ball_tip_collision_indices.add(int(index))
+                    else:
+                        p.setCollisionFilterPair(
+                            env.robot_id, ball, int(index), -1, 0,
+                            physicsClientId=env.client)
+                        disabled += 1
+                if self.grasp_link is not None:
+                    p.setCollisionFilterPair(
+                        env.robot_id, ball, int(self.grasp_link), -1, 0,
+                        physicsClientId=env.client)
+                    disabled += 1
+                print(
+                    "[contact] ball tip-only collisions: %d finger pads kept, "
+                    "%d palm/proximal links disabled"
+                    % (len(self.ball_tip_collision_indices), disabled),
+                    flush=True)
         self.steps = 0
         self.frames = 0
         self.hand_frames = {"left": 0, "right": 0}
@@ -4167,14 +4224,9 @@ class CameraPolicy:
 
             force_groups = {}
             tangent_groups = {}
+            penetration_groups = {}
             slip_ratios = []
             for contact in contacts:
-                try:
-                    normal_force = max(0.0, float(contact[9]))
-                except (IndexError, KeyError, TypeError):
-                    normal_force = 0.0
-                if normal_force <= 0.05:
-                    continue
                 link = int(contact[3])
                 if link < 0:
                     continue
@@ -4183,6 +4235,19 @@ class CameraPolicy:
                     physicsClientId=env.client)[12]
                 link_name = link_name.decode(
                     "utf-8", errors="ignore").lower()
+                penetration = contact_penetration_m(contact)
+                for finger_name in (
+                        "thumb", "index", "middle", "ring", "pinky"):
+                    if finger_name in link_name:
+                        penetration_groups[finger_name] = max(
+                            penetration_groups.get(finger_name, 0.0),
+                            penetration)
+                try:
+                    normal_force = max(0.0, float(contact[9]))
+                except (IndexError, KeyError, TypeError):
+                    normal_force = 0.0
+                if normal_force <= 0.05:
+                    continue
                 tangential_force = contact_tangential_force(contact)
                 slip_ratios.append(contact_slip_ratio(contact))
                 for finger_name in (
@@ -4226,6 +4291,8 @@ class CameraPolicy:
                 and capture_centered)
             for finger_name, state in servo.items():
                 observed = float(force_groups.get(finger_name, 0.0))
+                penetration = float(
+                    penetration_groups.get(finger_name, 0.0))
                 filtered = filter_contact_force(
                     state.get("filtered_force_n", 0.0), observed)
                 state["filtered_force_n"] = filtered
@@ -4237,12 +4304,14 @@ class CameraPolicy:
                     filtered_tangent, observed_tangent)
                 state["filtered_tangent_n"] = filtered_tangent
                 finger_supported = (
-                    force_groups.get(finger_name, 0.0) > 0.05)
+                    force_groups.get(finger_name, 0.0) > 0.05
+                    or penetration > BALL_CONTACT_DEPTH_LIMIT_M)
                 if finger_name == "thumb":
                     finger_supported = (
                         finger_supported and thumb_opposed)
                 if finger_supported and not state.get(
-                        "contact_engaged", False):
+                        "contact_engaged", False) and (
+                            penetration <= BALL_CONTACT_DEPTH_LIMIT_M):
                     # On the first real contact, pull the command target back
                     # to the measured joint angle and hold it. This removes the
                     # "keep closing while the ball blocks" conflict.
@@ -4260,6 +4329,8 @@ class CameraPolicy:
                         BALL_CONTACT_ENGAGE_HOLD_UPDATES)
                 contact_hold = int(state.get(
                     "contact_hold_updates", 0)) > 0
+                if penetration > BALL_CONTACT_DEPTH_LIMIT_M:
+                    contact_hold = False
                 if capture_active and not capture_centered:
                     contact_hold = False
                     state["contact_engaged"] = False
@@ -4276,19 +4347,6 @@ class CameraPolicy:
                             needs_enclosure or not thumb_pose_opposed)
                     if preclosure_active:
                         needs_enclosure = True
-                    if capture_active and not capture_centered:
-                        # Centering comes first. Any finger closure at a 35-60 mm
-                        # palm offset pushes the ball away faster than the wrist
-                        # can recover.
-                        desired = float(getattr(
-                            self, "ball_open_targets", {}).get(
-                                name, previous))
-                    elif (capture_active and not thumb_gate_open
-                          and finger_name != "thumb"):
-                        # Establish opposition before the other four fingers
-                        # curl. Otherwise the web/proximal thumb pad becomes
-                        # the first support and leaves an opening on that side.
-                        desired = previous
                     assist_finger = bool(
                         assist_sidewalls
                         and needs_enclosure
@@ -4299,6 +4357,11 @@ class CameraPolicy:
                                       or (ball_alignment_error_m is not None
                                           and ball_alignment_error_m
                                           <= BALL_GRASP_CENTER_TOLERANCE_M)))))
+                    if capture_active and not capture_centered:
+                        # Centering must complete using an open hand.  The
+                        # enclosure override below otherwise re-closes the
+                        # fingers immediately after `desired = open`.
+                        assist_finger = False
                     if assist_finger:
                         enclosure_values = [
                             float(value)
@@ -4340,7 +4403,8 @@ class CameraPolicy:
                         servo_force = 0.0
                     target = previous if contact_hold else contact_servo_target(
                         previous, desired, servo_force,
-                        target_force=preload_force)
+                        target_force=preload_force,
+                        penetration_m=penetration)
                     state["targets"][name] = float(target)
                     action[slot] = float(target)
                 if contact_hold:
@@ -4534,13 +4598,17 @@ class CameraPolicy:
                                 self, "grasp_constraint_collision_links", []):
                             p.setCollisionFilterPair(
                                 env.robot_id, released_body,
-                                int(link), -1, 1,
+                                int(link), -1,
+                                (1 if int(link) in getattr(
+                                    self, "ball_tip_collision_indices", set())
+                                 else 0),
                                 physicsClientId=env.client)
                     self.grasp_constraint_collision_links = []
                     self.grasp_constraint = None
                     self.grasped_object = None
                     self.grasp_constraint_parent_link = None
                     self.grasp_constraint_parent_name = None
+                    self.grasp_constraint_anchor_world = None
                     self.grasp_open_steps = 0
                     self.grasp_release_count += 1
                     print("[camera] grasp released: sustained open hand detected",
@@ -4568,7 +4636,14 @@ class CameraPolicy:
             if len(contacts) < getattr(self, "grasp_min_contacts", 2):
                 continue
             parent_link = self.grasp_link
+            anchor_world = None
             if key == "ball" and not self.manual_grasp:
+                ball_center_error = getattr(
+                    self, "_ball_alignment_error_m", None)
+                if (ball_center_error is None
+                        or ball_center_error
+                        > BALL_PROXY_ATTACH_CENTER_TOLERANCE_M):
+                    continue
                 contact_links = []
                 link_names = []
                 for contact in contacts:
@@ -4587,17 +4662,22 @@ class CameraPolicy:
                         or "middle" in lower)
                     if contact_ready:
                         link_names.append(name)
-                    if ball_grasp_anchor_priority(name) >= 2:
+                    if (ball_grasp_anchor_priority(name) >= 2
+                            and contact_penetration_m(contact)
+                            <= BALL_CONTACT_DEPTH_LIMIT_M):
                         contact_links.append((
-                            max(0.0, float(contact[9])), link, name))
+                            max(0.0, float(contact[9])), link, name,
+                            np.asarray(contact[5], dtype=np.float64)))
                 if not ball_grasp_assist_contact_ready(link_names):
                     continue
                 if not contact_links:
                     continue
-                parent_link = max(
+                anchor_contact = max(
                     contact_links,
                     key=lambda item: (
-                        ball_grasp_anchor_priority(item[2]), item[0]))[1]
+                        ball_grasp_anchor_priority(item[2]), item[0]))
+                parent_link = anchor_contact[1]
+                anchor_world = anchor_contact[3]
             parent_state = p.getLinkState(
                 env.robot_id, parent_link, computeForwardKinematics=True,
                 physicsClientId=env.client)
@@ -4618,7 +4698,8 @@ class CameraPolicy:
                 self.grasp_rejected_distance += 1
                 continue
             candidates.append((
-                distance, key, body, state, parent_link, parent_state))
+                distance, key, body, state, parent_link, parent_state,
+                anchor_world))
         if not candidates:
             if self.grasp_candidate_steps > 0:
                 self.grasp_candidate_steps -= 1
@@ -4626,7 +4707,8 @@ class CameraPolicy:
                     self.grasp_candidate_key = None
             return
         (_distance, key, body, hand_state, parent_link,
-         parent_state) = min(candidates, key=lambda item: item[0])
+         parent_state, anchor_world) = min(
+             candidates, key=lambda item: item[0])
         if key == self.grasp_candidate_key:
             self.grasp_candidate_steps += 1
         else:
@@ -4644,17 +4726,37 @@ class CameraPolicy:
             body, physicsClientId=env.client)
         inverse_pos, inverse_orn = p.invertTransform(
             parent_state[4], parent_state[5], physicsClientId=env.client)
-        rel_pos, rel_orn = p.multiplyTransforms(
-            inverse_pos, inverse_orn, obj_pos, obj_orn, physicsClientId=env.client)
+        inverse_obj_pos, inverse_obj_orn = p.invertTransform(
+            obj_pos, obj_orn, physicsClientId=env.client)
+        if anchor_world is None:
+            parent_frame_pos, _ = p.multiplyTransforms(
+                inverse_pos, inverse_orn, obj_pos, obj_orn,
+                physicsClientId=env.client)
+            child_frame_pos, child_frame_orn = p.multiplyTransforms(
+                inverse_obj_pos, inverse_obj_orn, parent_state[4],
+                parent_state[5], physicsClientId=env.client)
+        else:
+            parent_frame_pos, _ = p.multiplyTransforms(
+                inverse_pos, inverse_orn, anchor_world.tolist(),
+                [0, 0, 0, 1], physicsClientId=env.client)
+            child_frame_pos, _ = p.multiplyTransforms(
+                inverse_obj_pos, inverse_obj_orn, anchor_world.tolist(),
+                [0, 0, 0, 1], physicsClientId=env.client)
+            _, child_frame_orn = p.multiplyTransforms(
+                [0, 0, 0], inverse_obj_orn, [0, 0, 0],
+                parent_state[5], physicsClientId=env.client)
         self.grasp_constraint = p.createConstraint(
             env.robot_id, parent_link, body, -1, p.JOINT_FIXED,
-            [0, 0, 0], parentFramePosition=[0, 0, 0],
-            childFramePosition=list(rel_pos),
+            [0, 0, 0], parentFramePosition=list(parent_frame_pos),
+            childFramePosition=list(child_frame_pos),
             parentFrameOrientation=[0, 0, 0, 1],
-            childFrameOrientation=list(rel_orn),
+            childFrameOrientation=list(child_frame_orn),
             physicsClientId=env.client)
         self.grasped_object = key
         self.grasp_constraint_parent_link = int(parent_link)
+        self.grasp_constraint_anchor_world = (
+            None if anchor_world is None else
+            np.asarray(anchor_world, dtype=np.float64).copy())
         if key == "ball" and not self.manual_grasp:
             links = {
                 int(index)
@@ -4790,6 +4892,8 @@ class CameraPolicy:
                                 self, "grasp_constraint_mode", "off"),
                             "grasp_constraint_proxy": bool(
                                 self.grasp_assist_enabled),
+                            "ball_tip_collision_links": len(getattr(
+                                self, "ball_tip_collision_indices", set())),
                            "sphere_cage_gap_m": self.sphere_cage_gap_m,
                            "grasp_min_contacts": self.grasp_min_contacts,
                            "grasp_pinch_threshold": self.grasp_pinch_threshold,
@@ -4872,10 +4976,17 @@ class CameraPolicy:
                 "grasp_constraint_mode": getattr(
                     self, "grasp_constraint_mode", "off"),
                 "grasp_constraint_proxy": bool(self.grasp_assist_enabled),
+                "ball_tip_collision_links": len(getattr(
+                    self, "ball_tip_collision_indices", set())),
                 "grasp_constraint_parent_link": (
                     getattr(self, "grasp_constraint_parent_link", None)),
                 "grasp_constraint_parent_name": (
                     getattr(self, "grasp_constraint_parent_name", None)),
+                "grasp_constraint_anchor_world": (
+                    None if getattr(
+                        self, "grasp_constraint_anchor_world", None) is None
+                    else [round(float(value), 5) for value in
+                          self.grasp_constraint_anchor_world]),
                 "grasp_assist_excluded": sorted(self.grasp_assist_excluded),
                 "grasp_attach_count": self.grasp_attach_count,
                 "grasp_release_count": self.grasp_release_count,
@@ -4973,7 +5084,10 @@ class CameraPolicy:
                     p.setCollisionFilterPair(
                         self.env.robot_id,
                         self.env.task.objects[self.grasped_object],
-                        int(link), -1, 1,
+                        int(link), -1,
+                        (1 if int(link) in getattr(
+                            self, "ball_tip_collision_indices", set())
+                         else 0),
                         physicsClientId=self.env.client)
                 self.grasp_constraint_collision_links = []
                 self.grasp_constraint = None

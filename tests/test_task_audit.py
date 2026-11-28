@@ -561,6 +561,17 @@ class CameraHandPolicyTests(unittest.TestCase):
             EVAL.contact_slip_ratio(contact), np.sqrt(8.0) / 4.0)
         contact[9] = 0.0
         self.assertEqual(EVAL.contact_slip_ratio(contact), 0.0)
+        contact[8] = -0.0015
+        self.assertAlmostEqual(
+            EVAL.contact_penetration_m(contact), 0.0015)
+        self.assertLess(
+            EVAL.contact_servo_target(
+                0.40, 0.80, 0.0, penetration_m=0.0015),
+            0.40)
+        self.assertGreater(
+            EVAL.contact_servo_target(
+                0.40, 0.80, 0.0, penetration_m=0.0005),
+            0.40)
 
     def test_contact_servo_preloads_without_freezing_after_touch(self):
         self.assertGreater(
@@ -1072,19 +1083,30 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.latched_ball_thumb_gate(
             True, False, True, True))
         self.assertTrue(EVAL.ball_grasp_assist_contact_ready([
-            "R_thumb_distal", "R_index_intermediate"]))
+            "R_thumb_distal", "R_index_intermediate",
+            "R_middle_intermediate"]))
         self.assertTrue(EVAL.ball_grasp_assist_contact_ready([
-            "R_thumb_intermediate", "R_middle_distal"]))
-        self.assertTrue(EVAL.ball_grasp_assist_contact_ready([
+            "R_thumb_intermediate", "R_index_distal",
+            "R_middle_distal"]))
+        self.assertFalse(EVAL.ball_grasp_assist_contact_ready([
             "R_thumb_proximal", "R_index_intermediate"]))
         self.assertFalse(EVAL.ball_grasp_assist_contact_ready([
-            "R_thumb_distal", "R_ring_intermediate"]))
+            "R_thumb_distal", "R_index_intermediate",
+            "R_ring_intermediate"]))
         self.assertGreater(
             EVAL.ball_grasp_anchor_priority("R_index_intermediate"),
             EVAL.ball_grasp_anchor_priority("R_thumb_distal"))
         self.assertGreater(
             EVAL.ball_grasp_anchor_priority("R_thumb_distal"),
             EVAL.ball_grasp_anchor_priority("R_thumb_proximal"))
+        self.assertTrue(EVAL.ball_tip_collision_link(
+            "R_index_intermediate"))
+        self.assertTrue(EVAL.ball_tip_collision_link(
+            "R_thumb_distal"))
+        self.assertFalse(EVAL.ball_tip_collision_link(
+            "R_thumb_proximal_base"))
+        self.assertFalse(EVAL.ball_tip_collision_link(
+            "R_hand_base_link"))
         self.assertEqual(
             0.50, EVAL.ball_thumb_capture_target(1.10, 0.50, True))
         self.assertEqual(
@@ -1346,6 +1368,8 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.grasp_constraint_parent_link = None
         policy.grasp_constraint_parent_name = None
         policy.grasp_constraint_collision_links = []
+        policy.grasp_constraint_anchor_world = None
+        policy._ball_alignment_error_m = 0.010
         policy.hand_names = ["R_index_intermediate_joint"]
         policy.last_pinch = {"finger": "index", "strength": 0.8}
         policy.last_hand = {"valid": True}
@@ -1354,15 +1378,18 @@ class CameraHandPolicyTests(unittest.TestCase):
             task=SimpleNamespace(objects={"ball": 11}),
             robot_loader=SimpleNamespace(all_joints={
                 "R_index_intermediate_joint": 11}))
-        contacts = [[0] * 14, [0] * 14]
+        contacts = [[0] * 14, [0] * 14, [0] * 14]
         contacts[0][3], contacts[0][9] = 10, 10.0
         contacts[1][3], contacts[1][9] = 11, 2.0
+        contacts[1][5] = [0.06, 0.002, 0.001]
+        contacts[2][3], contacts[2][9] = 12, 1.0
 
         def joint_info(_body, link, **_kwargs):
             info = [0] * 17
             info[12] = {
                 10: b"R_thumb_distal",
-                11: b"R_index_intermediate"}[link]
+                11: b"R_index_intermediate",
+                12: b"R_middle_intermediate"}[link]
             return info
 
         def link_state(_body, link, **_kwargs):
@@ -1401,6 +1428,12 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertNotEqual(
             policy.grasp_link, policy.grasp_constraint_parent_link,
             "ball constraint must anchor to the contacting finger")
+        self.assertEqual(
+            [-0.01, 0.0, 0.0],
+            create.call_args.kwargs["parentFramePosition"])
+        np.testing.assert_allclose(
+            policy.grasp_constraint_anchor_world,
+            [0.06, 0.002, 0.001])
         filter_pair.assert_any_call(
             7, 11, 11, -1, 0, physicsClientId=3)
 
