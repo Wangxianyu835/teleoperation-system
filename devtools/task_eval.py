@@ -3534,23 +3534,6 @@ class CameraPolicy:
         self._arm_stationary = (
             bool(arm_gate.update(arm_world.get(self.side)))
             if arm_gate is not None else False)
-        if (self.tracking_started and self._arm_stationary
-                and getattr(self, "_hand_stationary", False)
-                and self.last_commanded_target is not None):
-            # Hand targets were updated above; keep the arm joints exactly where
-            # they are while the operator's shoulder/elbow/wrist points only jitter.
-            self.last_info = {
-                "valid": True, "held": True,
-                "reason": "stationary arm landmarks",
-                "source": target.source,
-                "hand_valid": bool(self.last_hand.get("valid")),
-                "stationary_motion": round(float(
-                    getattr(arm_gate, "motion", 0.0) or 0.0), 5),
-                "stationary_frames": int(
-                    getattr(arm_gate, "streak", 0)),
-                "unmapped_joints": list(self.unmapped),
-            }
-            return
         if self.calibrated:
             self.tracking_frames += 1
             was_tracking = self.tracking_started
@@ -3618,8 +3601,7 @@ class CameraPolicy:
             and self.last_commanded_target is not None)
         if grasp_settle_frames > 0:
             self._grasp_settle_frames = grasp_settle_frames - 1
-        if ((self._arm_stationary or grasp_settle_hold
-             or ball_capture_hold or ball_center_hold)
+        if (grasp_settle_hold
                 and self.last_commanded_target is not None):
             wanted = tuple(float(value) for value in self.last_commanded_target)
             target_slew_limited = False

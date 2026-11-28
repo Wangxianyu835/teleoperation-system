@@ -3050,3 +3050,60 @@ task success                = false
 ```text
 93 passed, 5 subtests passed
 ```
+
+### 2026-11-28 手臂流畅度：移除任务层腕位冻结
+
+#### 与 `run_arm_quickcheck.py` 的差异
+
+现场确认 quickcheck 的手臂/手腕映射手感较好。对照后，当前
+`CameraPolicy` 已经使用同一条 `RealtimeArmBridge`，且以下口径一致：
+
+```text
+arm_map              = posture
+jitter_filter        = on
+orientation          = hand_base
+orientation_scope    = wrist
+hand_roll_deg        = 180
+ik_mode              = pose
+ik_solver            = paper
+arm target rate      = 600 mm/s, 40 mm/frame ceiling
+```
+
+真正差异在任务代码额外加了腕位冻结：手臂关键点和手部关键点都静止时，
+`CameraPolicy` 会直接保持整条手臂；进入球捕获窗口或掌内保持窗口时，也会
+冻结腕目标。这些冻结不在 quickcheck 路径中，会造成“开始移动时先卡住、
+随后追赶”的顿挫。
+
+#### 修改
+
+只修改 `devtools/task_eval.py`：
+
+- 删除“肩/肘/腕静止 -> 整臂 hold”分支；
+- 删除 `ball_capture_hold`、`ball_center_hold` 对腕目标的冻结；
+- 保留抓取完成后的 `grasp_settle_hold` 短稳定窗口；
+- 不修改 `RealtimeArmBridge`、One-Euro 滤波、Paper IK、手腕映射、
+  MediaPipe 或 Dex 手部映射。
+
+#### 现场验证
+
+测试档：
+
+```powershell
+devtools/task_eval.py --task balltrashcan --robot h1_2 \
+  --policy camera --side right --camera-backend dshow \
+  --camera-hand-force 600 --camera-grasp-assist off \
+  --allow-gui-mouse-picking --render --preview --demo-keep-open
+```
+
+用户现场反馈：**“效果还行”**。
+
+该场遥测：
+`outputs/telemetry/arm_smooth_v86_20261128_right_right.jsonl`。
+测试窗口由用户结束，未生成完整 trial JSON；因此这条记录只证明手感与连续
+跟随改善，不用于任务成功率。
+
+回归结果：
+
+```text
+93 passed, 5 subtests passed in 48.21s
+```
