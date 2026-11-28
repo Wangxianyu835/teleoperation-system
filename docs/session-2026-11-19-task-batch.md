@@ -3264,6 +3264,82 @@ v101 已用新参数启动，但摄像头连续 `610` 帧均为 `hands L=0 R=0`�
 响应速度或夹形保持；本条只确认代码、单元测试和静态遥测字段已就绪，
 现场验收仍待下一次有人完整入镜。
 
+### 2026-11-28 真实三指接触优先与已验证三指焊接姿态
+
+修改前检查点：
+`checkpoint-20261128-1645-three-finger-weld-pose`，提交 `f7bd2d7`。
+
+#### v103 根因：分类强度门先于真实接触
+
+v103 的第 `393-397` 帧已经同时存在：
+
+```text
+R_thumb_distal
+R_index_intermediate
+R_middle_intermediate
+```
+
+但图像侧把 middle pinch 估为 `0.059`，低于 `0.35` 的旧门限。
+`_update_grasp_assist()` 在检查真实接触之前就把候选计数清零，所以
+三指已经碰到球仍然永远进不了六步稳定窗口。
+
+#### 修改
+
+1. 球任务以真实三指接触为主判据，移除 `pinch_strength >= 0.35`
+   的提前返回；非球物体仍保留原门限；
+2. 焊接时不仅保持当前接触伺服目标，还把拇指、食指、中指替换为已验证的
+   `MEASURED_BALL_CAGE_POSE` 三指目标：
+
+```text
+R_thumb_proximal_yaw_joint      1.25
+R_thumb_proximal_pitch_joint    0.40
+R_index_proximal/intermediate   1.10345
+R_middle_proximal/intermediate  0.95570
+```
+
+3. 其余手指继续服从各自策略，不强制把无名指、小指纳入三指夹形；
+4. 保持到检测到明确张手释放，之后恢复手部实时目标。
+
+#### 验证
+
+```text
+CameraHandPolicyTests: Ran 56 tests / OK
+tests.test_task_audit: Ran 94 tests / OK
+check_gbk_safe.py --strict: [OK]
+```
+
+现场 v104 日志：
+
+```text
+grasp attached: ball -> R_thumb_distal (hand gap 39 mm)
+```
+
+遥测：
+`outputs/telemetry/contact_authority_v104_20261128_right.jsonl`。
+
+v104 的约束从第 `408` 帧保持到第 `538` 帧，共 `131` 个摄像头帧。
+焊接后稳定阶段的实际关节为：
+
+```text
+thumb_yaw     = 1.25 rad
+thumb_pitch   = 0.40 rad
+index_inter   = 1.10345 rad
+middle_inter  = 0.95570 rad
+```
+
+球随手指从 `z≈1.165 m` 抬到 `z≈1.397 m`。第 `538` 帧检测到明确张手，
+`grasp_release_requested=true`，拇指才回到约 `0.22 rad` 并释放球。
+
+本轮证明以下链路现场可用：
+
+```text
+真实三指接触 -> 稳定焊接 -> 三指 cage 夹形保持 -> 球随手抬升
+-> 明确张手释放
+```
+
+仍属于 `proxy weld`，不等同于纯摩擦抓取，也未证明 `balltrashcan`
+完整任务成功。
+
 ### 2026-11-28 手臂流畅度：移除任务层腕位冻结
 
 #### 与 `run_arm_quickcheck.py` 的差异

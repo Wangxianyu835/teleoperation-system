@@ -4676,7 +4676,9 @@ class CameraPolicy:
             else:
                 self.grasp_open_steps = 0
             return
-        if strength < getattr(self, "grasp_pinch_threshold", 0.35):
+        if (not str(getattr(env, "task_name", "")).startswith("ball")
+                and strength < getattr(
+                    self, "grasp_pinch_threshold", 0.35)):
             self.grasp_candidate_steps = 0
             self.grasp_candidate_key = None
             self.grasp_candidate_anchor_link = None
@@ -4843,6 +4845,17 @@ class CameraPolicy:
             None if anchor_world is None else
             np.asarray(anchor_world, dtype=np.float64).copy())
         if key == "ball" and not self.manual_grasp:
+            primary_targets = {
+                name: float(value)
+                for name, value in getattr(
+                    self, "ball_enclosure_targets", {}).items()
+                if any(finger in name.lower()
+                       for finger in ("thumb", "index", "middle"))}
+            for state in getattr(
+                    self, "_ball_finger_servo", {}).values():
+                for name in state.get("targets", {}):
+                    if name in primary_targets:
+                        state["targets"][name] = primary_targets[name]
             links = {
                 int(index)
                 for name, index in getattr(

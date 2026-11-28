@@ -1404,11 +1404,37 @@ class CameraHandPolicyTests(unittest.TestCase):
         # A fingertip pinch can be 5+ cm from the nominal palm centre.  The
         # actual three-finger contact, not palm centring, authorizes the weld.
         policy._ball_alignment_error_m = 0.055
+        policy.ball_enclosure_targets = {
+            "R_thumb_proximal_yaw_joint": 1.25,
+            "R_thumb_proximal_pitch_joint": 0.40,
+            "R_thumb_intermediate_joint": 0.64,
+            "R_index_proximal_joint": 1.10,
+            "R_index_intermediate_joint": 1.10,
+            "R_middle_proximal_joint": 0.96,
+            "R_middle_intermediate_joint": 0.96,
+        }
+        policy._ball_finger_servo = {
+            "thumb": {"targets": {
+                "R_thumb_proximal_yaw_joint": 0.50,
+                "R_thumb_proximal_pitch_joint": 0.15,
+                "R_thumb_intermediate_joint": 0.25,
+            }},
+            "index": {"targets": {
+                "R_index_proximal_joint": 0.20,
+                "R_index_intermediate_joint": 0.20,
+            }},
+            "middle": {"targets": {
+                "R_middle_proximal_joint": 0.55,
+                "R_middle_intermediate_joint": 0.55,
+            }},
+        }
         policy.hand_names = ["R_index_intermediate_joint"]
-        policy.last_pinch = {"finger": "index", "strength": 0.8}
+        # Image-space pinch strength can collapse when the fingers occlude the
+        # ball. Actual three-point contacts are the ball-task authority.
+        policy.last_pinch = {"finger": "middle", "strength": 0.059}
         policy.last_hand = {"valid": True}
         env = SimpleNamespace(
-            client=3, robot_id=7,
+            client=3, robot_id=7, task_name="balltrashcan",
             task=SimpleNamespace(objects={"ball": 11}),
             robot_loader=SimpleNamespace(all_joints={
                 "R_index_intermediate_joint": 11}))
@@ -1488,6 +1514,22 @@ class CameraHandPolicyTests(unittest.TestCase):
         np.testing.assert_allclose(
             policy.grasp_constraint_anchor_world,
             [0.06, 0.002, 0.001])
+        self.assertEqual(
+            1.25,
+            policy._ball_finger_servo["thumb"]["targets"][
+                "R_thumb_proximal_yaw_joint"])
+        self.assertEqual(
+            0.40,
+            policy._ball_finger_servo["thumb"]["targets"][
+                "R_thumb_proximal_pitch_joint"])
+        self.assertEqual(
+            1.10,
+            policy._ball_finger_servo["index"]["targets"][
+                "R_index_intermediate_joint"])
+        self.assertEqual(
+            0.96,
+            policy._ball_finger_servo["middle"]["targets"][
+                "R_middle_intermediate_joint"])
         filter_pair.assert_any_call(
             7, 11, 11, -1, 0, physicsClientId=3)
 
