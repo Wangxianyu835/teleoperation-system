@@ -152,6 +152,8 @@ DEFAULT_TASKS = ("pushcube", "pickcube", "pickplacecube", "uprearcup", "balltras
                  "ballmug", "ballbimanual", "potbimanual", "pottomatoplate",
                  "penbrushpot")
 CUBE_GRASP_TASKS = frozenset(("pushcube", "pickcube", "pickplacecube"))
+CONTACT_WELD_OBJECTS = frozenset(("ball", "cube", "cup"))
+WELD_TASKS_WITHOUT_CONTACT_GRIP = CUBE_GRASP_TASKS | {"uprearcup"}
 #: 判据在 reset 时就成立（阈值 <= 物体半宽），成功率只能是 100%，不能计入。
 #: The originally listed liftmug / opendrawer / openmicrowave cases were fixed
 #: by using seated-pose thresholds and non-overlapping closed geometry.
@@ -483,6 +485,23 @@ def ball_grasp_anchor_priority(link_name) -> int:
     if "index" in lower or "middle" in lower:
         return 1
     return 0
+
+
+def cup_grasp_contact_ready(link_names) -> bool:
+    """Require the thumb plus at least two other fingers for a cup enclosure."""
+    lowered = [str(name).lower() for name in link_names]
+    groups = {
+        finger for finger in ("thumb", "index", "middle", "ring", "pinky")
+        if any(finger in name for name in lowered)}
+    return "thumb" in groups and len(groups - {"thumb"}) >= 2
+
+
+def cup_grasp_anchor_priority(link_name) -> int:
+    """Prefer the palm surface, then thumb/finger pads, for a cup proxy weld."""
+    lower = str(link_name).lower()
+    if "hand_base" in lower or "hand_palm" in lower:
+        return 7
+    return ball_grasp_anchor_priority(link_name)
 
 
 def ball_tip_collision_link(link_name) -> bool:
@@ -4200,14 +4219,13 @@ class CameraPolicy:
             self._ball_finger_servo_frame = -1
             return
         task_name = str(getattr(env, "task_name", ""))
-        if (task_name in CUBE_GRASP_TASKS
+        if (task_name in WELD_TASKS_WITHOUT_CONTACT_GRIP
                 and getattr(self, "grasp_assist_enabled", False)
                 and not getattr(self, "manual_grasp", False)
                 and getattr(self, "grasp_constraint", None) is None):
-            # Cube grasping needs thumb + index + middle to keep closing.
-            # The generic two-contact stop below freezes the hand before the
-            # third finger can reach the cube, so the three-finger weld never
-            # becomes eligible.
+            # Cube and cup welds need the fingers to keep closing after first
+            # touch.  The generic two-contact stop below would freeze them
+            # before a stable enclosure exists.
             self.contact_grip_active = False
             self.contact_grip_object = None
             self.contact_grip_targets = {}
@@ -4886,7 +4904,7 @@ class CameraPolicy:
                     released_links = list(getattr(
                         self, "grasp_constraint_collision_links", []))
                     if (released_body is not None
-                            and released_key in ("ball", "cube")):
+                            and released_key in CONTACT_WELD_OBJECTS):
                         try:
                             linear, _angular = p.getBaseVelocity(
                                 released_body, physicsClientId=env.client)
@@ -4958,10 +4976,13 @@ class CameraPolicy:
             parent_link = self.grasp_link
             anchor_world = None
             anchor_local = None
-            if (key in ("ball", "cube")
+            if (key in CONTACT_WELD_OBJECTS
                     and not self.manual_grasp):
                 contact_links = []
                 link_names = []
+                anchor_priority = (
+                    cup_grasp_anchor_priority if key == "cup"
+                    else ball_grasp_anchor_priority)
                 for contact in contacts:
                     link = int(contact[3])
                     if link < 0:
@@ -4976,9 +4997,9 @@ class CameraPolicy:
                         "thumb" in lower
                         or "index" in lower
                         or "middle" in lower)
-                    if contact_ready:
+                    if contact_ready or key == "cup":
                         link_names.append(name)
-                    if (ball_grasp_anchor_priority(name) >= 2
+                    if (anchor_priority(name) >= 2
                             and contact_penetration_m(contact)
                             <= BALL_CONTACT_DEPTH_LIMIT_M):
                         contact_links.append((
@@ -4987,6 +5008,8 @@ class CameraPolicy:
                 contacts_ready = (
                     two_finger_grasp_contact_ready(link_names)
                     if key == "cube"
+                    else cup_grasp_contact_ready(link_names)
+                    if key == "cup"
                     else ball_grasp_assist_contact_ready(link_names))
                 if not contacts_ready:
                     continue
@@ -4995,7 +5018,7 @@ class CameraPolicy:
                 anchor_contact = max(
                     contact_links,
                     key=lambda item: (
-                        ball_grasp_anchor_priority(item[2]), item[0]))
+                        anchor_priority(item[2]), item[0]))
                 parent_link = anchor_contact[1]
                 anchor_world = anchor_contact[3]
             parent_state = p.getLinkState(
@@ -5008,7 +5031,7 @@ class CameraPolicy:
                 physicsClientId=env.client)
             distance = float(np.linalg.norm(
                 np.asarray(state[4], dtype=np.float64) - position))
-            if (key in ("ball", "cube")
+            if (key in CONTACT_WELD_OBJECTS
                     and not self.manual_grasp):
                 # A fingertip pinch legitimately leaves the object 12-15 cm
                 # from the hand-base origin.  The contact itself is the
@@ -5041,7 +5064,7 @@ class CameraPolicy:
          parent_state, anchor_world, anchor_local) = min(
              candidates, key=lambda item: item[0])
         anchor_changed = False
-        if (key in ("ball", "cube")
+        if (key in CONTACT_WELD_OBJECTS
                 and not self.manual_grasp):
             previous_anchor = getattr(
                 self, "grasp_candidate_anchor_local", None)
@@ -5064,7 +5087,7 @@ class CameraPolicy:
             self.grasp_candidate_key = key
             self.grasp_candidate_steps = 1
         confirm_steps = self.grasp_attach_confirm_steps
-        if (key in ("ball", "cube")
+        if (key in CONTACT_WELD_OBJECTS
                 and not self.manual_grasp):
             # Reject one-frame impacts, then latch the three-finger pinch at
             # one physical contact point without waiting for a full camera
@@ -5107,7 +5130,7 @@ class CameraPolicy:
         self.grasp_constraint_anchor_world = (
             None if anchor_world is None else
             np.asarray(anchor_world, dtype=np.float64).copy())
-        if (key in ("ball", "cube")
+        if (key in CONTACT_WELD_OBJECTS
                 and not self.manual_grasp):
             if key == "ball":
                 primary_targets = {
@@ -5125,11 +5148,25 @@ class CameraPolicy:
                 self._ball_capture_exit_reason = "finger contact proxy attached"
                 self._ball_capture_hand_frame = None
                 self._ball_capture_target_position = None
-            else:
+            elif key == "cube":
                 self.grasp_hold_targets = {}
                 for name in getattr(self, "hand_names", ()):
                     if not cube_two_finger_tip_link(name):
                         continue
+                    slot = self.names.get(name)
+                    if (slot is None
+                            or slot >= len(env.action_joint_indices)):
+                        continue
+                    joint = int(env.action_joint_indices[slot])
+                    self.grasp_hold_targets[name] = float(p.getJointState(
+                        env.robot_id, joint,
+                        physicsClientId=env.client)[0])
+            else:
+                # A welded cup turns with the wrist as one rigid hand+cup
+                # assembly.  Freeze the complete measured hand shape so Dex
+                # cannot keep closing fingers into the already-attached cup.
+                self.grasp_hold_targets = {}
+                for name in getattr(self, "hand_names", ()):
                     slot = self.names.get(name)
                     if (slot is None
                             or slot >= len(env.action_joint_indices)):

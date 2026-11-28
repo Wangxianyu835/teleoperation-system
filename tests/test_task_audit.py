@@ -442,6 +442,25 @@ class CameraHandPolicyTests(unittest.TestCase):
             policy._update_contact_grip(env)
         self.assertFalse(policy.contact_grip_active)
 
+    def test_cup_weld_requires_an_enclosure_and_prefers_palm_contact(self):
+        self.assertTrue(EVAL.cup_grasp_contact_ready([
+            "R_thumb_distal", "R_index_intermediate",
+            "R_middle_intermediate"]))
+        self.assertTrue(EVAL.cup_grasp_contact_ready([
+            "R_thumb_intermediate", "R_index_distal",
+            "R_ring_intermediate"]))
+        self.assertFalse(EVAL.cup_grasp_contact_ready([
+            "R_thumb_distal", "R_index_intermediate"]))
+        self.assertFalse(EVAL.cup_grasp_contact_ready([
+            "R_index_intermediate", "R_middle_intermediate",
+            "R_ring_intermediate"]))
+        self.assertGreater(
+            EVAL.cup_grasp_anchor_priority("R_hand_base_link"),
+            EVAL.cup_grasp_anchor_priority("R_index_distal"))
+        self.assertGreater(
+            EVAL.cup_grasp_anchor_priority("R_index_distal"),
+            EVAL.cup_grasp_anchor_priority("R_index_proximal"))
+
     def test_explicit_fist_never_freezes_at_a_partial_contact_pose(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.last_pinch = {"finger": "fist", "strength": 1.0}
@@ -1490,7 +1509,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.last_hand = {"valid": True}
         env = SimpleNamespace(
             client=3, robot_id=7,
-            task=SimpleNamespace(objects={"cup": 11}))
+            task=SimpleNamespace(objects={"mug": 11}))
         hand_state = (None, None, None, None,
                       (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), None)
 
@@ -1521,7 +1540,7 @@ class CameraHandPolicyTests(unittest.TestCase):
             self.assertIsNone(policy.grasp_constraint)
             policy._update_grasp_assist(env)
             self.assertEqual(99, policy.grasp_constraint)
-            self.assertEqual("cup", policy.grasped_object)
+            self.assertEqual("mug", policy.grasped_object)
 
             policy.last_pinch = {"finger": None, "strength": 0.0}
             policy.last_hand = {
