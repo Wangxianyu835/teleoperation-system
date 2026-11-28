@@ -666,4 +666,16 @@ worst-axis error = 0.14 deg
 表示掌心平面基本水平。重定向和 IK 在这一帧是正确的。该次 trial 仍因窗口
 提前关闭而不计成功。
 
+额外做了严格水平目标测试：
+
+```text
+target palm normal = [0, 0, 1]
+solved palm normal = [-0.0502, 0.0808, 0.9955]
+normal error = 5.457 deg
+```
+
+离屏顶视图 `outputs/tmp_task_eval/palm_horizontal_top.png` 显示右手可见
+网格的掌心平面水平，排除 URDF 手掌网格与几何轴装反。Task 04 的
+`side=right` 只驱动右手；左手保持加载姿态，不能拿来判断右手映射。
+
 

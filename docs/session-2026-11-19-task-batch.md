@@ -4025,3 +4025,29 @@ outputs/paper_eval/camera30_20261128/telemetry_04_uprearcup_right.jsonl
 该窗口再次在完整 trial 前关闭，Task 04 仍无正式报告、无 `.done` 标记。
 如果画面观感仍不对，下一步只需检查 H1-2 可见手掌网格的局部轴是否与
 `hand_frame_local` 的几何轴一致；不应再改已经逐轴对齐的 `AxisMap` 或 IK。
+
+#### 可见手掌网格的严格水平测试
+
+为排除“几何轴水平、可见网格仍竖直”，对 H1-2 右手直接指定：
+
+```text
+手指方向 = robot-base +X
+拇指方向 = robot-base +Y
+掌面法向 = robot-base +Z
+```
+
+经 `hand_target_orientation()`、`solve()`、`refine_orientation()` 后：
+
+```text
+目标掌面法向 = [0.0000, 0.0000, 1.0000]
+求解掌面法向 = [-0.0502, 0.0808, 0.9955]
+掌面法向误差 = 5.457°
+```
+
+离屏顶视图
+`outputs/tmp_task_eval/palm_horizontal_top.png` 中，机器人右手四指
+沿桌面水平展开，拇指在侧面；可见网格与几何掌面轴一致。
+
+另一个容易被误判的事实：Task 04 统一入口为 `side=right`，只驱动机器人
+右手。机器人左手仍在加载姿态，掌面竖直且不会响应操作者。现场应确认观察
+的是机器人右手，而不是静止的左手。
