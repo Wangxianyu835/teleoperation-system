@@ -611,4 +611,18 @@ Pinocchio/Python 环境、鼠标 picking、trial JSON、逐帧遥测、快照和
 第二项只看 `hand_base` 三轴掌面帧；掌面帧不可用时不会凭位置噪声解锁。
 启动门关闭期间仍在 `arm_info` 记录旋转误差、阈值及帧可用性。
 
+现场 Task 04 复测遥测
+`outputs/paper_eval/camera30_20261128/telemetry_04_uprearcup_right.jsonl`
+记录了仅旋转手腕的情况：
+
+```text
+腕位置移动 = 26.82 mm（低于 50 mm 平移门）
+掌面旋转误差 = 82.08°（连续确认第 2 帧）
+下一摄像头帧启动门打开
+随后 hand_frame_error_deg = 0.44-4.79°
+```
+
+该次窗口在 trial 完成前关闭，没有正式报告，不能计 Task 04 成功；但它直接
+验证了启动门现在可由手腕旋转打开，且掌面目标确实进入了 IK。
+
 

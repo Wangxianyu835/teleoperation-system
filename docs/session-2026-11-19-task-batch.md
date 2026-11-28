@@ -3917,3 +3917,35 @@ Ran 105 tests / OK
 
 摄像头现场复测在下一小节记录；在取得新遥测前，不把单元测试当作掌面朝向
 已经修好的现场证据。
+
+#### 现场复测证据
+
+命令：
+
+```powershell
+E:\python3.11.7\python.exe `
+  F:\simulation_platform\devtools\task_entries\task_04_uprearcup.py
+```
+
+窗口在 trial 完成前被关闭，因此没有 JSON 报告和 `.done` 标记，Task 04
+仍不计成功。逐帧遥测：
+
+```text
+outputs/paper_eval/camera30_20261128/telemetry_04_uprearcup_right.jsonl
+```
+
+关键证据：
+
+```text
+总摄像头帧 = 365
+第 290 帧标定完成
+第 291-304 帧启动门保持
+第 304 帧平移量 = 26.82 mm（未达到原 50 mm 门限）
+第 304 帧掌面旋转误差 = 82.08°（连续确认第 2 帧）
+第 305 帧启动门打开
+第 356-365 帧 hand_frame_error_deg = 0.44-4.79°
+```
+
+因此这次解锁确实由手腕旋转触发，而不是由平移或鼠标造成。掌面从加载姿态
+转向目标后，`hand_base` 三轴跟踪误差低于约 `5°`。该结果只证明启动门与
+手掌姿态链路已打通；完整 uprearcup 任务仍待一次不中断的正式 trial。
