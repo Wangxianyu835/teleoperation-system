@@ -2978,11 +2978,10 @@ class CameraPolicy:
         """Retarget this side's hand and write native joint targets into ``action``."""
         if not self.hand_enabled or self.hand_retargeter is None:
             return
-        if (not getattr(self, "calibrated", False)
-                or not self.tracking_started):
-            # Keep both the arm and fingers still until the post-calibration hold
-            # expires. Otherwise an early noisy hand frame can hit a nearby task
-            # object before tracking has actually started.
+        if not getattr(self, "calibrated", False):
+            # Hand retargeting may start as soon as the shared arm/hand
+            # calibration finishes.  Requiring an intentional 5 cm arm move
+            # made a stationary fist produce no finger command at all.
             self.last_hand = {"valid": False, "reason": "startup hold"}
             return
         if window is None:
@@ -3902,7 +3901,8 @@ class CameraPolicy:
             # contact before the operator has intentionally started.  Lock the
             # unchanged startup pose firmly until the action gate opens.
             if not self.tracking_started:
-                force = 2000.0
+                force = (2000.0 if name in self.arm_names
+                         else self.hand_force)
             elif name in ball_servo_names:
                 force = ball_finger_motor_force(name, self.hand_force)
             else:
@@ -5218,8 +5218,11 @@ class DualCameraPolicy:
                 owner = self.left
             elif name in self.right.arm_names or name in self.right.hand_names:
                 owner = self.right
-            if owner is None or not owner.tracking_started:
+            if owner is None:
                 force = 2000.0
+            elif not owner.tracking_started:
+                force = (2000.0 if name in owner.arm_names
+                         else owner.hand_force)
             elif (owner, name) in ball_servo_names:
                 force = ball_finger_motor_force(name, owner.hand_force)
             elif name in owner.arm_names:

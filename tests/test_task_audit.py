@@ -854,7 +854,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         dual.assert_called_once()
         single.assert_not_called()
 
-    def test_native_hand_targets_are_written_by_joint_name(self):
+    def test_native_hand_targets_are_written_before_arm_motion_gate_opens(self):
         class _Angles:
             values = np.zeros(18, dtype=np.float64)
 
@@ -892,7 +892,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy._pinch_stabilizer = PinchSignalStabilizer(hold_frames=8)
         policy.calibrated = True
         policy.tracking_frames = policy.startup_hold_frames = 12
-        policy.tracking_started = True
+        policy.tracking_started = False
 
         policy._update_hand(object())
         self.assertAlmostEqual(policy.action[1], 0.7)
@@ -1254,7 +1254,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         opened, _distance = policy._update_startup_gate((0.26, 0.0, 1.0))
         self.assertTrue(opened)
 
-    def test_startup_hold_uses_a_strong_motor_budget(self):
+    def test_startup_hold_uses_strong_arm_and_normal_hand_force(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.tracking_started = False
         policy.action = np.array([0.1, 0.2], dtype=np.float64)
@@ -1268,7 +1268,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         with patch.object(EVAL.p, "setJointMotorControl2") as motor:
             policy.apply_action(env)
         self.assertEqual([call.kwargs["force"] for call in motor.call_args_list],
-                         [2000.0, 2000.0])
+                         [2000.0, 120.0])
 
         policy.tracking_started = True
         policy._update_grasp_assist = lambda _env: None
