@@ -476,14 +476,22 @@ def ball_tip_collision_link(link_name) -> bool:
         and "proximal" not in lower)
 
 
-def cube_three_finger_tip_link(link_name) -> bool:
-    """Only thumb/index/middle pads may touch a cube during grasp."""
+def cube_two_finger_tip_link(link_name) -> bool:
+    """Only thumb/index pads may touch a cube during grasp."""
     lower = str(link_name).lower()
-    selected = any(finger in lower for finger in ("thumb", "index", "middle"))
+    selected = "thumb" in lower or "index" in lower
     return bool(
         selected
         and ("distal" in lower or "intermediate" in lower)
         and "proximal" not in lower)
+
+
+def two_finger_grasp_contact_ready(link_names) -> bool:
+    """Require a thumb/index pinch before the cube proxy weld."""
+    lowered = [str(name).lower() for name in link_names]
+    has_thumb = any("thumb" in name for name in lowered)
+    has_index = any("index" in name for name in lowered)
+    return bool(has_thumb and has_index)
 
 
 def thumb_opposition_pose_ready(yaw, pitch) -> bool:
@@ -2853,7 +2861,7 @@ class CameraPolicy:
                     index = env.robot_loader.all_joints.get(name)
                     if index is None:
                         continue
-                    enabled = (cube_three_finger_tip_link(name)
+                    enabled = (cube_two_finger_tip_link(name)
                                if proxy_key == "cube"
                                else ball_tip_collision_link(name))
                     if enabled:
@@ -2869,9 +2877,11 @@ class CameraPolicy:
                         physicsClientId=env.client)
                     disabled += 1
                 print(
-                    "[contact] %s three-finger collisions: %d finger pads kept, "
+                    "[contact] %s %s collisions: %d finger pads kept, "
                     "%d palm/proximal/side-finger links disabled"
-                    % (proxy_key, len(self.ball_tip_collision_indices), disabled),
+                    % (proxy_key,
+                       "two-finger" if proxy_key == "cube" else "three-finger",
+                       len(self.ball_tip_collision_indices), disabled),
                     flush=True)
         self.steps = 0
         self.frames = 0
@@ -4843,7 +4853,11 @@ class CameraPolicy:
                         contact_links.append((
                             max(0.0, float(contact[9])), link, name,
                             np.asarray(contact[5], dtype=np.float64)))
-                if not ball_grasp_assist_contact_ready(link_names):
+                contacts_ready = (
+                    two_finger_grasp_contact_ready(link_names)
+                    if key == "cube"
+                    else ball_grasp_assist_contact_ready(link_names))
+                if not contacts_ready:
                     continue
                 if not contact_links:
                     continue
@@ -4983,7 +4997,7 @@ class CameraPolicy:
             else:
                 self.grasp_hold_targets = {}
                 for name in getattr(self, "hand_names", ()):
-                    if not cube_three_finger_tip_link(name):
+                    if not cube_two_finger_tip_link(name):
                         continue
                     slot = self.names.get(name)
                     if (slot is None

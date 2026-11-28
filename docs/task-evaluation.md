@@ -530,11 +530,11 @@ resize cube (0.02, 0.02, 0.02)
 不变。修改位于 `devtools/task_eval.py::SCENE_OPS`，没有修改队友任务源码。
 回归：`tests.test_task_audit.SceneRegistryTests` 5/5 通过。
 
-方块任务现在单独使用对向三指抓取，而不是球形多指包络：
+方块任务现在单独使用拇指-食指两指捏取，而不是球形多指包络：
 
-- 只允许 `thumb/index/middle` 的 distal/intermediate 指腹接触 cube；
+- 只允许 `thumb/index` 的 distal/intermediate 指腹接触 cube；
 - 掌根、proximal 指节、ring、pinky 与 cube 的碰撞关闭；
-- 必须同时出现拇指、食指、中指三组真实接触；
+- 必须同时出现拇指、食指两组真实接触；
 - 焊接锚点取实际指腹接触点；
 - 焊接后保持这三指的当前关节目标；
 - 松手时与球相同：立即删除 weld，延迟恢复碰撞并清除释放冲量。

@@ -3714,28 +3714,28 @@ v114 在最新“下一物理步删除 weld”版本上完成了有效释放：
 SceneRegistryTests: Ran 5 tests / OK
 ```
 
-### 2026-11-28 方块改为对向三指捏取
+### 2026-11-28 方块改为拇指-食指两指捏取
 
 修改前检查点：
 `checkpoint-20261128-1950-cube-three-finger`，提交 `b8b2c5b`。
 
-现场指出方块不需要五指 cage：食指和中指在一侧，拇指在另一侧即可。
+现场最终确认方块不需要中指参与：拇指和食指对捏即可。
 
 修改：
 
 1. `pushcube` / `pickcube` / `pickplacecube` 使用独立的
-   `cube_three_finger_tip_link()`；
-2. 只保留拇指、食指、中指 distal/intermediate 与 cube 的碰撞；
-3. 掌根、proximal、无名指和小指与 cube 的碰撞关闭；
-4. 焊接要求 thumb/index/middle 三组真实接触，并使用实际接触点；
-5. 焊接后继续锁定这三指的关节目标；
+   `cube_two_finger_tip_link()`；
+2. 只保留拇指、食指 distal/intermediate 与 cube 的碰撞；
+3. 掌根、proximal、中指、无名指和小指与 cube 的碰撞关闭；
+4. 焊接要求 thumb/index 两组真实接触，并使用实际接触点；
+5. 焊接后继续锁定拇指和食指的关节目标；
 6. 方块释放复用自然下落处理：立即删 weld、延迟恢复碰撞、清除横向冲量。
 
 验证：
 
 ```text
-CameraHandPolicyTests: Ran 61 tests / OK
-tests.test_task_audit: Ran 100 tests / OK
+CameraHandPolicyTests: Ran 62 tests / OK
+tests.test_task_audit: Ran 101 tests / OK
 ```
 
 #### 两指提前冻结修复
@@ -3747,10 +3747,10 @@ contact grip stop: cube on 2 hand links
 ```
 
 通用 `_update_contact_grip()` 在方块已有两指接触时冻结手部关节，
-导致第三指无法继续闭合，三指专用 weld 条件永远不成立。
+导致两指尖无法继续完成拇指-食指对捏。
 
 现在未焊接的 `pushcube/pickcube/pickplacecube` 会跳过两指 contact-grip，
-保持前三指继续闭合；焊接后仍由 `grasp_hold_targets` 锁定三指目标。
+保持两指继续闭合；焊接后仍由 `grasp_hold_targets` 锁定拇指和食指目标。
 同一轮补充了 cube 的通用遥测：`grasp_object` 和 `contacts` 不再只记录
 球的接触。
 
