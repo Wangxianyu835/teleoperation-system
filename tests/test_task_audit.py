@@ -2748,15 +2748,8 @@ class SceneLayerTests(unittest.TestCase):
             env.reset(randomize=False)
             arm = EVAL.measure_arm("h1_2")
             workspace = EVAL.camera_workspace_profile("uprearcup")
-            position, orientation = EVAL.p.getBasePositionAndOrientation(
-                env.robot_id, physicsClientId=env.client)
-            EVAL.p.resetBasePositionAndOrientation(
-                env.robot_id,
-                [position[0], position[1],
-                 position[2] - workspace["robot_drop_m"]],
-                orientation, physicsClientId=env.client)
+            self.assertEqual(0.0, workspace["robot_drop_m"])
             shoulder = np.asarray(arm["shoulder_m"], dtype=float).copy()
-            shoulder[2] -= workspace["robot_drop_m"]
             scene = EVAL.TaskScene(
                 env.client, env.task, robot="h1_2",
                 shoulder=shoulder, reach=arm["reach_m"],
@@ -2764,7 +2757,7 @@ class SceneLayerTests(unittest.TestCase):
             report = scene.prepare(
                 120, ik_workspace=True, side="right", hold_robot=True,
                 layout_forward=workspace["layout_forward_m"],
-                layout_drop=(shoulder[2] - workspace["table_top_m"]),
+                layout_drop=float(shoulder[2]) - workspace["table_top_m"],
                 layout_lateral=0.15, layout_side_bias=-0.06,
                 layout_table_min_x=workspace["layout_table_min_x_m"],
                 camera_cup_stability=True)

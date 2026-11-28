@@ -4145,3 +4145,53 @@ p95 偏大来自快速转动/追踪丢失后的姿态变化；稳态中位数说
 因此本轮解决了“任务场景改变手掌安装矩阵”和“手腕旋转不能启动”的两个
 根因；Task 04 的后续问题已转为真实任务操作/接触失败，不再归因于摄像头
 掌面映射。
+
+### 2026-11-28 Task 04 手臂控制弱于前三项
+
+修改前检查点：
+`checkpoint-20261128-uprearcup-shared-workspace`。
+
+对比正式报告中的同口径指标：
+
+| 任务 | 腕 IK 误差 p90 | 前臂方向误差 p90 | 肩部行程 |
+|---|---:|---:|---:|
+| pushcube | 22.28 mm | 9.11° | 71.54° |
+| pickcube | 23.28 mm | 5.78° | 82.19° |
+| pickplacecube | 21.20 mm | 4.54° | 88.31° |
+| uprearcup | **72.22 mm** | **20.50°** | **222.12°** |
+
+根因是 Task 04 的摄像头专用工作区把机器人下降 `3 cm`、桌面设为
+`0.89 m`，杯子预抓取中心约 `0.93 m`。相比前三项的桌面约 `1.114 m`，
+操作者必须把手腕压低约 `20 cm`，机械臂被推到更大、更接近边界的关节
+行程，因此虽然控制代码相同，跟踪质量和顺滑度明显变差。
+
+`uprearcup` 的正式判据只要求杯子最终竖直且 `z > 0.42`，不需要矮桌。
+现在 Task 04 使用与前三项相同的：
+
+```text
+robot_drop_m = 0.0
+table_top_m = 1.114
+layout_forward_m = 0.38
+```
+
+只保留 `layout_table_min_x_m=0.08`，让更长的侧放杯体有桌面支撑。
+机器人高度、手臂工作高度、腕部工作带、映射、增益与前三项一致。
+
+验证：
+
+```powershell
+E:\python3.11.7\python.exe -m unittest `
+  tests.test_task_audit.SceneLayerTests.test_camera_uprearcup_has_rolling_resistance -v
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+```
+
+结果：
+
+```text
+targeted uprearcup scene test: 1 test / OK
+tests.test_task_audit: 105 tests / OK
+py_compile: OK
+git diff --check: OK
+```
+
+摄像头现场复测在下一次 Task 04 trial 中记录。

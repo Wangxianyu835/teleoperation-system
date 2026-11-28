@@ -195,12 +195,16 @@ SCENE_RIGID_PAIRS = {
 #: 0.42 m），这样判据的原意不变。``rotatehearth`` / ``breadtoaster`` 不在这里 ——
 #: 它们要求把旋钮/按钮按到桌面以下（按进台面里），降机器人也救不了。
 SCENE_MODE = {}
-#: Per-task camera workspaces that need a lower table plus a matching robot drop.
+#: Per-task camera workspaces.  Height and robot drop stay equal to the shared
+#: cube workspace; a task may only extend its support surface when needed.
+#: ``uprearcup`` previously used a 0.89 m table and a 3 cm robot drop, which
+#: forced a 222-degree shoulder excursion versus 72-88 degrees for the cubes.
+#: Its task criterion only requires the cup to finish upright above z=0.42.
 CAMERA_WORKSPACE_PROFILES = {
     "uprearcup": {
-        "robot_drop_m": 0.03,
-        "table_top_m": 0.89,
-        "layout_forward_m": 0.20,
+        "robot_drop_m": 0.0,
+        "table_top_m": 1.114,
+        "layout_forward_m": 0.38,
         "layout_table_min_x_m": 0.08,
     },
 }

@@ -712,6 +712,35 @@ hand_frame_error_deg median = 0.47
 `[0.353, -0.258, 0.930] m`，没有完成任务判据。`.done` 标记如实记录
 `status=failed`。
 
+### 8.10 Task 04 恢复到共享摄像头工作高度
+
+Task 04 的手臂控制质量明显低于前三项。正式报告对比：
+
+```text
+任务              腕任务误差 p90   前臂方向误差 p90   肩部行程
+pushcube          22.28 mm          9.11 deg           71.54 deg
+pickcube          23.28 mm          5.78 deg           82.19 deg
+pickplacecube     21.20 mm          4.54 deg           88.31 deg
+uprearcup         72.22 mm         20.50 deg          222.12 deg
+```
+
+旧 Task 04 专用工作区把机器人下降 `3 cm`，桌面设为 `0.89 m`，杯子
+预抓取约在 `0.93 m`。操作者需要把手腕压低约 `20 cm`，机械臂进入明显
+更大的肩部行程。任务正式判据只要求杯子最终竖直且 `z > 0.42`，因此没有
+必要使用矮工作区。
+
+现在 Task 04 与前三项共享机器人高度和桌面高度：
+
+```text
+robot_drop_m = 0.0
+table_top_m = 1.114
+layout_forward_m = 0.38
+```
+
+仅桌面沿 x 向机器人方向延长到 `0.08 m`，保证侧放杯体有支撑。完整
+`tests.test_task_audit` 105/105 通过；现场控制质量需由下一次 trial
+报告验证。
+
 额外做了严格水平目标测试：
 
 ```text
