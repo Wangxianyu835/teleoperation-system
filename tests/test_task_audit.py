@@ -460,6 +460,10 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertGreater(
             EVAL.cup_grasp_anchor_priority("R_index_distal"),
             EVAL.cup_grasp_anchor_priority("R_index_proximal"))
+        self.assertEqual(
+            EVAL.CUP_WELD_RELEASE_CONFIRM_STEPS,
+            EVAL.weld_release_confirm_steps("cup", 1))
+        self.assertEqual(1, EVAL.weld_release_confirm_steps("ball", 1))
 
     def test_explicit_fist_never_freezes_at_a_partial_contact_pose(self):
         policy = object.__new__(EVAL.CameraPolicy)

@@ -154,6 +154,7 @@ DEFAULT_TASKS = ("pushcube", "pickcube", "pickplacecube", "uprearcup", "balltras
 CUBE_GRASP_TASKS = frozenset(("pushcube", "pickcube", "pickplacecube"))
 CONTACT_WELD_OBJECTS = frozenset(("ball", "cube", "cup"))
 WELD_TASKS_WITHOUT_CONTACT_GRIP = CUBE_GRASP_TASKS | {"uprearcup"}
+CUP_WELD_RELEASE_CONFIRM_STEPS = 12
 #: 判据在 reset 时就成立（阈值 <= 物体半宽），成功率只能是 100%，不能计入。
 #: The originally listed liftmug / opendrawer / openmicrowave cases were fixed
 #: by using seated-pose thresholds and non-overlapping closed geometry.
@@ -502,6 +503,13 @@ def cup_grasp_anchor_priority(link_name) -> int:
     if "hand_base" in lower or "hand_palm" in lower:
         return 7
     return ball_grasp_anchor_priority(link_name)
+
+
+def weld_release_confirm_steps(object_key, configured_steps) -> int:
+    """Require a brief sustained-open window before releasing a cup weld."""
+    configured = max(1, int(configured_steps))
+    return (max(configured, CUP_WELD_RELEASE_CONFIRM_STEPS)
+            if str(object_key) == "cup" else configured)
 
 
 def ball_tip_collision_link(link_name) -> bool:
@@ -4896,7 +4904,9 @@ class CameraPolicy:
                     "grasp_release_requested", False))
             if open_hand:
                 self.grasp_open_steps += 1
-                if self.grasp_open_steps >= self.grasp_release_confirm_steps:
+                release_steps = weld_release_confirm_steps(
+                    self.grasped_object, self.grasp_release_confirm_steps)
+                if self.grasp_open_steps >= release_steps:
                     released_key = self.grasped_object
                     p.removeConstraint(self.grasp_constraint,
                                        physicsClientId=env.client)
