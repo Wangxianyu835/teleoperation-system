@@ -3182,6 +3182,88 @@ grasp attached: ball -> R_index_intermediate (hand gap 54 mm)
 现场窗口由测试主动停止，未生成完整 trial JSON，因此本条仍不计
 `balltrashcan` 任务成功，只证明抓取/焊接阶段通过。
 
+### 2026-11-28 焊接后保持三指夹形与降低手部延迟
+
+修改前检查点：
+`checkpoint-20261128-1620-grasp-shape-latency`，提交 `7ba70fd`。
+
+#### v100 日志根因
+
+v100 中焊接前拇指已经进入对掌位置：
+
+```text
+frame 300: actual thumb_yaw = 1.24861 rad
+frame 302: actual thumb_yaw = 1.20818 rad, grasp_constraint_active = true
+```
+
+但焊接后的下一帧，任务层因为已有固定约束而停止球接触伺服；手部 Dex
+目标随即把拇指 yaw 拉回：
+
+```text
+frame 303: native thumb_yaw target = 0.519468
+frame 303: actual thumb_yaw        = 0.367020
+frame 377: native thumb_yaw target = 0.283000
+```
+
+因此球虽然被固定约束带到空中，三指夹形却已经散开，不再夹在球的中间。
+这不是球没有焊住，而是焊接后没有保持经过接触验证的拇指对掌目标。
+
+#### 延迟数据
+
+v100 的 Dex 求解耗时：
+
+```text
+solve_ms p50 = 5.491
+solve_ms p95 = 8.570
+```
+
+求解器不是主要延迟。延迟主要来自手部手势确认和两层低通：
+
+```text
+PinchSignalStabilizer confirm_frames = 3
+高强度 fist 连续确认 = 2 帧
+Dex hand_smoothing = 0.25
+```
+
+#### 修改
+
+1. 球约束激活后，持续复用焊接前已验证的 `_ball_finger_servo`
+   关节目标，直到检测到明确张手释放；
+2. 拇指继续保持在 `BALL_THUMB_OPPOSITION_YAW = 1.25 rad`、
+   `BALL_THUMB_OPPOSITION_PITCH = 0.40 rad` 的夹形附近；
+3. 手指目标仍来自操作者 Dex 映射，但在焊接保持阶段不再被原始 fist
+   目标覆盖；
+4. pinch 确认从 3 个相机帧降为 1 帧；
+5. 强度 `>=0.75` 的 fist 第一帧即可进入闭合判断；
+6. Dex `hand_smoothing` 默认从 `0.25` 调整为 `0.50`，降低闭环响应延迟；
+7. 约束保持参照 MuJoCo `equality/weld` 在 site 上建立固定关系的做法：
+
+```text
+https://github.com/google-deepmind/mujoco/blob/main/test/engine/testdata/equality_site.xml
+```
+
+本项目在 PyBullet 中的对应实现是：把同一真实接触点换算到手指 link
+和球局部坐标，再用 `JOINT_FIXED` 建立 weld。
+
+#### 测试
+
+```text
+CameraHandPolicyTests: Ran 56 tests / OK
+tests.test_task_audit: Ran 94 tests / OK
+```
+
+新增用例
+`test_attached_ball_preserves_the_validated_three_finger_shape`：
+约束激活后把 `policy.action` 改成偏低的新手部目标，下一物理步必须恢复
+焊接前的拇指 `1.25`、食指 `1.45`、中指 `1.60` 闭合目标。
+
+#### v101 边界
+
+v101 已用新参数启动，但摄像头连续 `610` 帧均为 `hands L=0 R=0`，
+标定停在 `cal=right=0/30`。因此 v101 没有有效手部输入，不用于判断
+响应速度或夹形保持；本条只确认代码、单元测试和静态遥测字段已就绪，
+现场验收仍待下一次有人完整入镜。
+
 ### 2026-11-28 手臂流畅度：移除任务层腕位冻结
 
 #### 与 `run_arm_quickcheck.py` 的差异

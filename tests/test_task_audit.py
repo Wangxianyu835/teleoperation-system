@@ -446,6 +446,29 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(policy.contact_grip_active)
         self.assertEqual({}, policy.contact_grip_targets)
 
+    def test_attached_ball_preserves_the_validated_three_finger_shape(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.last_pinch = {"finger": "fist", "strength": 1.0}
+        policy.last_hand = {"valid": True}
+        policy.grasp_constraint = 99
+        policy._ball_finger_servo = {
+            "thumb": {"targets": {"R_thumb_proximal_yaw_joint": 1.25}},
+            "index": {"targets": {"R_index_proximal_joint": 1.45}},
+            "middle": {"targets": {"R_middle_proximal_joint": 1.60}},
+        }
+        policy.names = {
+            "R_thumb_proximal_yaw_joint": 0,
+            "R_index_proximal_joint": 1,
+            "R_middle_proximal_joint": 2,
+        }
+        policy.action = np.array([0.30, 0.40, 0.50], dtype=np.float64)
+        env = SimpleNamespace(
+            task_name="balltrashcan", task=SimpleNamespace(objects={"ball": 7}))
+
+        policy._update_contact_grip(env)
+
+        np.testing.assert_allclose(policy.action, [1.25, 1.45, 1.60])
+
     def test_five_finger_ball_grasp_keeps_closing_after_sidewall_touch(self):
         from types import SimpleNamespace
 

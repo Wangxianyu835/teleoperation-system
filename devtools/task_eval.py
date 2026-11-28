@@ -2421,7 +2421,7 @@ class CameraPolicy:
                  arm_map: str = "posture", hand_model=None, pose_model=None,
                  preview: bool = False, hand_enabled: bool = True,
                  hand_backend: str = "dex", hand_checkpoint=None,
-                 hand_smoothing: float = 0.25, hand_limit_mode: str = "clamp",
+                 hand_smoothing: float = 0.50, hand_limit_mode: str = "clamp",
                  pinch_correction: bool = True,
                  hand_device: str = "cpu", table_clearance_m: float = 0.06,
                  table_guard: bool = False,
@@ -2715,7 +2715,7 @@ class CameraPolicy:
         self.hand_backend_note = "hand mapping disabled"
         self._pinch_signal = pinch_signal_details
         self._pinch_stabilizer = PinchSignalStabilizer(
-            hold_frames=8, decay=0.85, confirm_frames=3)
+            hold_frames=8, decay=0.85, confirm_frames=1)
         self.hand_valid_frames = 0
         self.hand_invalid_frames = 0
         self.hand_clipped = 0
@@ -3024,7 +3024,8 @@ class CameraPolicy:
         if raw_pinch[0] == "fist":
             self._raw_fist_streak = int(getattr(
                 self, "_raw_fist_streak", 0)) + 1
-            required = 2 if float(raw_pinch[1]) >= 0.85 else 4
+            required = (1 if float(raw_pinch[1]) >= 0.75
+                        else 2 if float(raw_pinch[1]) >= 0.60 else 4)
             if self._raw_fist_streak < required:
                 suppressed_fist = True
         else:
@@ -3995,6 +3996,21 @@ class CameraPolicy:
             self._ball_finger_commands = {}
             self._ball_finger_servo_frame = -1
             return
+        if getattr(self, "grasp_constraint", None) is not None:
+            if str(getattr(env, "task_name", "")).startswith("ball"):
+                # The pre-weld contact servo is the only source that has all
+                # three fingertips in the validated opposition shape.  The
+                # raw Dex fist can re-open the thumb immediately after the
+                # weld; preserve the verified targets until explicit release.
+                action = np.array(self.action, dtype=np.float64, copy=True)
+                for state in getattr(
+                        self, "_ball_finger_servo", {}).values():
+                    for name, value in state.get("targets", {}).items():
+                        slot = self.names.get(name)
+                        if slot is not None and slot < action.size:
+                            action[slot] = float(value)
+                self.action = action
+            return
         if str(getattr(env, "task_name", "")).startswith("ball"):
             self._ball_force_closure = False
             self._ball_slip_ratio = None
@@ -4118,7 +4134,7 @@ class CameraPolicy:
                 self.action = action
                 return
 
-        if not pinching or getattr(self, "grasp_constraint", None) is not None:
+        if not pinching:
             return
         key = ("ball" if ball_three_finger else
                (getattr(self, "grasp_feedback", None) or {}).get("object"))
@@ -6223,7 +6239,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "auto/geometric/checkpoint 保留为旧方法 A/B）")
     parser.add_argument("--hand-checkpoint", default=None,
                         help="训练好的手部 palm-local checkpoint（auto 缺失时回退 geometric）")
-    parser.add_argument("--hand-smoothing", type=float, default=0.25,
+    parser.add_argument("--hand-smoothing", type=float, default=0.50,
                         help="手部 18D 输出平滑系数 0..<1（default 0.25）")
     parser.add_argument("--hand-limit-mode", choices=("clamp", "rescale"),
                         default="clamp",
