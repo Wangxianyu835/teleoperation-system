@@ -3776,6 +3776,22 @@ Task 2 before Task 1 -> rejected
 tests.test_task_audit: Ran 102 tests / OK
 ```
 
+### 2026-11-28 pushcube 目标位置内移
+
+修改前检查点：
+`checkpoint-20261128-2345-pushcube-target`，提交 `6fb70de`。
+
+旧摄像头场景 target 约为 `[0.378, 0.101, 1.124]`，离桌面近沿只有约
+`8.8 cm`，且横向偏离机器人中线。新增
+`TaskScene._place_pushcube_target_camera()`：
+
+- target 相对 cube 前移 `+0.05 m`；
+- 相对桌面 AABB 近沿保留至少 `0.14 m`；
+- y 调整到机器人中线附近 `0.03 m`；
+- 保持 target 原有 z 和所有正式成功判据不变。
+
+场景测试得到 `target=[0.423, 0.03, ...]`，近沿余量 `0.340 m`。
+
 #### 两指提前冻结修复
 
 现场 `pushcube` 控制台反复出现：

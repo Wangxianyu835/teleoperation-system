@@ -2028,6 +2028,46 @@ class TaskScene:
               % [round(float(value), 3) for value in target], flush=True)
         return details
 
+    def _place_pushcube_target_camera(self) -> dict:
+        """Keep the goal away from the near table edge and on the body centreline."""
+        cube = self.task.objects.get("cube")
+        target = self.task.objects.get("target")
+        table = self.task.objects.get(TABLE_KEY)
+        if cube is None or target is None:
+            return {}
+        cube_pos, _ = body_pose(self.client, cube)
+        target_pos, target_orn = body_pose(self.client, target)
+        desired_x = float(cube_pos[0]) + 0.05
+        desired_y = 0.03
+        low = high = None
+        if table is not None:
+            low, high = aabb(self.client, table)
+            desired_x = max(desired_x, float(low[0]) + 0.14)
+            desired_x = min(desired_x, float(high[0]) - 0.14)
+            desired_y = min(
+                max(desired_y, float(low[1]) + 0.14),
+                float(high[1]) - 0.14,
+            )
+        new_position = [desired_x, desired_y, float(target_pos[2])]
+        p.resetBasePositionAndOrientation(
+            target, new_position, [float(value) for value in target_orn],
+            physicsClientId=self.client)
+        details = {
+            "target_center_m": new_position,
+            "near_edge_clearance_m": (
+                None if low is None
+                else round(float(new_position[0] - low[0]), 4)),
+            "centerline_error_m": round(abs(float(new_position[1])), 4),
+            "cube_target_distance_m": round(float(np.linalg.norm(
+                np.asarray(new_position[:2], dtype=np.float64)
+                - np.asarray(cube_pos[:2], dtype=np.float64))), 4),
+        }
+        self.report["camera_pushcube_target"] = details
+        print("[scene] camera pushcube target %s (edge clearance %.3f m)"
+              % ([round(float(value), 3) for value in new_position],
+                 details["near_edge_clearance_m"] or 0.0), flush=True)
+        return details
+
 
     def _pull_into_ik_workspace(self, tolerance_mm: float = 15.0,
                                 max_shift_m: float = 0.30, rounds: int = 3,
@@ -2208,7 +2248,8 @@ class TaskScene:
                 camera_cube_pre_grasp: bool = False,
                 camera_cup_stability: bool = False,
                 camera_balltrashcan_setup: bool = False,
-                ik_comfort_fraction: float = 0.80) -> dict:
+                ik_comfort_fraction: float = 0.80,
+                camera_pushcube_target: bool = False) -> dict:
 
 
         # SCENE_OPS 用的是**作者写的绝对坐标**（0.555 = 柜面 0.55 + 半厚 0.015），
@@ -2242,6 +2283,8 @@ class TaskScene:
                 side=side, comfort_fraction=float(ik_comfort_fraction),
                 group_touch=(0.0 if (camera_pickplace_spacing
                                      or camera_cube_pre_grasp) else 0.08))
+        if camera_pushcube_target:
+            self._place_pushcube_target_camera()
         self._cover_objects_with_table()
         self._bind_rigid_parts()
 
@@ -6151,6 +6194,9 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                              camera_balltrashcan_setup=(
                                                  policy == "camera"
                                                  and task_name == "balltrashcan"),
+                                             camera_pushcube_target=(
+                                                 policy == "camera"
+                                                 and task_name == "pushcube"),
                                              ik_comfort_fraction=(
                                                  0.98 if policy == "camera"
                                                  and task_name == "pickplacecube"

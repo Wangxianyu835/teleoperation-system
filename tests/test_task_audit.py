@@ -2016,15 +2016,17 @@ class SceneLayerTests(unittest.TestCase):
         if cls.client >= 0:
             p.disconnect(cls.client)
 
-    def _prepare(self, name, steps=240):
-        from teleoperation.simulation.tasks import get_task
+    def _prepare(self, name, steps=240, **prepare_options):
+        from teleoperation.simulation.tasks import (
+            get_task, register_builtin_tasks)
+        register_builtin_tasks()
         AUDIT.fresh(self.client)
         task = get_task(name)(self.client)
         task.reset()
         scene = EVAL.TaskScene(self.client, task, robot="h1_2",
                                shoulder=self.arm["shoulder_m"],
                                reach=self.arm["reach_m"], name=name)
-        return task, scene.prepare(steps)
+        return task, scene.prepare(steps, **prepare_options)
 
     def test_pushcube_becomes_stable_and_reachable(self):
         task, report = self._prepare("pushcube")
@@ -2032,6 +2034,17 @@ class SceneLayerTests(unittest.TestCase):
             self.assertTrue(report["settle"]["stable"], report["settle"])
             self.assertFalse(report["criteria_at_reset"])
             self.assertEqual(report["in_reach"]["total"], report["in_reach"]["inside"])
+        finally:
+            task._clear_objects()
+
+    def test_camera_pushcube_target_moves_inward_from_the_near_edge(self):
+        task, report = self._prepare(
+            "pushcube", camera_pushcube_target=True)
+        try:
+            details = report["camera_pushcube_target"]
+            self.assertGreaterEqual(details["near_edge_clearance_m"], 0.139)
+            self.assertLessEqual(details["centerline_error_m"], 0.031)
+            self.assertGreater(details["cube_target_distance_m"], 0.05)
         finally:
             task._clear_objects()
 
