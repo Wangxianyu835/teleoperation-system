@@ -1984,6 +1984,12 @@ class SceneRegistryTests(unittest.TestCase):
             {"ballbimanual", "potbimanual", "pottray", "plateoven"},
             {entry["task"] for entry in entries
              if entry["side"] == "both"})
+        entries_dir = path.parent / "task_entries"
+        py_wrappers = sorted(entries_dir.glob("task_*.py"))
+        self.assertEqual(30, len(py_wrappers))
+        self.assertEqual(
+            {f"task_{entry['id']:02d}_{entry['task']}.py" for entry in entries},
+            {wrapper.name for wrapper in py_wrappers})
 
     def test_shift_oracle_only_moves_absolute_z(self):
         ops = EVAL.shift_oracle([("set_z", "cube", 0.66),

@@ -1,8 +1,11 @@
 # 30 个摄像头任务入口
 
-任务必须按编号顺序完成。直接双击 `run_NN_<task>.cmd` 即可；入口会统一设置
-Python/Pinocchio 环境、打开摄像头预览和 PyBullet 窗口，并始终开启鼠标
-picking。
+任务必须按编号顺序完成。在 PyCharm 中打开 `task_NN_<task>.py`，点击绿色
+运行按钮或右键 `Run` 即可；入口会统一设置 Python/Pinocchio 环境、打开
+摄像头预览和 PyBullet 窗口，并始终开启鼠标 picking。
+
+同目录的 `run_NN_<task>.cmd` 用于 Windows 资源管理器双击，功能与 Python
+入口相同。
 
 每个任务完成后，终端会显示 `success` 或 `failed`。只要生成了完整 trial
 报告，该任务就算“已执行”，下一个入口才允许启动。运行失败时也可以修正后
@@ -59,6 +62,12 @@ F:\simulation_platform\outputs\paper_eval\camera30_20261128\
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `
   -File F:\simulation_platform\devtools\run_camera_task.ps1 -TaskNumber 1
+```
+
+PyCharm 对应入口：
+
+```text
+devtools/task_entries/task_01_pushcube.py
 ```
 
 `-Force` 只用于调试时跳过“前面任务已完成”的检查。正式 30 任务采集不要使用。

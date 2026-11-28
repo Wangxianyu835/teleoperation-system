@@ -1,0 +1,165 @@
+"""Run one numbered camera task with shared environment and ordering checks."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEVTOOLS = ROOT / "devtools"
+MANIFEST_PATH = DEVTOOLS / "camera30_manifest.json"
+OUT_ROOT = ROOT / "outputs" / "paper_eval" / "camera30_20261128"
+STATE_DIR = OUT_ROOT / "_state"
+SNAPSHOT_DIR = OUT_ROOT / "snapshots"
+
+
+def _entry(number: int) -> dict:
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    for entry in manifest["tasks"]:
+        if int(entry["id"]) == int(number):
+            return entry
+    raise ValueError(f"Task {number} is missing from {MANIFEST_PATH}")
+
+
+def _marker(entry: dict) -> Path:
+    return STATE_DIR / f"task_{int(entry['id']):02d}_{entry['task']}.done"
+
+
+def _worker_python() -> str:
+    candidate = Path(r"E:\cache\envs\teleop-pin\python.exe")
+    return str(candidate if candidate.exists() else Path(sys.executable))
+
+
+def _environment() -> dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join((
+        str(ROOT / "src"),
+        str(ROOT / "lib"),
+        r"E:\cache\teleop-pin-path",
+        r"E:\python3.11.7\Lib\site-packages",
+    ))
+    env["PYTHONUTF8"] = "1"
+    env["PATH"] = (
+        r"E:\cache\envs\teleop-pin;"
+        r"E:\cache\envs\teleop-pin\Library\bin;"
+        + env.get("PATH", "")
+    )
+    for key, path in {
+        "PIP_CACHE_DIR": r"E:\cache\pip",
+        "MPLCONFIGDIR": r"E:\cache\matplotlib",
+        "HF_HOME": r"E:\cache\huggingface",
+        "TORCH_HOME": r"E:\cache\torch",
+        "XDG_CACHE_HOME": r"E:\cache\xdg",
+        "TEMP": r"E:\cache\tmp",
+        "TMP": r"E:\cache\tmp",
+    }.items():
+        env[key] = path
+    return env
+
+
+def _run(number: int, force: bool = False) -> int:
+    entry = _entry(number)
+    OUT_ROOT.mkdir(parents=True, exist_ok=True)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+
+    if not force:
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        for previous in manifest["tasks"]:
+            if int(previous["id"]) >= int(entry["id"]):
+                continue
+            marker = _marker(previous)
+            if not marker.exists():
+                raise RuntimeError(
+                    f"Task {previous['id']} ({previous['task']}) must be "
+                    f"completed first. Missing: {marker}"
+                )
+
+    report = OUT_ROOT / (
+        f"vision_{int(entry['id']):02d}_{entry['task']}.json")
+    telemetry = OUT_ROOT / (
+        f"telemetry_{int(entry['id']):02d}_{entry['task']}.jsonl")
+    command = [
+        _worker_python(),
+        str(DEVTOOLS / "task_eval.py"),
+        "--task", entry["task"],
+        "--robot", "h1_2",
+        "--policy", "camera",
+        "--side", entry["side"],
+        "--trials", "1",
+        "--camera-backend", "dshow",
+        "--camera-hand-force", "600",
+        "--hand-smoothing", "0.50",
+        "--camera-grasp-assist", "on",
+        "--max-sim-s", "45",
+        "--max-wall-s", "120",
+        "--allow-gui-mouse-picking",
+        "--render",
+        "--preview",
+        "--snapshot-dir", str(SNAPSHOT_DIR),
+        "--camera-telemetry", str(telemetry),
+        "--json", str(report),
+    ]
+
+    lock_path = STATE_DIR / "camera30.lock"
+    lock = lock_path.open("x", encoding="utf-8")
+    try:
+        lock.write(f"pid={os.getpid()} task={entry['id']}\n")
+        lock.flush()
+        print(
+            f"=== TASK {int(entry['id']):02d}/30: {entry['task']} | "
+            f"side={entry['side']} | strategy={entry['strategy']} ===",
+            flush=True,
+        )
+        print(f"report: {report}", flush=True)
+        print(f"telemetry: {telemetry}", flush=True)
+        completed = subprocess.run(
+            command, cwd=ROOT, env=_environment(), check=False)
+        if completed.returncode != 0 or not report.exists():
+            raise RuntimeError(
+                "Task did not produce a complete report "
+                f"(exit={completed.returncode})")
+        payload = json.loads(report.read_text(encoding="utf-8"))
+        summary = payload["reports"][0]["summary"]
+        status = "success" if summary["successes"] > 0 else "failed"
+        marker = _marker(entry)
+        marker.write_text(
+            f"{datetime.now():%Y-%m-%d %H:%M:%S}\n"
+            f"status={status}\nreport={report}\n",
+            encoding="utf-8",
+        )
+        print(f"=== TASK {int(entry['id']):02d} COMPLETE: {status} ===",
+              flush=True)
+        return 0
+    finally:
+        lock.close()
+        try:
+            lock_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Run one ordered camera evaluation task")
+    parser.add_argument("--task-number", type=int, required=True,
+                        choices=range(1, 31))
+    parser.add_argument(
+        "--force", action="store_true",
+        help="debug only: ignore completed previous-task markers")
+    args = parser.parse_args(argv)
+    try:
+        return _run(args.task_number, force=args.force)
+    except (FileExistsError, RuntimeError, ValueError) as error:
+        print(f"[ERROR] {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
