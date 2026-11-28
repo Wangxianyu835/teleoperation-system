@@ -666,6 +666,30 @@ worst-axis error = 0.14 deg
 表示掌心平面基本水平。重定向和 IK 在这一帧是正确的。该次 trial 仍因窗口
 提前关闭而不计成功。
 
+### 8.9 场景结算导致手掌安装矩阵漂移（2026-11-28）
+
+Task 01/02/03 成功后，Task 04 在“控制代码相同”的情况下仍出现掌面轴向
+不同。复现时分别让 H1-2 执行 `pushcube` 与 `uprearcup` 的完整场景准备，
+两者机器人基座姿态都是单位四元数，但
+`PyBulletArmIK.hand_frame_local["right"]` 不同。
+
+根因：`hand_frame_local` 原先在构造 IK 时由当前手指连杆位置计算。
+`TaskScene.prepare()` 会先跑 600 个 settle 物理步；不同场景在创建 IK 前
+留下的手指弯曲不同，因此手掌三轴被场景姿态污染。
+
+当前构造逻辑先读取该手模型的 `q_reference` 标准张手姿态，仅在测量期间
+设置手指关节，测完立即恢复原位置和速度。这样：
+
+- 同一机器人在所有任务中共享同一个手掌安装矩阵；
+- 场景 settle 只影响物体和手臂位置，不再改变腕部朝向口径；
+- 运行中的 Dex 手指目标和接触控制完全不变。
+
+复验 `pushcube` / `uprearcup` 两个完整场景准备后的安装矩阵，
+最大元素差为 `2.7049e-07`。新增回归
+`test_palm_mount_is_independent_of_the_task_specific_finger_pose`；
+完整 `tests.test_arm_ik_multi_robot` 62/62、`tests.test_task_audit`
+105/105 通过。
+
 额外做了严格水平目标测试：
 
 ```text

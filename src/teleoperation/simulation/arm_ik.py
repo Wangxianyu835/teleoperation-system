@@ -59,6 +59,7 @@ from teleoperation.simulation.hand_mount import (
     measure_hand_frame,
     robot_hand_link_indices,
 )
+from teleoperation.robots.hand_spec import load_hand_spec
 from teleoperation.retargeting.arm.wrist_targets import rotation_matrix_to_quaternion
 
 PHYSICS_DT = 1.0 / 240.0
@@ -460,8 +461,8 @@ class PyBulletArmIK:
                 p.getMatrixFromQuaternion(self.neutral_orientation[side]),
                 dtype=np.float64).reshape(3, 3)
             links = robot_hand_link_indices(self.body, side, self.cid)
-            self.hand_frame_local[side] = measure_hand_frame(
-                self.body, state[4], state[5], self.cid, link_indices=links)
+            self.hand_frame_local[side] = self._measure_reference_hand_frame(
+                side, state[4], state[5], links)
             self.hand_mount[side] = ee_rotation.T @ hand_rotation
         #: Position of each movable joint inside a PyBullet IK solution vector.
         self.position_of = {index: position
@@ -530,6 +531,38 @@ class PyBulletArmIK:
         return np.asarray(
             self.p.getMatrixFromQuaternion(orientation),
             dtype=np.float64).reshape(3, 3)
+
+    def _measure_reference_hand_frame(self, side: str, base_position,
+                                      base_orientation, link_indices):
+        """Measure palm axes in the canonical open pose, then restore joints.
+
+        ``measure_hand_frame`` derives axes from current finger-link positions.
+        Task-scene settling happens before this adapter is built and can leave
+        different finger flexion per task, which changes the measured palm
+        mount even though the robot and mapping code are identical.  Measure
+        the target hand at its canonical ``q_reference`` instead.
+        """
+        spec = load_hand_spec(self.robot_type, side)
+        reference = spec.expand(spec.q_reference)
+        saved = {}
+        for name, value in reference.items():
+            index = self.index_of.get(name)
+            if index is None:
+                continue
+            state = self.p.getJointState(
+                self.body, index, physicsClientId=self.cid)
+            saved[index] = (float(state[0]), float(state[1]))
+            self.p.resetJointState(
+                self.body, index, float(value), physicsClientId=self.cid)
+        try:
+            return measure_hand_frame(
+                self.body, base_position, base_orientation, self.cid,
+                link_indices=link_indices)
+        finally:
+            for index, (position, velocity) in saved.items():
+                self.p.resetJointState(
+                    self.body, index, position, velocity,
+                    physicsClientId=self.cid)
 
     def hand_geometry_base(self, side: str):
         """Current native-hand geometric frame, expressed in the robot base frame."""

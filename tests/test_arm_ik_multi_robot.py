@@ -1330,6 +1330,43 @@ class HandBaseOrientationTests(unittest.TestCase):
                 with self.subTest(robot=robot, side=side):
                     self.assertLess(error, 0.1)
 
+    def test_palm_mount_is_independent_of_the_task_specific_finger_pose(self):
+        """Scene settling must not change the measured operator-to-palm axes."""
+        import pybullet as p
+        from teleoperation.simulation.arm_ik import PyBulletArmIK
+        from teleoperation.robots.hand_spec import load_hand_spec
+
+        adapter = self.driver.ik["h1_2"]
+        baseline = adapter.hand_frame_local["right"].copy()
+        spec = load_hand_spec("h1_2", "right")
+        values = spec.q_reference.copy()
+        span = spec.bounds[:, 1] - spec.bounds[:, 0]
+        values += 0.45 * span
+        joints = spec.expand(values)
+        saved = {}
+        try:
+            for name, value in joints.items():
+                index = adapter.index_of.get(name)
+                if index is None:
+                    continue
+                state = p.getJointState(
+                    adapter.body, index, physicsClientId=adapter.cid)
+                saved[index] = (float(state[0]), float(state[1]))
+                p.resetJointState(
+                    adapter.body, index, float(value),
+                    physicsClientId=adapter.cid)
+            rebuilt = PyBulletArmIK(
+                adapter.body, adapter.cid, robot_type="h1_2",
+                sides=("right",), rest_poses="current", ik_mode="pose",
+                orientation_scope="wrist", ik_solver="paper")
+            np.testing.assert_allclose(
+                rebuilt.hand_frame_local["right"], baseline, atol=1e-6)
+        finally:
+            for index, (position, velocity) in saved.items():
+                p.resetJointState(
+                    adapter.body, index, position, velocity,
+                    physicsClientId=adapter.cid)
+
     def test_the_hand_follows_the_forearm_direction(self):
         """Straight raised arm: native finger direction must follow the forearm."""
         for robot, adapter in self.driver.ik.items():

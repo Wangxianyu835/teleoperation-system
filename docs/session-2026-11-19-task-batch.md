@@ -4051,3 +4051,58 @@ outputs/paper_eval/camera30_20261128/telemetry_04_uprearcup_right.jsonl
 另一个容易被误判的事实：Task 04 统一入口为 `side=right`，只驱动机器人
 右手。机器人左手仍在加载姿态，掌面竖直且不会响应操作者。现场应确认观察
 的是机器人右手，而不是静止的左手。
+
+### 2026-11-28 场景结算改变掌面安装矩阵
+
+修改前检查点：
+`checkpoint-20261128-hand-frame-reference-pose`。
+
+用户指出 Task 04 与前三项使用相同控制代码时，手腕朝向仍不同。逐任务比较
+场景准备后的机器人数据后发现，两者基座位置和姿态完全相同：
+
+```text
+pushcube  base_orn = [0, 0, 0, 1]
+uprearcup base_orn = [0, 0, 0, 1]
+```
+
+但 `PyBulletArmIK.hand_frame_local["right"]` 明显不同。根因不是
+`RealtimeArmBridge`、`AxisMap` 或 IK：`measure_hand_frame()` 用当前手指
+连杆位置现算掌面三轴；TaskScene 在创建 IK 前执行 600 步 settle，不同任务
+留下了不同手指弯曲姿态，于是同一机器人得到不同的掌面安装矩阵。
+
+修改 `PyBulletArmIK` 的构造：
+
+- 读取目标手的 `load_hand_spec().q_reference` 标准张手姿态；
+- 临时把该手关节设为参考姿态；
+- 在该姿态测量 `hand_frame_local`；
+- 立即恢复所有手指关节的位置和速度；
+- 运行时的 IK、Dex 手部目标、`AxisMap` 和 `hand_roll_deg=180` 不变。
+
+场景级量化：
+
+```text
+修复前 pushcube/uprearcup 掌面矩阵差异：明显不同
+修复后最大元素差：2.7049e-07
+```
+
+回归：
+
+```powershell
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib"
+E:\python3.11.7\python.exe -m unittest `
+  tests.test_arm_ik_multi_robot.HandBaseOrientationTests.test_palm_mount_is_independent_of_the_task_specific_finger_pose -v
+E:\python3.11.7\python.exe -m unittest tests.test_arm_ik_multi_robot -v
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+```
+
+结果：
+
+```text
+targeted palm-mount regression: 1 test / OK
+tests.test_arm_ik_multi_robot: 62 tests / OK
+tests.test_task_audit: 105 tests / OK
+py_compile: OK
+git diff --check: OK
+```
+
+摄像头现场复测仍是下一步；本节只证明任务场景不再改变手掌安装坐标。
