@@ -4456,6 +4456,44 @@ git diff --check: OK
 摄像头现场仍需验证：手指接触不得进入可见圆柱、手型焊接后不得抖动、
 转腕时圆柱轴应从水平 Y 转向竖直 Z。
 
+#### 圆柱轴向与焊接保持现场结果
+
+最新 Task 04 trial：
+
+```text
+camera frames = 690
+grasp attach count = 1
+grasp release count = 1
+welded frames = 61
+anchor = R_thumb_intermediate
+release open_hand_streak = 22 camera frames
+```
+
+焊接稳定保持了约 3 秒，期间握拳导致 Dex 多次误报 open 也没有拆焊；
+只有最终持续张手才释放。说明遮挡去抖已生效。
+
+杯子长轴变化：
+
+```text
+焊接初期 long axis ≈ [0.067, 0.642, -0.763]
+转腕后   long axis ≈ [-0.083, 0.959, 0.271]
+目标     long axis ≈ [0, 0, 1]
+```
+
+圆柱轴已经明显从横向转向竖直，但 Z 分量只到 `0.271`，没有达到正式
+竖直判据；该 trial 仍未成功。
+
+手臂控制指标：
+
+```text
+腕任务误差 p90 = 41.31 mm
+上臂方向误差 p90 = 6.41°
+前臂方向误差 p90 = 9.08°
+```
+
+H1-2 指节质量已在所有摄像头任务中统一为 `30 g`；后续手抖问题若仍出现，
+应直接看接触力/帧时遥测，不应再引入 Task 04 专用增益。
+
 #### 跨胸 fallback 现场结果
 
 摄像头试次完整生成报告：
