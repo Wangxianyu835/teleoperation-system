@@ -108,6 +108,8 @@ BALL_CONTACT_SERVO_DECIMATION = 1
 BALL_CONTACT_ENGAGE_HOLD_UPDATES = 8
 BALL_CONTACT_MOTOR_FORCE_N = 6.0
 BALL_RING_MOTOR_FORCE_N = 2.0
+BALL_GRASP_WELD_CONFIRM_STEPS = 6
+BALL_GRASP_ANCHOR_DRIFT_M = 0.006
 BALL_PINKY_MOTOR_FORCE_N = 3.0
 BALL_RING_CURL_FRACTION = 0.25
 BALL_HAND_LINK_MASS_KG = 0.03
@@ -119,7 +121,6 @@ BALL_THUMB_MIN_OPPOSITION_YAW = 1.10
 BALL_THUMB_MIN_OPPOSITION_PITCH = 0.32
 BALL_CAPTURE_ENTRY_TOLERANCE_M = 0.060
 BALL_GRASP_CENTER_TOLERANCE_M = 0.015
-BALL_PROXY_ATTACH_CENTER_TOLERANCE_M = 0.020
 BALL_GRASP_ALIGNMENT_STEP_M = 0.005
 BALL_PREGRASP_ALIGNMENT_DISTANCE_M = 0.250
 BALL_NEAR_WRIST_STEP_M = 0.004
@@ -2467,6 +2468,7 @@ class CameraPolicy:
         self.input_npz = None if input_npz is None else str(input_npz)
         self.telemetry_path = None
         self._telemetry_file = None
+        self._telemetry_error_reported = False
         if telemetry_path:
             base = Path(telemetry_path)
             base.parent.mkdir(parents=True, exist_ok=True)
@@ -2636,6 +2638,9 @@ class CameraPolicy:
         self.grasp_max_attach_gap_m = 0.12
         self.grasp_candidate_steps = 0
         self.grasp_candidate_key = None
+        self.grasp_candidate_anchor_link = None
+        self.grasp_candidate_anchor_world = None
+        self.grasp_candidate_anchor_local = None
         self.grasp_open_steps = 0
         self.grasp_rejected_distance = 0
         self.grasp_feedback = {
@@ -3552,12 +3557,32 @@ class CameraPolicy:
                             "targets", {}).items()}
                     for finger, state in getattr(
                         self, "_ball_finger_servo", {}).items()},
+                "grasp_weld_confirm_steps": (
+                    BALL_GRASP_WELD_CONFIRM_STEPS),
+                "grasp_candidate_steps": int(getattr(
+                    self, "grasp_candidate_steps", 0)),
+                "grasp_candidate_parent_link": getattr(
+                    self, "grasp_candidate_anchor_link", None),
+                "grasp_candidate_anchor_world": (
+                    None if getattr(
+                        self, "grasp_candidate_anchor_world", None) is None
+                    else [round(float(value), 6) for value in
+                          self.grasp_candidate_anchor_world]),
+                "grasp_candidate_anchor_local": (
+                    None if getattr(
+                        self, "grasp_candidate_anchor_local", None) is None
+                    else [round(float(value), 6) for value in
+                          self.grasp_candidate_anchor_local]),
             }
             self._telemetry_file.write(json.dumps(
                 payload, ensure_ascii=False, separators=(",", ":"),
                 default=telemetry_json_default) + "\n")
             self._telemetry_file.flush()
-        except (AttributeError, TypeError, ValueError, p.error):
+        except (AttributeError, TypeError, ValueError, p.error) as error:
+            if not getattr(self, "_telemetry_error_reported", False):
+                print("[camera] telemetry write failed: %s: %s"
+                      % (type(error).__name__, error), flush=True)
+                self._telemetry_error_reported = True
             return
 
     def _read_frame(self, window=_FRAME_UNSET, upper=None, raw=None) -> None:
@@ -4619,6 +4644,18 @@ class CameraPolicy:
         if strength < getattr(self, "grasp_pinch_threshold", 0.35):
             self.grasp_candidate_steps = 0
             self.grasp_candidate_key = None
+            self.grasp_candidate_anchor_link = None
+            self.grasp_candidate_anchor_world = None
+            self.grasp_candidate_anchor_local = None
+            return
+        if not bool((self.last_hand or {}).get("valid")):
+            # A missing camera hand frame must not reuse a stale pinch signal
+            # and weld the object while the operator has stopped closing.
+            self.grasp_candidate_steps = 0
+            self.grasp_candidate_key = None
+            self.grasp_candidate_anchor_link = None
+            self.grasp_candidate_anchor_world = None
+            self.grasp_candidate_anchor_local = None
             return
         candidates = []
         for key, body in env.task.objects.items():
@@ -4637,13 +4674,8 @@ class CameraPolicy:
                 continue
             parent_link = self.grasp_link
             anchor_world = None
+            anchor_local = None
             if key == "ball" and not self.manual_grasp:
-                ball_center_error = getattr(
-                    self, "_ball_alignment_error_m", None)
-                if (ball_center_error is None
-                        or ball_center_error
-                        > BALL_PROXY_ATTACH_CENTER_TOLERANCE_M):
-                    continue
                 contact_links = []
                 link_names = []
                 for contact in contacts:
@@ -4694,32 +4726,59 @@ class CameraPolicy:
                 # proximity proof; measure from the selected finger link.
                 distance = float(np.linalg.norm(
                     np.asarray(parent_state[4], dtype=np.float64) - position))
+                inverse_parent_pos, inverse_parent_orn = p.invertTransform(
+                    parent_state[4], parent_state[5],
+                    physicsClientId=env.client)
+                anchor_local, _ = p.multiplyTransforms(
+                    inverse_parent_pos, inverse_parent_orn,
+                    anchor_world.tolist(), [0, 0, 0, 1],
+                    physicsClientId=env.client)
             if distance > self.grasp_max_attach_gap_m:
                 self.grasp_rejected_distance += 1
                 continue
             candidates.append((
                 distance, key, body, state, parent_link, parent_state,
-                anchor_world))
+                anchor_world, anchor_local))
         if not candidates:
             if self.grasp_candidate_steps > 0:
                 self.grasp_candidate_steps -= 1
                 if self.grasp_candidate_steps == 0:
                     self.grasp_candidate_key = None
+                    self.grasp_candidate_anchor_link = None
+                    self.grasp_candidate_anchor_world = None
+                    self.grasp_candidate_anchor_local = None
             return
         (_distance, key, body, hand_state, parent_link,
-         parent_state, anchor_world) = min(
+         parent_state, anchor_world, anchor_local) = min(
              candidates, key=lambda item: item[0])
-        if key == self.grasp_candidate_key:
+        anchor_changed = False
+        if key == "ball" and not self.manual_grasp:
+            previous_anchor = getattr(
+                self, "grasp_candidate_anchor_local", None)
+            if previous_anchor is not None:
+                anchor_changed = bool(
+                    int(parent_link) != int(getattr(
+                        self, "grasp_candidate_anchor_link", -1))
+                    or float(np.linalg.norm(
+                        np.asarray(anchor_local, dtype=np.float64)
+                        - np.asarray(previous_anchor, dtype=np.float64)))
+                    > BALL_GRASP_ANCHOR_DRIFT_M)
+            self.grasp_candidate_anchor_link = int(parent_link)
+            self.grasp_candidate_anchor_world = np.asarray(
+                anchor_world, dtype=np.float64).copy()
+            self.grasp_candidate_anchor_local = np.asarray(
+                anchor_local, dtype=np.float64).copy()
+        if key == self.grasp_candidate_key and not anchor_changed:
             self.grasp_candidate_steps += 1
         else:
             self.grasp_candidate_key = key
             self.grasp_candidate_steps = 1
         confirm_steps = self.grasp_attach_confirm_steps
         if key == "ball" and not self.manual_grasp:
-            # Attach at the first confirmed pinch.  Waiting longer lets the
-            # physical contact solver fight the closing finger motors and
-            # squeezes the ball out before the proxy weld is created.
-            confirm_steps = min(confirm_steps, 2)
+            # Reject one-frame impacts, then latch the three-finger pinch at
+            # one physical contact point without waiting for a full camera
+            # frame (the contact solver can expel the ball before that).
+            confirm_steps = BALL_GRASP_WELD_CONFIRM_STEPS
         if self.grasp_candidate_steps < confirm_steps:
             return
         obj_pos, obj_orn = p.getBasePositionAndOrientation(
@@ -4786,6 +4845,9 @@ class CameraPolicy:
         self.grasp_attach_count += 1
         self.grasp_candidate_steps = 0
         self.grasp_candidate_key = None
+        self.grasp_candidate_anchor_link = None
+        self.grasp_candidate_anchor_world = None
+        self.grasp_candidate_anchor_local = None
         self.grasp_open_steps = 0
         print("[camera] grasp attached: %s -> %s (hand gap %.0f mm)"
               % (key, self.grasp_constraint_parent_name,
@@ -4992,6 +5054,22 @@ class CameraPolicy:
                 "grasp_release_count": self.grasp_release_count,
                 "grasp_attach_confirm_steps": self.grasp_attach_confirm_steps,
                 "grasp_release_confirm_steps": self.grasp_release_confirm_steps,
+                "grasp_weld_confirm_steps": (
+                    BALL_GRASP_WELD_CONFIRM_STEPS),
+                "grasp_candidate_steps": int(getattr(
+                    self, "grasp_candidate_steps", 0)),
+                "grasp_candidate_parent_link": getattr(
+                    self, "grasp_candidate_anchor_link", None),
+                "grasp_candidate_anchor_world": (
+                    None if getattr(
+                        self, "grasp_candidate_anchor_world", None) is None
+                    else [round(float(value), 6) for value in
+                          self.grasp_candidate_anchor_world]),
+                "grasp_candidate_anchor_local": (
+                    None if getattr(
+                        self, "grasp_candidate_anchor_local", None) is None
+                    else [round(float(value), 6) for value in
+                          self.grasp_candidate_anchor_local]),
                 "grasp_max_attach_gap_m": self.grasp_max_attach_gap_m,
                 "grasp_rejected_distance": self.grasp_rejected_distance,
                 "grasp_feedback": dict(self.grasp_feedback),

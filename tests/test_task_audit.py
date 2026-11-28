@@ -1291,6 +1291,9 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.grasp_max_attach_gap_m = 0.12
         policy.grasp_candidate_steps = 0
         policy.grasp_candidate_key = None
+        policy.grasp_candidate_anchor_link = None
+        policy.grasp_candidate_anchor_world = None
+        policy.grasp_candidate_anchor_local = None
         policy.grasp_open_steps = 0
         policy.grasp_rejected_distance = 0
         policy.last_pinch = {"strength": 0.5}
@@ -1363,13 +1366,18 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.grasp_max_attach_gap_m = 0.12
         policy.grasp_candidate_steps = 0
         policy.grasp_candidate_key = None
+        policy.grasp_candidate_anchor_link = None
+        policy.grasp_candidate_anchor_world = None
+        policy.grasp_candidate_anchor_local = None
         policy.grasp_open_steps = 0
         policy.grasp_rejected_distance = 0
         policy.grasp_constraint_parent_link = None
         policy.grasp_constraint_parent_name = None
         policy.grasp_constraint_collision_links = []
         policy.grasp_constraint_anchor_world = None
-        policy._ball_alignment_error_m = 0.010
+        # A fingertip pinch can be 5+ cm from the nominal palm centre.  The
+        # actual three-finger contact, not palm centring, authorizes the weld.
+        policy._ball_alignment_error_m = 0.055
         policy.hand_names = ["R_index_intermediate_joint"]
         policy.last_pinch = {"finger": "index", "strength": 0.8}
         policy.last_hand = {"valid": True}
@@ -1397,6 +1405,17 @@ class CameraHandPolicyTests(unittest.TestCase):
             return [position, [0, 0, 0, 1], position, position,
                     position, [0, 0, 0, 1], position]
 
+        def invert_transform(position, _orientation, **_kwargs):
+            return tuple(-np.asarray(position, dtype=np.float64)), [
+                0, 0, 0, 1]
+
+        def multiply_transform(position, _orientation, local_position,
+                               _local_orientation, **_kwargs):
+            return (
+                np.asarray(position, dtype=np.float64)
+                + np.asarray(local_position, dtype=np.float64)).tolist(), [
+                    0, 0, 0, 1]
+
         with patch.object(EVAL.p, "getDynamicsInfo",
                           return_value=(0.03,)), \
                 patch.object(EVAL.p, "getContactPoints",
@@ -1409,16 +1428,28 @@ class CameraHandPolicyTests(unittest.TestCase):
                 patch.object(EVAL.p, "getLinkState",
                              side_effect=link_state), \
                 patch.object(EVAL.p, "invertTransform",
-                             return_value=((0.0, 0.0, 0.0),
-                                           (0.0, 0.0, 0.0, 1.0))), \
+                             side_effect=invert_transform), \
                 patch.object(EVAL.p, "multiplyTransforms",
-                             return_value=((-0.01, 0.0, 0.0),
-                                           (0.0, 0.0, 0.0, 1.0))), \
+                             side_effect=multiply_transform), \
                 patch.object(EVAL.p, "setCollisionFilterPair") as filter_pair, \
                 patch.object(EVAL.p, "createConstraint",
                              return_value=99) as create:
-            for _ in range(2):
+            policy.last_hand = {"valid": False}
+            for _ in range(EVAL.BALL_GRASP_WELD_CONFIRM_STEPS):
                 policy._update_grasp_assist(env)
+            self.assertIsNone(policy.grasp_constraint)
+            policy.last_hand = {"valid": True}
+            for _ in range(5):
+                policy._update_grasp_assist(env)
+            contacts[1][5] = [0.070, 0.002, 0.001]
+            policy._update_grasp_assist(env)
+            self.assertEqual(1, policy.grasp_candidate_steps,
+                             "a moving contact point must restart the weld gate")
+            contacts[1][5] = [0.060, 0.002, 0.001]
+            for _ in range(EVAL.BALL_GRASP_WELD_CONFIRM_STEPS - 1):
+                policy._update_grasp_assist(env)
+            self.assertIsNone(policy.grasp_constraint)
+            policy._update_grasp_assist(env)
 
         self.assertEqual(99, policy.grasp_constraint)
         self.assertEqual(11, create.call_args.args[1])
@@ -1428,9 +1459,9 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertNotEqual(
             policy.grasp_link, policy.grasp_constraint_parent_link,
             "ball constraint must anchor to the contacting finger")
-        self.assertEqual(
-            [-0.01, 0.0, 0.0],
-            create.call_args.kwargs["parentFramePosition"])
+        np.testing.assert_allclose(
+            create.call_args.kwargs["parentFramePosition"],
+            [0.0, 0.002, 0.001])
         np.testing.assert_allclose(
             policy.grasp_constraint_anchor_world,
             [0.06, 0.002, 0.001])

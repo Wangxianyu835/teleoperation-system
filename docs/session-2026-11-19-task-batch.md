@@ -3051,6 +3051,86 @@ task success                = false
 93 passed, 5 subtests passed
 ```
 
+### 2026-11-28 稳定捏合后焊接到接触指腹
+
+修改前检查点：
+`checkpoint-20261128-1340-ball-weld-stability`，提交 `3cc93ea`。
+
+#### 根因
+
+v98 现场日志在球心误差约 `55-58 mm` 时出现过 `contacts=3`，但旧代码仍要求
+球心进入掌心 `20 mm` 才允许焊接，因此三指已经碰到球也不会进入约束阶段。
+同时，第一版权威门用**世界坐标**比较接触点漂移；操作者的手和手臂移动时，
+即使手指与球的相对位置没变，世界坐标也会移动，稳定计数会不断归零。
+
+#### 修改
+
+1. 移除球心 `20 mm` 的焊接门。焊接是否成立由真实三指接触决定；
+2. 仍要求拇指、食指、中指三组真实指腹接触；
+3. 接触点在选中的手指 link 局部坐标中连续保持 `6` 个物理步
+   （约 `25 ms`），拒绝单帧碰撞；
+4. 同一窗口内锚点指节不得改变，手指局部接触点漂移不得超过 `6 mm`；
+5. 当前手部帧必须有效，避免复用上一帧的 pinch 强度进行隔空焊接；
+6. 焊接时把同一个实际接触点分别换算到手指 link 和球局部坐标，
+   `createConstraint(JOINT_FIXED)` 不在创建时移动球；
+7. 遥测新增 `grasp_weld_confirm_steps`、`grasp_candidate_steps`、
+   `grasp_candidate_parent_link`、`grasp_candidate_anchor_world/local`；
+8. 手部只在共享标定完成后等待，不再要求先移动手臂 `5 cm` 才接受手指输入。
+
+#### 运行命令
+
+```powershell
+. .\devtools\env_e_drive_cache.ps1
+$env:Path="E:\cache\envs\teleop-pin;E:\cache\envs\teleop-pin\Library\bin;$env:Path"
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$env:PYTHONUTF8='1'
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit.CameraHandPolicyTests -q
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+E:\python3.11.7\python.exe devtools\check_gbk_safe.py --strict
+
+E:\cache\envs\teleop-pin\python.exe devtools\task_eval.py `
+  --task balltrashcan --robot h1_2 --policy camera --side right `
+  --camera-backend dshow --camera-hand-force 600 `
+  --camera-grasp-assist on `
+  --camera-telemetry outputs\telemetry\local_anchor_weld_v99_20261128.jsonl `
+  --allow-gui-mouse-picking --render --preview --demo-keep-open
+```
+
+#### 单元测试
+
+```text
+CameraHandPolicyTests: Ran 55 tests / OK
+tests.test_task_audit: Ran 93 tests / OK
+check_gbk_safe.py --strict: [OK]
+```
+
+测试覆盖三点：无效手部帧不得焊接；世界坐标移动但 finger-local 锚点稳定时
+仍可焊接；接触点相对手指发生 `10 mm` 漂移时稳定计数必须重置。
+
+#### 现场证据
+
+遥测：
+`outputs/telemetry/local_anchor_weld_v99_20261128_right.jsonl`。
+
+本轮成功触发两次焊接：
+
+```text
+grasp attached: ball -> R_index_intermediate (hand gap 72 mm)
+grasp attached: ball -> R_thumb_intermediate (hand gap 39 mm)
+```
+
+第二次焊接后，指球碰撞点变为 `0` 是固定约束接管后的预期现象。遥测第
+`786-865` 帧中，手基座 `z` 从约 `1.134 m` 降到 `1.075 m`，球
+`z` 同步从约 `1.147 m` 降到 `1.069 m`，证明球跟随手指约束移动，
+没有留在桌面，也没有吸附到手腕。随后检测到持续张手，约束正常释放。
+
+#### 结论边界
+
+本条证明“稳定三指接触 -> 创建接触指腹约束 -> 球随手指移动”的 proxy
+抓取链路可用，不证明纯摩擦抓取，也不证明 `balltrashcan` 任务已经成功。
+本轮由用户手动关闭窗口，没有生成完整 trial JSON，不计入任务成功率。
+
 ### 2026-11-28 手臂流畅度：移除任务层腕位冻结
 
 #### 与 `run_arm_quickcheck.py` 的差异
