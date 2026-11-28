@@ -3625,3 +3625,61 @@ CameraHandPolicyTests: Ran 57 tests / OK
 v108 用于现场复测，但该轮没有形成稳定焊接，因此不计为“抓后抬臂”
 现场验收。遥测保留在：
 `outputs/telemetry/post_grasp_arm_v108_20261128_right.jsonl`。
+
+### 2026-11-28 松手弹球：延迟恢复碰撞并清除释放冲量
+
+修改前检查点：
+`checkpoint-20261128-1855-staged-ball-release`，提交 `4c652ae`。
+
+#### v109 根因
+
+焊接期间手—球碰撞被关闭，手指可以合法重叠球表面。旧释放顺序是：
+
+```text
+删除 weld -> 同一帧恢复所有手-球碰撞 -> 手指随后才打开
+```
+
+碰撞恢复时手指仍为闭合姿态，穿透修正直接给球一个横向冲量。v109：
+
+```text
+第一次释放球速 0.003 -> 0.532 m/s
+第二次释放获得水平 y 速度约 0.175 m/s
+```
+
+焊接点若不在三指几何中心，重叠和弹射会更明显。
+
+#### 修改
+
+1. 删除 weld 后继续关闭手—球碰撞 24 个物理步（约 100 ms），让手指
+   先张开、球先离开重叠区；
+2. 释放瞬间将球的水平速度和角速度清零，只保留向下速度，再由重力接管；
+3. 碰撞恢复按原指腹/近端过滤规则执行；
+4. `grasp_release_confirm_steps` 改为 `1`，张手连续两帧确认后下一物理步
+   就删除 weld，避免手指继续带球移动。
+
+#### 验证
+
+```text
+CameraHandPolicyTests: Ran 59 tests / OK
+tests.test_task_audit: Ran 97 tests / OK
+```
+
+v110 首次释放已看到碰撞恢复延迟生效：
+
+```text
+release_collision_restore_steps = 23 -> 11 -> 0
+```
+
+但仍继承了 weld 的释放速度。
+
+v112 加上释放速度清零后：
+
+```text
+释放后水平速度 = 0.0000 m/s
+随后仅沿重力方向下落
+```
+
+遥测：
+`outputs/telemetry/natural_release_v112_20261128_right.jsonl`。
+
+v113 没有形成有效抓取，不作为现场释放验收。

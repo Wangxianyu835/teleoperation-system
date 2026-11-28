@@ -1068,6 +1068,28 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(policy.contact_grip_active)
         self.assertEqual({}, policy.contact_grip_targets)
 
+    def test_ball_release_delays_collision_restore_while_fingers_open(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy._deferred_collision_body = 7
+        policy._deferred_collision_links = [11, 12]
+        policy._deferred_collision_steps = 2
+        policy.ball_tip_collision_indices = {11}
+        env = SimpleNamespace(robot_id=3, client=0)
+        with patch.object(EVAL.p, "setCollisionFilterPair") as restore:
+            policy._update_deferred_release_collisions(env)
+            policy._update_deferred_release_collisions(env)
+            restore.assert_not_called()
+            policy._update_deferred_release_collisions(env)
+        restore.assert_any_call(3, 7, 11, -1, 1, physicsClientId=0)
+        restore.assert_any_call(3, 7, 12, -1, 0, physicsClientId=0)
+        self.assertIsNone(policy._deferred_collision_body)
+        self.assertEqual([], policy._deferred_collision_links)
+
+    def test_ball_release_discards_weld_horizontal_and_spin_impulses(self):
+        np.testing.assert_allclose(
+            EVAL.gravity_only_release_velocity([0.4, -0.3, -0.2]),
+            [0.0, 0.0, -0.2])
+
     def test_ball_force_closure_does_not_remain_stale_without_contacts(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.last_pinch = {"finger": None, "strength": 0.0}

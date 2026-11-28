@@ -707,6 +707,13 @@ def ball_capture_target_position(current_ball_position, latched_position):
     return np.asarray(current_ball_position, dtype=np.float64).copy()
 
 
+def gravity_only_release_velocity(linear_velocity):
+    """Discard weld-release impulses and keep only downward motion."""
+    velocity = np.asarray(linear_velocity, dtype=np.float64)
+    return np.array([0.0, 0.0, min(0.0, float(velocity[2]))],
+                    dtype=np.float64)
+
+
 def ball_thumb_gate_open(thumb_contact, thumb_pose_ready):
     """Open the finger gate from the shaped pose; contact is checked at closure."""
     return bool(thumb_pose_ready)
@@ -2648,13 +2655,16 @@ class CameraPolicy:
         self.grasped_object = None
         self.grasp_attach_count = 0
         self.grasp_release_count = 0
+        self._deferred_collision_body = None
+        self._deferred_collision_links = []
+        self._deferred_collision_steps = 0
         # Confirm on camera-frame time, not one 240 Hz physics frame.  Hand
         # classification commonly flickers for a frame while the fist stays closed.
         self.grasp_attach_confirm_steps = max(12, self.substeps * 2)
-        # Two camera-frame open confirmation already rejects flicker.  A
-        # second 0.4 s constraint hold made the ball remain stuck after the
-        # robot hand had visibly opened.
-        self.grasp_release_confirm_steps = max(2, self.substeps)
+        # Two camera-frame open confirmation already rejects flicker.  Remove
+        # the weld on the next physics step; any additional hold moves the ball
+        # with the closing fingers and creates a visible release jump.
+        self.grasp_release_confirm_steps = 1
         self.grasp_max_attach_gap_m = 0.12
         self.grasp_candidate_steps = 0
         self.grasp_candidate_key = None
@@ -3608,6 +3618,8 @@ class CameraPolicy:
                 "grasp_release_requested": bool(
                     (self.last_hand or {}).get(
                         "grasp_release_requested", False)),
+                "release_collision_restore_steps": int(getattr(
+                    self, "_deferred_collision_steps", 0)),
             }
             self._telemetry_file.write(json.dumps(
                 payload, ensure_ascii=False, separators=(",", ":"),
@@ -4680,9 +4692,29 @@ class CameraPolicy:
                     p.removeConstraint(self.grasp_constraint,
                                        physicsClientId=env.client)
                     released_body = env.task.objects.get(released_key)
-                    if released_body is not None:
-                        for link in getattr(
-                                self, "grasp_constraint_collision_links", []):
+                    released_links = list(getattr(
+                        self, "grasp_constraint_collision_links", []))
+                    if released_body is not None and released_key == "ball":
+                        try:
+                            linear, _angular = p.getBaseVelocity(
+                                released_body, physicsClientId=env.client)
+                            p.resetBaseVelocity(
+                                released_body,
+                                gravity_only_release_velocity(
+                                    linear).tolist(),
+                                [0.0, 0.0, 0.0],
+                                physicsClientId=env.client)
+                        except p.error:
+                            pass
+                        # Keep hand-ball collision off while the still-closed
+                        # fingers open.  Re-enabling it on the release step
+                        # converts the proxy overlap into a sideways impulse.
+                        self._deferred_collision_body = int(released_body)
+                        self._deferred_collision_links = released_links
+                        self._deferred_collision_steps = max(
+                            12, self.substeps * 2)
+                    elif released_body is not None:
+                        for link in released_links:
                             p.setCollisionFilterPair(
                                 env.robot_id, released_body,
                                 int(link), -1,
@@ -4971,8 +5003,27 @@ class CameraPolicy:
             self._read_frame()
         return self.action
 
+    def _update_deferred_release_collisions(self, env) -> None:
+        """Restore hand-ball collisions after the opening fingers clear."""
+        if self._deferred_collision_body is None:
+            return
+        if self._deferred_collision_steps > 0:
+            self._deferred_collision_steps -= 1
+            return
+        for link in self._deferred_collision_links:
+            p.setCollisionFilterPair(
+                env.robot_id, self._deferred_collision_body,
+                int(link), -1,
+                (1 if int(link) in getattr(
+                    self, "ball_tip_collision_indices", set())
+                 else 0),
+                physicsClientId=env.client)
+        self._deferred_collision_body = None
+        self._deferred_collision_links = []
+
     def post_step(self, env) -> None:
         """Damp only high-speed table contacts; never constrain a grasped cup."""
+        self._update_deferred_release_collisions(env)
         if not self.tracking_started:
             return
         key = self.delayed_physics_object
@@ -5239,6 +5290,9 @@ class CameraPolicy:
                         physicsClientId=self.env.client)
                 self.grasp_constraint_collision_links = []
                 self.grasp_constraint = None
+            if self._deferred_collision_body is not None:
+                self._deferred_collision_steps = 0
+                self._update_deferred_release_collisions(self.env)
             self._unfreeze_task_objects(self.env)
             if self.preview:
                 import cv2
