@@ -3683,3 +3683,15 @@ v112 加上释放速度清零后：
 `outputs/telemetry/natural_release_v112_20261128_right.jsonl`。
 
 v113 没有形成有效抓取，不作为现场释放验收。
+
+v114 在最新“下一物理步删除 weld”版本上完成了有效释放：
+
+```text
+释放前水平速度 = 0.0000 m/s
+释放后水平速度 = 0.0000 m/s
+水平坐标在释放前后保持不变
+球随后仅沿 z 方向下落
+```
+
+遥测：
+`outputs/telemetry/natural_release_v114_20261128_right.jsonl`。
