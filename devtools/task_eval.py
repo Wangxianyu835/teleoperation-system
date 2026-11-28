@@ -110,6 +110,7 @@ BALL_CONTACT_MOTOR_FORCE_N = 6.0
 BALL_RING_MOTOR_FORCE_N = 2.0
 BALL_GRASP_WELD_CONFIRM_STEPS = 6
 BALL_GRASP_ANCHOR_DRIFT_M = 0.006
+RELEASED_COLLISION_HOLD_STEPS = 48
 BALL_PINKY_MOTOR_FORCE_N = 3.0
 BALL_RING_CURL_FRACTION = 0.25
 BALL_HAND_LINK_MASS_KG = 0.03
@@ -4774,7 +4775,8 @@ class CameraPolicy:
                         self._deferred_collision_body = int(released_body)
                         self._deferred_collision_links = released_links
                         self._deferred_collision_steps = max(
-                            12, self.substeps * 2)
+                            RELEASED_COLLISION_HOLD_STEPS,
+                            self.substeps * 4)
                     elif released_body is not None:
                         for link in released_links:
                             p.setCollisionFilterPair(

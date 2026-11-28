@@ -1134,6 +1134,7 @@ class CameraHandPolicyTests(unittest.TestCase):
 
     def test_ball_release_delays_collision_restore_while_fingers_open(self):
         policy = object.__new__(EVAL.CameraPolicy)
+        self.assertGreaterEqual(EVAL.RELEASED_COLLISION_HOLD_STEPS, 48)
         policy._deferred_collision_body = 7
         policy._deferred_collision_links = [11, 12]
         policy._deferred_collision_steps = 2
