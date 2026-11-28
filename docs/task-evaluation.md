@@ -653,4 +653,17 @@ hand_base_orientation（实际机器人手基座姿态）
 `refine_orientation()`；若 `hand_target_normal` 已经错，问题在掌面基或轴映射，
 不应继续调 IK。
 
+现场手掌水平时第 403 帧的四段数据已经排除了后两种可能：
+
+```text
+world normal  = [-0.09556, 0.87663, -0.47158]
+target normal = [-0.49167, 0.04722, 0.86950]
+solved normal = [-0.49266, 0.04931, 0.86882]
+worst-axis error = 0.14 deg
+```
+
+机器人基座 z 是竖直轴；目标与求解后的掌面法向 z 分量都约为 `0.87`，
+表示掌心平面基本水平。重定向和 IK 在这一帧是正确的。该次 trial 仍因窗口
+提前关闭而不计成功。
+
 

@@ -3999,3 +3999,29 @@ git diff --check: OK
 - `hand_base_orientation` 对应的实际掌面法向。
 
 这四组轴是下一步选择“修输入坐标”还是“去掉/修正重复 IK 精修”的判据。
+
+#### 四段轴现场结果
+
+重新运行 Task 04 后，操作者手掌水平时，第 403 帧遥测为：
+
+```text
+hand_world_normal  = [-0.09556, 0.87663, -0.47158]
+hand_target_normal = [-0.49167, 0.04722, 0.86950]
+hand_solved_normal = [-0.49266, 0.04931, 0.86882]
+hand_frame_error_deg = 0.14
+```
+
+MediaPipe 掌面法向的竖直分量主要落在 world y（相机坐标的上下轴）；
+经过默认 `AxisMap` 后，机器人基座系 z 分量为 `0.8695`，即掌面法向基本
+竖直，掌心平面水平。`refine_orientation()` 前后目标与解只差约 `0.2°`，
+因此这次不是 IK 把水平掌面改成了竖直。
+
+第 403 帧对应遥测：
+
+```text
+outputs/paper_eval/camera30_20261128/telemetry_04_uprearcup_right.jsonl
+```
+
+该窗口再次在完整 trial 前关闭，Task 04 仍无正式报告、无 `.done` 标记。
+如果画面观感仍不对，下一步只需检查 H1-2 可见手掌网格的局部轴是否与
+`hand_frame_local` 的几何轴一致；不应再改已经逐轴对齐的 `AxisMap` 或 IK。
