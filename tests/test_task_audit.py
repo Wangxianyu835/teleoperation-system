@@ -80,6 +80,13 @@ class PolicyOptionTests(unittest.TestCase):
         self.assertEqual("pushcube", captured["task_name"])
         self.assertNotIn("camera_view_path", captured)
 
+    def test_camera_arm_calibration_defaults_to_quickcheck_track(self):
+        args = EVAL.build_parser().parse_args([])
+        self.assertEqual("track", args.camera_arm_calibrate_mode)
+        hold = EVAL.build_parser().parse_args(
+            ["--camera-arm-calibrate-mode", "hold"])
+        self.assertEqual("hold", hold.camera_arm_calibrate_mode)
+
 
 class CameraHandPolicyTests(unittest.TestCase):
     """摄像头任务策略必须把 18D 手角度落到原生手 joint，而不是只驱动手臂。"""
@@ -1046,6 +1053,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.input_npz = None
         policy.telemetry_path = None
         policy.arm_map = "posture"
+        policy.arm_calibrate_mode = "track"
         policy.bridge = SimpleNamespace(calibration_frames=30)
         policy.hand_enabled = True
         policy.hand_backend_name = "dex"
@@ -1079,6 +1087,8 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.unmapped = []
         self.assertEqual(
             "dshow", policy.meta()["camera"]["camera_backend"])
+        self.assertEqual(
+            "track", policy.meta()["camera"]["calibrate_mode"])
 
     def test_pickplace_destination_plate_is_not_a_grasp_assist_candidate(self):
         self.assertEqual({"plate"}, set(EVAL.grasp_assist_excluded(

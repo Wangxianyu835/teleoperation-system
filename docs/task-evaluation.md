@@ -572,4 +572,21 @@ Pinocchio/Python 环境、鼠标 picking、trial JSON、逐帧遥测、快照和
 任务必须按编号顺序运行；前一项没有生成完整报告时，后一项入口拒绝启动。
 三项静态验收为任务数 `30`、入口数 `30`、乱序启动被拒绝。
 
+### 8.6 任务手腕标定模式与 quickcheck 对齐（2026-11-28）
+
+任务入口启动时手腕角度不跟随操作者，原因不是手腕轴或 IK 配置变化，而是
+`CameraPolicy` 曾硬编码 `calibrate_mode="hold"`。在该模式下，30 帧中性姿势
+标定完成前机器人保持加载姿势；已验证手感的 `run_arm_quickcheck.py` 使用
+`track`，从第一个有效手臂帧开始跟随。
+
+任务摄像头策略现在默认：
+
+```text
+--camera-arm-calibrate-mode track
+```
+
+需要复现旧行为时可显式改为 `hold`。30 任务入口固定传入 `track`，报告中的
+`camera.calibrate_mode` 可直接核对。此次不修改 `hand_base`、
+`hand_roll_deg=180`、腕部姿态 scope、抖动滤波、Dex 手部映射或 IK。
+
 

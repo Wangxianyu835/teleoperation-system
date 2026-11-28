@@ -3813,3 +3813,41 @@ contact grip stop: cube on 2 hand links
 ```text
 CameraHandPolicyTests: Ran 62 tests / OK
 ```
+
+### 2026-11-28 任务入口初始手腕与操作者不一致
+
+修改前检查点：
+`checkpoint-20261128-2355-camera-track-calibration`。
+
+现场反馈 Task 04 启动时机器人手腕角度与操作者不一致，而
+`devtools/run_arm_quickcheck.py` 的手臂/手腕手感正常。代码对照确认根因：
+quickcheck 链路使用 `calibrate_mode=track`，任务评估
+`CameraPolicy` 却把同一桥接写死为 `calibrate_mode=hold`。`hold` 在
+中性姿势的 30 帧标定完成前保持机器人加载姿势，因此启动阶段掌面朝向
+不可能与操作者一致。
+
+只修改标定模式：
+
+- `CameraPolicy` 新增 `arm_calibrate_mode`，默认 `track`；
+- 新增 `--camera-arm-calibrate-mode {hold,track}`，默认 `track`；
+- Python/PowerShell 两个30任务中央入口都显式传 `track`；
+- 报告 `camera.calibrate_mode` 记录实际模式；
+- 不改 `orientation=wrist`、`orientation_mode=hand_base`、
+  `hand_roll_deg=180`、`jitter_filter=True`、Dex 手部映射和 IK 参数。
+
+先运行相关单测，再运行完整任务审计：
+
+```powershell
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit.PolicyOptionTests -v
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+```
+
+结果：
+
+```text
+PolicyOptionTests: Ran 2 tests / OK
+tests.test_task_audit: Ran 104 tests / OK
+```
+
+截至本节写入时尚未重新运行摄像头 Task 04，因此这里只证明参数接线与任务
+审计通过；初始手腕一致性仍需下一份现场遥测和报告确认。

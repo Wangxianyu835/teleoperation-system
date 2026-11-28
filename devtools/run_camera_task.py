@@ -96,6 +96,7 @@ def _run(number: int, force: bool = False) -> int:
         "--camera-backend", "dshow",
         "--camera-hand-force", "600",
         "--hand-smoothing", "0.50",
+        "--camera-arm-calibrate-mode", "track",
         "--camera-grasp-assist", "on",
         "--max-sim-s", "45",
         "--max-wall-s", "120",

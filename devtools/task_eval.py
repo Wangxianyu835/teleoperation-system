@@ -2509,6 +2509,7 @@ class CameraPolicy:
                  source=None,
                  telemetry_path: str = None,
                  substeps: int = CAMERA_SUBSTEPS, calibrate_frames: int = 30,
+                 arm_calibrate_mode: str = "track",
                  arm_map: str = "posture", hand_model=None, pose_model=None,
                  preview: bool = False, hand_enabled: bool = True,
                  hand_backend: str = "dex", hand_checkpoint=None,
@@ -2568,6 +2569,7 @@ class CameraPolicy:
             self._telemetry_file = self.telemetry_path.open(
                 "w", encoding="utf-8")
         self.arm_map = str(arm_map)
+        self.arm_calibrate_mode = str(arm_calibrate_mode)
         self.preview = bool(preview)
         self.hand_enabled = bool(hand_enabled)
         self.hand_backend = str(hand_backend)
@@ -2704,7 +2706,8 @@ class CameraPolicy:
             robot_links=links, anchors=anchors,
             orientation=("on" if self.wrist_pose else "off"),
             orientation_mode="hand_base", hand_roll_deg=180.0,
-            calibration_frames=int(calibrate_frames), calibrate_mode="hold",
+            calibration_frames=int(calibrate_frames),
+            calibrate_mode=self.arm_calibrate_mode,
             jitter_filter=True)
         self.names = {name: index for index, name in enumerate(env.action_joint_names)}
         self.arm_names = set(env.robot_loader.arm_joints.get(self.side, []))
@@ -5192,6 +5195,7 @@ class CameraPolicy:
                                else str(self.telemetry_path)),
                            "arm_map": self.arm_map,
                            "calibration_frames": self.bridge.calibration_frames,
+                           "calibrate_mode": self.arm_calibrate_mode,
                            "hand_enabled": self.hand_enabled,
                            "hand_backend": self.hand_backend_name,
                            "hand_backend_note": self.hand_backend_note,
@@ -6460,6 +6464,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="--policy camera 一个摄像头帧对应几个物理步（默认 12 = 20 fps 同节奏）")
     parser.add_argument("--calibrate-frames", type=int, default=30,
                         help="--policy camera 的中性姿势标定帧数（默认 30，约 1.5 s）")
+    parser.add_argument("--camera-arm-calibrate-mode",
+                        choices=("hold", "track"), default="track",
+                        help="--policy camera 标定期间手臂是否跟手（default track，"
+                             "与已验证的 run_arm_quickcheck 现场档一致）")
     parser.add_argument("--max-wall-s", type=float, default=None,
                         help="一个 trial 最多多少**墙钟**秒（--policy camera 建议 30-60）")
     parser.add_argument("--preview", action="store_true",
@@ -6634,6 +6642,7 @@ def main(argv=None) -> int:
                    "input_npz": args.camera_input_npz,
                    "telemetry_path": args.camera_telemetry,
                    "substeps": args.substeps, "calibrate_frames": args.calibrate_frames,
+                   "arm_calibrate_mode": args.camera_arm_calibrate_mode,
                    "arm_map": args.arm_map, "preview": args.preview,
                    "hand_enabled": args.camera_hand == "on",
                    "hand_backend": args.hand_backend,
