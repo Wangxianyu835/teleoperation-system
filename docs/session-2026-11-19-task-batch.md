@@ -3107,3 +3107,38 @@ devtools/task_eval.py --task balltrashcan --robot h1_2 \
 ```text
 93 passed, 5 subtests passed in 48.21s
 ```
+
+### 2026-11-28 约束锚点：从手腕内侧改到实际手指中远节
+
+v84 报告中 constraint parent 为 `R_thumb_proximal`，视觉上是手腕内侧。
+v87 遥测进一步显示：第 176–178 帧已经存在
+`thumb_distal + index_intermediate + middle_intermediate` 接触且 pinch=1，
+但没有建立约束。原因是旧的 12 cm 距离检查使用
+`R_hand_base_link -> ball`，实测为 13.5–13.9 cm；指尖伸出去捏球时，
+掌根距离自然会超过该阈值。
+
+修改：
+
+1. 增加指节优先级：
+
+```text
+index/middle distal > index/middle intermediate
+> thumb distal > thumb intermediate
+> 其他
+```
+
+2. 禁止把 proximal/掌根优先作为锚点；
+3. 球 proxy 的距离检查改为“选中的指节 -> 球”，不再用 hand base；
+4. 仍需同时存在拇指和食指/中指接触。
+
+修改前检查点：
+`checkpoint-20261128-1214-finger-anchor`，提交 `4f05449`。
+
+v88 现场日志：
+
+```text
+grasp attached: ball -> R_middle_intermediate
+```
+
+这证明约束已经挂在手指中间节，不再挂到手腕内侧。
+相关单测通过；完整任务测试与提交在后一条穿透保护记录之前完成。

@@ -440,6 +440,22 @@ def ball_grasp_assist_contact_ready(link_names) -> bool:
     return bool(has_thumb and has_primary)
 
 
+def ball_grasp_anchor_priority(link_name) -> int:
+    """Prefer distal/intermediate finger links over wrist-side proximal links."""
+    lower = str(link_name).lower()
+    if ("index" in lower or "middle" in lower) and "distal" in lower:
+        return 5
+    if ("index" in lower or "middle" in lower) and "intermediate" in lower:
+        return 4
+    if "thumb" in lower and "distal" in lower:
+        return 3
+    if "thumb" in lower and "intermediate" in lower:
+        return 2
+    if "index" in lower or "middle" in lower:
+        return 1
+    return 0
+
+
 def thumb_opposition_pose_ready(yaw, pitch) -> bool:
     """Whether the thumb has crossed out of the web-side approach."""
     return bool(
@@ -4565,18 +4581,23 @@ class CameraPolicy:
                     name = (raw.decode("utf-8", errors="ignore")
                             if isinstance(raw, bytes) else str(raw))
                     lower = name.lower()
-                    anchor_ready = (
+                    contact_ready = (
                         "thumb" in lower
                         or "index" in lower
                         or "middle" in lower)
-                    if anchor_ready:
+                    if contact_ready:
+                        link_names.append(name)
+                    if ball_grasp_anchor_priority(name) >= 2:
                         contact_links.append((
                             max(0.0, float(contact[9])), link, name))
-                        link_names.append(name)
                 if not ball_grasp_assist_contact_ready(link_names):
                     continue
+                if not contact_links:
+                    continue
                 parent_link = max(
-                    contact_links, key=lambda item: item[0])[1]
+                    contact_links,
+                    key=lambda item: (
+                        ball_grasp_anchor_priority(item[2]), item[0]))[1]
             parent_state = p.getLinkState(
                 env.robot_id, parent_link, computeForwardKinematics=True,
                 physicsClientId=env.client)
@@ -4587,6 +4608,12 @@ class CameraPolicy:
                 physicsClientId=env.client)
             distance = float(np.linalg.norm(
                 np.asarray(state[4], dtype=np.float64) - position))
+            if key == "ball" and not self.manual_grasp:
+                # A fingertip pinch legitimately leaves the ball 12-15 cm
+                # from the hand-base origin.  The contact itself is the
+                # proximity proof; measure from the selected finger link.
+                distance = float(np.linalg.norm(
+                    np.asarray(parent_state[4], dtype=np.float64) - position))
             if distance > self.grasp_max_attach_gap_m:
                 self.grasp_rejected_distance += 1
                 continue

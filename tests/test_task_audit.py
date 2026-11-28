@@ -1079,6 +1079,12 @@ class CameraHandPolicyTests(unittest.TestCase):
             "R_thumb_proximal", "R_index_intermediate"]))
         self.assertFalse(EVAL.ball_grasp_assist_contact_ready([
             "R_thumb_distal", "R_ring_intermediate"]))
+        self.assertGreater(
+            EVAL.ball_grasp_anchor_priority("R_index_intermediate"),
+            EVAL.ball_grasp_anchor_priority("R_thumb_distal"))
+        self.assertGreater(
+            EVAL.ball_grasp_anchor_priority("R_thumb_distal"),
+            EVAL.ball_grasp_anchor_priority("R_thumb_proximal"))
         self.assertEqual(
             0.50, EVAL.ball_thumb_capture_target(1.10, 0.50, True))
         self.assertEqual(
@@ -1349,8 +1355,8 @@ class CameraHandPolicyTests(unittest.TestCase):
             robot_loader=SimpleNamespace(all_joints={
                 "R_index_intermediate_joint": 11}))
         contacts = [[0] * 14, [0] * 14]
-        contacts[0][3], contacts[0][9] = 10, 2.0
-        contacts[1][3], contacts[1][9] = 11, 5.0
+        contacts[0][3], contacts[0][9] = 10, 10.0
+        contacts[1][3], contacts[1][9] = 11, 2.0
 
         def joint_info(_body, link, **_kwargs):
             info = [0] * 17
@@ -1360,7 +1366,7 @@ class CameraHandPolicyTests(unittest.TestCase):
             return info
 
         def link_state(_body, link, **_kwargs):
-            position = (0.04 if link == 2 else 0.06, 0.0, 0.0)
+            position = (0.30 if link == 2 else 0.06, 0.0, 0.0)
             return [position, [0, 0, 0, 1], position, position,
                     position, [0, 0, 0, 1], position]
 
