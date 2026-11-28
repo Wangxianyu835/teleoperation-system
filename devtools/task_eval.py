@@ -113,7 +113,12 @@ BALL_GRASP_ANCHOR_DRIFT_M = 0.006
 RELEASED_COLLISION_HOLD_STEPS = 48
 BALL_PINKY_MOTOR_FORCE_N = 3.0
 BALL_RING_CURL_FRACTION = 0.25
-BALL_HAND_LINK_MASS_KG = 0.03
+HAND_LINK_PHYSICAL_MASS_KG = 0.03
+# Backward-compatible name used by older probes.
+BALL_HAND_LINK_MASS_KG = HAND_LINK_PHYSICAL_MASS_KG
+CUP_VISIBLE_RADIUS_M = 0.04
+CUP_VISIBLE_LENGTH_M = 0.10
+CUP_COLLISION_PADDING_M = 0.003
 BALL_GRASP_SETTLE_FRAMES = 16
 BALL_CLOSURE_CONFIRM_FRAMES = 3
 BALL_THUMB_OPPOSITION_YAW = 1.25
@@ -154,7 +159,8 @@ DEFAULT_TASKS = ("pushcube", "pickcube", "pickplacecube", "uprearcup", "balltras
 CUBE_GRASP_TASKS = frozenset(("pushcube", "pickcube", "pickplacecube"))
 CONTACT_WELD_OBJECTS = frozenset(("ball", "cube", "cup"))
 WELD_TASKS_WITHOUT_CONTACT_GRIP = CUBE_GRASP_TASKS | {"uprearcup"}
-CUP_WELD_RELEASE_CONFIRM_STEPS = 12
+CUP_WELD_RELEASE_CONFIRM_STEPS = 120
+CUP_WELD_OPEN_STREAK_FRAMES = 4
 #: 判据在 reset 时就成立（阈值 <= 物体半宽），成功率只能是 100%，不能计入。
 #: The originally listed liftmug / opendrawer / openmicrowave cases were fixed
 #: by using seated-pose thresholds and non-overlapping closed geometry.
@@ -510,6 +516,16 @@ def weld_release_confirm_steps(object_key, configured_steps) -> int:
     configured = max(1, int(configured_steps))
     return (max(configured, CUP_WELD_RELEASE_CONFIRM_STEPS)
             if str(object_key) == "cup" else configured)
+
+
+def cup_weld_open_confirmed(hand_state) -> bool:
+    """Require several camera frames of explicit open before cup release."""
+    hand_state = hand_state or {}
+    return bool(
+        hand_state.get("valid")
+        and hand_state.get("grasp_release_requested")
+        and int(hand_state.get("open_hand_streak", 0))
+        >= CUP_WELD_OPEN_STREAK_FRAMES)
 
 
 def ball_tip_collision_link(link_name) -> bool:
@@ -1741,7 +1757,15 @@ class TaskScene:
         cup = self.task.objects.get("cup")
         if cup is None:
             return {}
-        position, orientation = body_pose(self.client, cup)
+        position, _orientation = body_pose(self.client, cup)
+        # Present the cylinder across the hand: its long axis is robot-base Y,
+        # while a right-hand grasp approaches along X.  With the old X-aligned
+        # cup, wrist pronation only spun the cup around its own axis and could
+        # not stand it upright.
+        orientation = p.getQuaternionFromEuler(
+            [-np.pi / 2.0, 0.0, 0.0])
+        collision_radius = CUP_VISIBLE_RADIUS_M + CUP_COLLISION_PADDING_M
+        collision_length = CUP_VISIBLE_LENGTH_M + 2.0 * CUP_COLLISION_PADDING_M
         half = [0.010, 0.008, 0.045]
         bump_offsets = [[0.0, 0.045, 0.0]]
         bump_count = len(bump_offsets)
@@ -1750,16 +1774,16 @@ class TaskScene:
         frame_orientations = [[0.0, 0.0, 0.0, 1.0]] * (bump_count + 1)
         collision = p.createCollisionShapeArray(
             shapeTypes=shape_types,
-            radii=[0.04] + [0.0] * bump_count,
-            lengths=[0.10] + [0.0] * bump_count,
+            radii=[collision_radius] + [0.0] * bump_count,
+            lengths=[collision_length] + [0.0] * bump_count,
             halfExtents=half_extents,
             collisionFramePositions=[[0.0, 0.0, 0.0]] + bump_offsets,
             collisionFrameOrientations=frame_orientations,
             physicsClientId=self.client)
         visual = p.createVisualShapeArray(
             shapeTypes=shape_types,
-            radii=[0.04] + [0.0] * bump_count,
-            lengths=[0.10] + [0.0] * bump_count,
+            radii=[CUP_VISIBLE_RADIUS_M] + [0.0] * bump_count,
+            lengths=[CUP_VISIBLE_LENGTH_M] + [0.0] * bump_count,
             halfExtents=half_extents,
             rgbaColors=[[0.3, 0.7, 0.3, 1.0]] +
                        [[0.22, 0.55, 0.28, 1.0]] * bump_count,
@@ -1796,6 +1820,10 @@ class TaskScene:
             "bump_half_extents_m": half,
             "bump_offsets_local_m": bump_offsets,
             "bump_count": len(bump_offsets),
+            "cup_long_axis_in_robot_base": [0.0, 1.0, 0.0],
+            "visible_radius_m": CUP_VISIBLE_RADIUS_M,
+            "collision_radius_m": round(collision_radius, 6),
+            "collision_padding_m": CUP_COLLISION_PADDING_M,
         }
         self.report["camera_cup_stability"] = dict(settings)
         self.report["notes"].append(
@@ -4900,10 +4928,13 @@ class CameraPolicy:
             # Missing pinch classification while the ball occludes the hand is
             # not an open-hand command.  Release only after the hand pipeline
             # has positively observed an open hand for two camera frames.
-            open_hand = bool(
-                hand_valid
-                and (self.last_hand or {}).get(
-                    "grasp_release_requested", False))
+            open_hand = (
+                cup_weld_open_confirmed(self.last_hand)
+                if self.grasped_object == "cup"
+                else bool(
+                    hand_valid
+                    and (self.last_hand or {}).get(
+                        "grasp_release_requested", False)))
             if open_hand:
                 self.grasp_open_steps += 1
                 release_steps = weld_release_confirm_steps(
@@ -6121,9 +6152,7 @@ def reinforce_hand_object_contacts(
         contactProcessingThreshold=0.0,
         physicsClientId=env.client)
     hand_links = []
-    calibrate_ball_mass = bool(
-        str(getattr(env, "task_name", "")).startswith("ball")
-        and str(getattr(env, "robot_type", "")) == "h1_2")
+    lighten_h1_hand = str(getattr(env, "robot_type", "")) == "h1_2"
     for index in range(p.getNumJoints(
             env.robot_id, physicsClientId=env.client)):
         info = p.getJointInfo(
@@ -6142,14 +6171,14 @@ def reinforce_hand_object_contacts(
                 spinningFriction=0.05,
                 contactProcessingThreshold=0.0,
                 physicsClientId=env.client)
-            if calibrate_ball_mass:
+            if lighten_h1_hand:
                 # H1-2's URDF has no inertial blocks for finger links, so
                 # PyBullet defaults every 10-30 g finger segment to 1 kg.
                 # The resulting 12 kg hand produces hundreds of newtons of
                 # contact impulse against a 30 g sphere.  Use a lightweight
                 # physical finger mass for ball contact only.
                 p.changeDynamics(
-                    env.robot_id, link, mass=BALL_HAND_LINK_MASS_KG,
+                    env.robot_id, link, mass=HAND_LINK_PHYSICAL_MASS_KG,
                     physicsClientId=env.client)
             hand_links.append(link)
         except p.error:
@@ -6185,8 +6214,8 @@ def reinforce_hand_object_contacts(
                "hand_collision_margin_m": HAND_COLLISION_MARGIN_M,
                "hand_ccd_radius_m": HAND_CCD_RADIUS_M,
                "hand_link_mass_kg": (
-                   BALL_HAND_LINK_MASS_KG
-                   if calibrate_ball_mass else None),
+                   HAND_LINK_PHYSICAL_MASS_KG
+                   if lighten_h1_hand else None),
                "lateral_friction": friction,
                "objects": objects}
     if hand_links or objects:

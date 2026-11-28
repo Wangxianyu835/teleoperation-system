@@ -464,6 +464,12 @@ class CameraHandPolicyTests(unittest.TestCase):
             EVAL.CUP_WELD_RELEASE_CONFIRM_STEPS,
             EVAL.weld_release_confirm_steps("cup", 1))
         self.assertEqual(1, EVAL.weld_release_confirm_steps("ball", 1))
+        self.assertFalse(EVAL.cup_weld_open_confirmed({
+            "valid": True, "grasp_release_requested": True,
+            "open_hand_streak": EVAL.CUP_WELD_OPEN_STREAK_FRAMES - 1}))
+        self.assertTrue(EVAL.cup_weld_open_confirmed({
+            "valid": True, "grasp_release_requested": True,
+            "open_hand_streak": EVAL.CUP_WELD_OPEN_STREAK_FRAMES}))
 
     def test_explicit_fist_never_freezes_at_a_partial_contact_pose(self):
         policy = object.__new__(EVAL.CameraPolicy)
@@ -2756,6 +2762,9 @@ class SceneLayerTests(unittest.TestCase):
             self.assertEqual(
                 EVAL.HAND_CCD_RADIUS_M,
                 details["hand_ccd_radius_m"])
+            self.assertEqual(
+                EVAL.HAND_LINK_PHYSICAL_MASS_KG,
+                details["hand_link_mass_kg"])
         finally:
             env.close()
 
@@ -2800,9 +2809,24 @@ class SceneLayerTests(unittest.TestCase):
             self.assertEqual(0.0, settings["rollingFriction"])
             self.assertIn("compound_body", settings)
             self.assertGreaterEqual(settings["mass_kg"], 0.15)
+            self.assertGreater(
+                settings["collision_radius_m"],
+                settings["visible_radius_m"])
+            cup_position, cup_orientation = EVAL.body_pose(
+                env.client, env.task.objects["cup"])
+            cup_rotation = np.asarray(EVAL.p.getMatrixFromQuaternion(
+                cup_orientation), dtype=float).reshape(3, 3)
+            np.testing.assert_allclose(
+                cup_rotation[:, 2], [0.0, 1.0, 0.0], atol=1e-8,
+                err_msg="圆柱长轴必须横跨手指方向，才能靠转腕扶正")
             disabled = EVAL.disable_robot_object_collision_except_hand(
                 env, "cup", side="right")
             self.assertGreater(disabled, 0)
+            reinforced = EVAL.reinforce_hand_object_contacts(
+                env, side="right", friction=2.0)
+            self.assertEqual(
+                EVAL.HAND_LINK_PHYSICAL_MASS_KG,
+                reinforced["hand_link_mass_kg"])
 
             EVAL.p.resetBaseVelocity(
                 env.task.objects["cup"], [1.0, 0.0, 2.0], [0.0, 0.0, 3.0],
