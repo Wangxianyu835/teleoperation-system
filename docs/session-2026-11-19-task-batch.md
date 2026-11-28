@@ -4106,3 +4106,42 @@ git diff --check: OK
 ```
 
 摄像头现场复测仍是下一步；本节只证明任务场景不再改变手掌安装坐标。
+
+#### Task 04 完整现场复测
+
+命令：
+
+```powershell
+E:\python3.11.7\python.exe `
+  F:\simulation_platform\devtools\task_entries\task_04_uprearcup.py
+```
+
+本次产生完整报告和完成标记：
+
+```text
+outputs/paper_eval/camera30_20261128/vision_04_uprearcup.json
+outputs/paper_eval/camera30_20261128/telemetry_04_uprearcup_right.jsonl
+outputs/paper_eval/camera30_20261128/_state/task_04_uprearcup.done
+status=failed
+```
+
+遥测统计：
+
+```text
+camera frames = 752
+valid hand frames = 390
+valid target palm frames = 487
+hand_frame_error_deg median = 0.47
+hand_frame_error_deg p95 = 38.98
+target palm normal z median = 0.914
+solved palm normal z median = 0.905
+```
+
+p95 偏大来自快速转动/追踪丢失后的姿态变化；稳态中位数说明水平掌面目标
+和 IK 解一致。该次正式 trial 中杯子由
+`[0.192, -0.231, 0.930]` 变为 `[0.353, -0.258, 0.930] m`，没有完成
+`uprearcup` 成功判据，实际耗时 `37.6 s` 后记为失败。
+
+因此本轮解决了“任务场景改变手掌安装矩阵”和“手腕旋转不能启动”的两个
+根因；Task 04 的后续问题已转为真实任务操作/接触失败，不再归因于摄像头
+掌面映射。

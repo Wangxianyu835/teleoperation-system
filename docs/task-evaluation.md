@@ -690,6 +690,28 @@ Task 01/02/03 成功后，Task 04 在“控制代码相同”的情况下仍出�
 完整 `tests.test_arm_ik_multi_robot` 62/62、`tests.test_task_audit`
 105/105 通过。
 
+Task 04 随后完成了一次不中断的摄像头 trial，报告与遥测为：
+
+```text
+vision_04_uprearcup.json
+telemetry_04_uprearcup_right.jsonl
+```
+
+关键读数：
+
+```text
+camera frames = 752
+valid hand frames = 390
+target palm normal z median = 0.914
+solved palm normal z median = 0.905
+hand_frame_error_deg median = 0.47
+```
+
+掌面映射已稳定，但任务在 `37.6 s` 后失败：杯子只从
+`[0.192, -0.231, 0.930]` 移动到
+`[0.353, -0.258, 0.930] m`，没有完成任务判据。`.done` 标记如实记录
+`status=failed`。
+
 额外做了严格水平目标测试：
 
 ```text
