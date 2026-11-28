@@ -4195,3 +4195,34 @@ git diff --check: OK
 ```
 
 摄像头现场复测在下一次 Task 04 trial 中记录。
+
+#### 共享工作区的杯子预抓取修正
+
+第一次共享桌高复测在标定阶段停止，没有完成 trial。启动日志显示：
+
+```text
+table top=1.114 near_edge=0.080
+camera uprearcup: cup pre-grasp center
+  [-0.203, -0.238, 1.154]
+```
+
+通用布局已经把杯子放在可达桌面；随后任务专用的
+`_place_uprearcup_camera_grasp()` 又按 settle 后的当前手位置搬杯子，
+把它移到了机器人躯干后方。这个步骤正是前三项没有的场景差异。
+
+现在取消 Task 04 的“杯子直接塞进当前手心”步骤，只保留：
+
+- 杯体防滚复合形状；
+- 与前三项相同的通用 IK 可达布局；
+- 真实接触、抓取和任务判据。
+
+测试同时增加了杯体桌面支撑和“杯子必须在机器人前方可达区”的断言。
+
+验证：
+
+```text
+targeted uprearcup scene test: 1 test / OK
+tests.test_task_audit: 105 tests / OK
+```
+
+该次中断运行没有报告、没有 `.done` 覆盖，不计成功或失败结果。

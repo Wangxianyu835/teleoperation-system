@@ -2326,8 +2326,6 @@ class TaskScene:
         if camera_balltrashcan_setup:
             clamp_exclusions.extend(("ball", "trashcan"))
         self._clamp_to_reach(exclude_keys=tuple(clamp_exclusions))
-        if camera_cup_stability:
-            self._place_uprearcup_camera_grasp(side=side or "right")
         if camera_pickplace_spacing:
             self._place_pickplace_cube_camera_grasp(side=side or "right")
         elif camera_cube_pre_grasp:
