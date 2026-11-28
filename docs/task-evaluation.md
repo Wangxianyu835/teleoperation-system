@@ -625,4 +625,32 @@ Pinocchio/Python 环境、鼠标 picking、trial JSON、逐帧遥测、快照和
 该次窗口在 trial 完成前关闭，没有正式报告，不能计 Task 04 成功；但它直接
 验证了启动门现在可由手腕旋转打开，且掌面目标确实进入了 IK。
 
+### 8.8 掌面轴的四段取证（2026-11-28）
+
+quickcheck 与任务入口共用 `RealtimeArmBridge`，但控制调用并不完全相同：
+
+- quickcheck 的 `ArmSceneDriver.solve_each()` 调用一次 `adapter.solve()`；
+- `CameraPolicy` 在 `adapter.solve()` 后还调用 `refine_orientation()`。
+
+在还没有四段轴证据前，不能判断差异来自输入掌面基、`AxisMap`、绝对
+`hand_base` 目标还是第二次 IK。任务遥测现在记录：
+
+```text
+hand_world_fingers / hand_world_thumb / hand_world_normal
+hand_target_fingers / hand_target_thumb / hand_target_normal
+hand_solved_fingers / hand_solved_thumb / hand_solved_normal
+hand_base_orientation（实际机器人手基座姿态）
+```
+
+操作者把手掌水平放置时：
+
+- `hand_world_normal` 应接近 MediaPipe 世界坐标的竖直轴；
+- `hand_target_normal` 应经过 `AxisMap` 后接近机器人基座 z；
+- `hand_solved_normal` 应是 IK 期望兑现的掌面法向；
+- 实际 `hand_base_orientation` 应与此一致。
+
+若前两者正确而 `hand_solved_normal` 错，问题在任务侧多出的
+`refine_orientation()`；若 `hand_target_normal` 已经错，问题在掌面基或轴映射，
+不应继续调 IK。
+
 

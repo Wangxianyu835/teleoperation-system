@@ -4033,6 +4033,17 @@ class CameraPolicy:
             if slot is not None and slot < action.size:
                 action[slot] = float(value)
         self.action = action
+        world_hand_frame = self.bridge.hand_frame_world_target()[self.side]
+        try:
+            solved_hand_frame = self.adapter.hand_geometry_base(self.side)
+        except (AttributeError, p.error):
+            solved_hand_frame = None
+
+        def _frame_column(frame, column):
+            return (None if frame is None else [
+                round(float(value), 5)
+                for value in np.asarray(frame, dtype=np.float64)[:, column]])
+
         self.last_info = {
             "valid": bool(target.valid), "held": bool(target.held),
             "reason": target.reason, "source": target.source,
@@ -4057,6 +4068,15 @@ class CameraPolicy:
             "wrist_pose": self.wrist_pose,
             "hand_frame_source": ("hand_base" if hand_frame is not None
                                   else "wrist_relative"),
+            "hand_world_fingers": _frame_column(world_hand_frame, 0),
+            "hand_world_thumb": _frame_column(world_hand_frame, 1),
+            "hand_world_normal": _frame_column(world_hand_frame, 2),
+            "hand_target_fingers": _frame_column(hand_frame, 0),
+            "hand_target_thumb": _frame_column(hand_frame, 1),
+            "hand_target_normal": _frame_column(hand_frame, 2),
+            "hand_solved_fingers": _frame_column(solved_hand_frame, 0),
+            "hand_solved_thumb": _frame_column(solved_hand_frame, 1),
+            "hand_solved_normal": _frame_column(solved_hand_frame, 2),
             "hand_frame_error_deg": round(
                 float(self.adapter.hand_frame_error_deg(self.side)), 2),
             "shoulder_shift_mm": round(

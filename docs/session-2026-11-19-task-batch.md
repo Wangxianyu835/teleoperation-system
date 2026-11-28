@@ -3949,3 +3949,53 @@ outputs/paper_eval/camera30_20261128/telemetry_04_uprearcup_right.jsonl
 因此这次解锁确实由手腕旋转触发，而不是由平移或鼠标造成。掌面从加载姿态
 转向目标后，`hand_base` 三轴跟踪误差低于约 `5°`。该结果只证明启动门与
 手掌姿态链路已打通；完整 uprearcup 任务仍待一次不中断的正式 trial。
+
+### 2026-11-28 quickcheck 与任务入口的掌面轴审计
+
+修改前检查点：
+`checkpoint-20261128-palm-axis-audit`。
+
+用户指出 quickcheck 手感正常、任务入口手掌仍竖直，不能再只按“两边都调用
+`RealtimeArmBridge`”认定控制路径相同。逐行对比发现至少两处真实差异：
+
+1. `ArmSceneDriver.solve_each()` 调用一次
+   `PyBulletArmIK.solve()`；`CameraPolicy._read_frame()` 在同一个解之后还会
+   调用 `refine_orientation()`，第二次改写腕链关节；
+2. 任务遥测以前只记录机器人实际 `hand_base_orientation`，没有记录
+   MediaPipe 原始掌面轴、映射后目标掌面轴和 IK 求解后的掌面轴，因此无法
+   区分“输入目标本来就是竖的”和“输入目标水平但 IK 改成了竖的”。
+
+本轮先补只读诊断，不改控制：
+
+- `RealtimeArmBridge` 保存并暴露 `hand_frame_world_target()`；
+- Task 遥测 `arm_info` 增加 `hand_world_*`、`hand_target_*` 和
+  `hand_solved_*` 三组手指/拇指/掌面法向轴；
+- 原有 `hand_frame_target()`、IK、误差和启动门逻辑不变。
+
+验证：
+
+```powershell
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib"
+E:\python3.11.7\python.exe -m unittest `
+  tests.test_arm_realtime_bridge.WristLocalOrientationTests -v
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+```
+
+结果：
+
+```text
+WristLocalOrientationTests: Ran 9 tests / OK
+tests.test_task_audit: Ran 105 tests / OK
+py_compile: OK
+git diff --check: OK
+```
+
+下一份现场遥测必须同时检查：
+
+- 手掌水平时 `hand_world_normal` 是否接近世界竖直轴；
+- `hand_target_normal` 是否仍竖直；
+- `hand_solved_normal` 是否被 IK 改成水平；
+- `hand_base_orientation` 对应的实际掌面法向。
+
+这四组轴是下一步选择“修输入坐标”还是“去掉/修正重复 IK 精修”的判据。

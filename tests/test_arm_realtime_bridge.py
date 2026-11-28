@@ -1313,6 +1313,9 @@ class WristLocalOrientationTests(unittest.TestCase):
                     @ np.diag([1.0, -1.0, -1.0]))
         np.testing.assert_allclose(
             bridge.hand_frame_target()["right"], expected, atol=1e-12)
+        np.testing.assert_allclose(
+            bridge.hand_frame_world_target()["right"],
+            anatomical_hand_frame(hand, arm, "right"), atol=1e-12)
         previous = bridge.hand_frame_target()["right"].copy()
         bridge.update(arms_world={"right": arm}, hands=None, frame_dt=0.1)
         np.testing.assert_allclose(
@@ -1320,6 +1323,7 @@ class WristLocalOrientationTests(unittest.TestCase):
         for _ in range(5):
             bridge.update(arms_world={"right": arm}, hands=None, frame_dt=0.1)
         self.assertIsNone(bridge.hand_frame_target()["right"])
+        self.assertIsNone(bridge.hand_frame_world_target()["right"])
 
     def test_the_anatomical_frame_puts_thumb_side_on_positive_y_both_hands(self):
         for side in ("left", "right"):

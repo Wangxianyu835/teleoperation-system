@@ -1277,6 +1277,8 @@ class RealtimeArmBridge:
         #: 这一帧当前手掌几何坐标系（列 = 指向前 / 拇指侧 / 掌面法向），已由
         #: ``AxisMap`` 换到机器人基座轴。``hand_base`` 模式直接消费它。
         self._current_hand_frames = {side: None for side in self.sides}
+        self._current_hand_world_frames = {
+            side: None for side in self.sides}
         self._current_hand_frame_age = {
             side: float("inf") for side in self.sides}
         #: 掌面基丢帧时沿用上一次掌面旋转的窗口（秒，见 ``PALM_HOLD_S``）。0 = 立即退回三点基。
@@ -1790,6 +1792,9 @@ class RealtimeArmBridge:
                 if filtered_quaternion is not None:
                     target_frame = matrix_from_quaternion(filtered_quaternion)
             if target_frame is not None:
+                self._current_hand_world_frames[side] = (
+                    None if frame is None else np.asarray(
+                        frame, dtype=np.float64).copy())
                 self._current_hand_frames[side] = target_frame
                 self._current_hand_frame_age[side] = 0.0
             else:
@@ -1801,6 +1806,7 @@ class RealtimeArmBridge:
                     self._current_hand_frame_age[side] = age
                 else:
                     self._current_hand_frames[side] = None
+                    self._current_hand_world_frames[side] = None
                     self._current_hand_frame_age[side] = float("inf")
             self._collect_calibration(side, inputs[side])
         self.frames += 1
@@ -2664,6 +2670,13 @@ class RealtimeArmBridge:
                        else self._current_hand_frames[side].copy())
                 for side in self.sides}
 
+    def hand_frame_world_target(self) -> dict:
+        """Current operator palm frame before ``AxisMap`` and hand roll."""
+        return {side: (
+            None if self._current_hand_world_frames.get(side) is None
+            else self._current_hand_world_frames[side].copy())
+            for side in self.sides}
+
     @staticmethod
     def _bend_of(upper, fore):
         """``(上臂向量, 前臂向量)`` -> 肘弯（度），口径与 ``elbow_bend_degrees`` 完全一致。
@@ -3039,6 +3052,8 @@ class RealtimeArmBridge:
                        "held_reason": {side: {kind: 0 for kind in HOLD_REASONS}
                                        for side in self.sides}}
         self._current_hand_frames = {side: None for side in self.sides}
+        self._current_hand_world_frames = {
+            side: None for side in self.sides}
         self._current_hand_frame_age = {
             side: float("inf") for side in self.sides}
         if recalibrate:
