@@ -589,4 +589,26 @@ Pinocchio/Python 环境、鼠标 picking、trial JSON、逐帧遥测、快照和
 `camera.calibrate_mode` 可直接核对。此次不修改 `hand_base`、
 `hand_roll_deg=180`、腕部姿态 scope、抖动滤波、Dex 手部映射或 IK。
 
+### 8.7 启动门接受手腕旋转（2026-11-28）
+
+进一步现场确认：手掌水平时机器人掌面竖直，原因还包括启动门只接受腕位置
+平移。标定完成后的 `12` 帧保持结束后，如果操作者只转手腕、不移动位置，
+原逻辑不会打开启动门，机械臂继续锁在加载姿态。
+
+现在启动门接受两种连续 `3` 帧的意图证据：
+
+- 腕位置相对标定起点移动至少 `50 mm`；
+- 掌面相对机器人实际掌面或标定起点转动至少 `15°`。
+
+对应参数：
+
+```text
+--camera-startup-motion-mm 50
+--camera-startup-orientation-deg 15
+--camera-startup-confirm-frames 3
+```
+
+第二项只看 `hand_base` 三轴掌面帧；掌面帧不可用时不会凭位置噪声解锁。
+启动门关闭期间仍在 `arm_info` 记录旋转误差、阈值及帧可用性。
+
 

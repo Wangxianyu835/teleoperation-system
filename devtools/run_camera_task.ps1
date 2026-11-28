@@ -69,6 +69,7 @@ try {
         "--camera-hand-force", "600",
         "--hand-smoothing", "0.50",
         "--camera-arm-calibrate-mode", "track",
+        "--camera-startup-orientation-deg", "15",
         "--camera-grasp-assist", "on",
         "--max-sim-s", "45",
         "--max-wall-s", "120",

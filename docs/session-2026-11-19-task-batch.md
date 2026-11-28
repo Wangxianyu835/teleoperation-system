@@ -3851,3 +3851,69 @@ tests.test_task_audit: Ran 104 tests / OK
 
 截至本节写入时尚未重新运行摄像头 Task 04，因此这里只证明参数接线与任务
 审计通过；初始手腕一致性仍需下一份现场遥测和报告确认。
+
+### 2026-11-28 仅旋转手腕时机器人掌面仍竖直
+
+修改前检查点：
+`checkpoint-20261128-startup-wrist-orientation`，提交 `0ffbcf9`。
+
+Task 04 的 `track` 现场运行已有遥测：
+
+```text
+outputs/paper_eval/camera30_20261128/telemetry_04_uprearcup_right.jsonl
+帧数 = 514
+首次有效右臂帧 = 305
+标定完成 = 341
+```
+
+窗口在完整 trial 前被关闭，因此没有 JSON 报告，也没有 `.done` 标记。
+该次运行不能算 Task 04 成功。
+
+用户进一步反馈：手掌水平张开时，机器人掌面仍竖直。检查
+`_update_startup_gate()` 发现，启动门只接受腕目标平移超过 `50 mm`；
+仅仅旋转手腕不会打开启动门。门关闭时 `_read_frame()` 在 IK 之前返回，
+机械臂继续被强电机锁在加载姿态，因此 `hand_base` 掌面映射根本没有执行。
+
+修改：
+
+- 启动门继续保留原来的 `50 mm` 平移条件；
+- 新增 `15°` 掌面旋转条件，必须连续确认 `3` 帧；
+- 同时比较当前目标掌面与机器人实际掌面、标定起点掌面，避免操作者一开始
+  就摆水平掌面时漏检；
+- 启动门关闭时记录 `startup_orientation_error_deg`、阈值、最大值以及
+  目标/实际掌面帧是否可用；
+- 不改 `hand_base`、`hand_roll_deg=180`、腕部 IK、Dex 手部和位置映射；
+- Python/PowerShell 两个30任务入口显式传
+  `--camera-startup-orientation-deg 15`。
+
+先运行针对性单测：
+
+```powershell
+E:\python3.11.7\python.exe -m unittest `
+  tests.test_task_audit.CameraHandPolicyTests.test_startup_gate_requires_confirmed_motion_from_calibrated_target `
+  tests.test_task_audit.CameraHandPolicyTests.test_a_wrist_rotation_opens_the_startup_gate_without_translation `
+  tests.test_task_audit.CameraHandPolicyTests.test_cli_defaults_enable_camera_hands_with_faithful_limits -v
+```
+
+结果：
+
+```text
+Ran 3 tests / OK
+py_compile: OK
+git diff --check: OK
+```
+
+完整任务审计：
+
+```powershell
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+```
+
+结果：
+
+```text
+Ran 105 tests / OK
+```
+
+摄像头现场复测在下一小节记录；在取得新遥测前，不把单元测试当作掌面朝向
+已经修好的现场证据。

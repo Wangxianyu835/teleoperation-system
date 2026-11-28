@@ -422,6 +422,21 @@ def limit_pose_step(current, desired, max_step):
     return previous + offset * (limit / distance), True
 
 
+def hand_frame_axis_error_deg(desired, actual) -> float:
+    """Worst angular error between the three matching palm-frame axes."""
+    if desired is None or actual is None:
+        return 0.0
+    desired = np.asarray(desired, dtype=np.float64)
+    actual = np.asarray(actual, dtype=np.float64)
+    if desired.shape != (3, 3) or actual.shape != (3, 3):
+        return 0.0
+    worst = 0.0
+    for axis in range(3):
+        dot = float(np.clip(desired[:, axis] @ actual[:, axis], -1.0, 1.0))
+        worst = max(worst, float(np.degrees(np.arccos(dot))))
+    return worst
+
+
 def has_pinky_side_support(link_names):
     """Require the pinky knuckle to close the only side wall."""
     lowered = [str(name).lower() for name in link_names]
@@ -2529,6 +2544,7 @@ class CameraPolicy:
                  target_speed_m_s: float = 0.60,
                  startup_hold_frames: int = 12,
                  startup_motion_m: float = 0.05,
+                 startup_orientation_deg: float = 15.0,
                  startup_confirm_frames: int = 3,
                  target_deadband_m: float = 0.002,
                  freeze_objects: bool = True):
@@ -2614,13 +2630,18 @@ class CameraPolicy:
         self.target_speed_m_s = max(0.0, float(target_speed_m_s))
         self.startup_hold_frames = max(0, int(startup_hold_frames))
         self.startup_motion_m = max(0.0, float(startup_motion_m))
+        self.startup_orientation_deg = max(
+            0.0, float(startup_orientation_deg))
         self.startup_confirm_frames = max(1, int(startup_confirm_frames))
         self.target_deadband_m = max(0.0, float(target_deadband_m))
         self.tracking_frames = 0
         self.tracking_started = False
         self.startup_target_position = None
+        self.startup_hand_frame = None
         self.startup_motion_frames = 0
         self.startup_target_motion_max_m = 0.0
+        self.startup_orientation_error_deg = 0.0
+        self.startup_orientation_max_deg = 0.0
         self.startup_arm_drift_max_m = 0.0
         self.startup_arm_drift_samples = 0
         self.freeze_objects = bool(freeze_objects)
@@ -3505,7 +3526,8 @@ class CameraPolicy:
         self.last_commanded_target = wanted.copy()
         return tuple(float(value) for value in wanted), changed
 
-    def _update_startup_gate(self, target_position):
+    def _update_startup_gate(self, target_position, hand_frame=None,
+                             actual_hand_frame=None):
         """Return whether intentional post-calibration motion has been confirmed."""
         target_position = np.asarray(target_position, dtype=np.float64)
         if self.startup_target_position is None:
@@ -3513,8 +3535,17 @@ class CameraPolicy:
             # are not guaranteed to coincide.  Use the first post-calibration
             # target as the zero the operator must intentionally leave.
             self.startup_target_position = target_position.copy()
+            self.startup_hand_frame = (
+                None if hand_frame is None
+                else np.asarray(hand_frame, dtype=np.float64).copy())
         displacement = float(np.linalg.norm(
             target_position - self.startup_target_position))
+        orientation_error = max(
+            hand_frame_axis_error_deg(hand_frame, actual_hand_frame),
+            hand_frame_axis_error_deg(hand_frame, self.startup_hand_frame))
+        self.startup_orientation_error_deg = orientation_error
+        self.startup_orientation_max_deg = max(
+            self.startup_orientation_max_deg, orientation_error)
         if not self.tracking_started:
             self.startup_target_motion_max_m = max(
                 self.startup_target_motion_max_m, displacement)
@@ -3522,7 +3553,8 @@ class CameraPolicy:
             return True, displacement
         if self.tracking_frames <= self.startup_hold_frames:
             self.startup_motion_frames = 0
-        elif displacement >= self.startup_motion_m:
+        elif (displacement >= self.startup_motion_m
+              or orientation_error >= self.startup_orientation_deg):
             self.startup_motion_frames += 1
         else:
             self.startup_motion_frames = 0
@@ -3764,10 +3796,16 @@ class CameraPolicy:
         self._arm_stationary = (
             bool(arm_gate.update(arm_world.get(self.side)))
             if arm_gate is not None else False)
+        hand_frame = self.bridge.hand_frame_target()[self.side]
         if self.calibrated:
             self.tracking_frames += 1
             was_tracking = self.tracking_started
-            gate_open, displacement = self._update_startup_gate(target.position)
+            try:
+                actual_hand_frame = self.adapter.hand_geometry_base(self.side)
+            except (AttributeError, p.error):
+                actual_hand_frame = None
+            gate_open, displacement = self._update_startup_gate(
+                target.position, hand_frame, actual_hand_frame)
             if not gate_open:
                 if actual_before is not None:
                     actual_base = np.asarray(
@@ -3783,6 +3821,15 @@ class CameraPolicy:
                     "startup_motion_mm": round(displacement * 1000.0, 2),
                     "startup_motion_threshold_mm": round(
                         self.startup_motion_m * 1000.0, 2),
+                    "startup_orientation_error_deg": round(
+                        self.startup_orientation_error_deg, 2),
+                    "startup_orientation_threshold_deg": round(
+                        self.startup_orientation_deg, 2),
+                    "startup_orientation_max_deg": round(
+                        self.startup_orientation_max_deg, 2),
+                    "startup_hand_frame_available": hand_frame is not None,
+                    "startup_actual_hand_frame_available": (
+                        actual_hand_frame is not None),
                     "startup_motion_confirm_frames": self.startup_motion_frames,
                     "startup_motion_confirm_required": self.startup_confirm_frames,
                     "startup_target_motion_max_mm": round(
@@ -3943,7 +3990,6 @@ class CameraPolicy:
             self.adapter.target_in_world(wanted, "base"), dtype=np.float64)
         orientation = None
         orientation_frame = "absolute"
-        hand_frame = self.bridge.hand_frame_target()[self.side]
         settle_frame = getattr(self, "_grasp_settle_hand_frame", None)
         capture_frame = getattr(self, "_ball_capture_hand_frame", None)
         hand_frame = ball_capture_hand_frame(
@@ -6527,6 +6573,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--camera-startup-motion-mm", type=float, default=50.0,
                         help="标定后腕目标至少移动多少毫米才认定开始操作"
                              "（default 50 mm）")
+    parser.add_argument("--camera-startup-orientation-deg", type=float,
+                        default=15.0,
+                        help="标定后掌面至少转动多少度也可打开启动门"
+                             "（default 15 deg；只转手腕、不移动位置时也跟手）")
     parser.add_argument("--camera-startup-confirm-frames", type=int, default=3,
                         help="超过启动位移后还需连续多少帧才开门"
                              "（default 3，约 0.15 s）")
@@ -6670,6 +6720,8 @@ def main(argv=None) -> int:
                        0, int(args.camera_startup_hold_frames)),
                    "startup_motion_m": max(
                        0.0, float(args.camera_startup_motion_mm)) / 1000.0,
+                   "startup_orientation_deg": max(
+                       0.0, float(args.camera_startup_orientation_deg)),
                    "startup_confirm_frames": max(
                        1, int(args.camera_startup_confirm_frames)),
                    "target_deadband_m": max(

@@ -1033,6 +1033,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(args.camera_grasp_assist, "on")
         self.assertEqual(args.camera_freeze_objects, "on")
         self.assertEqual(args.camera_startup_motion_mm, 50.0)
+        self.assertEqual(args.camera_startup_orientation_deg, 15.0)
         self.assertEqual(args.camera_startup_confirm_frames, 3)
         self.assertEqual(args.camera_target_deadband_mm, 2.0)
         self.assertEqual(args.camera_target_speed_mm_s, 600.0)
@@ -1378,9 +1379,13 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.tracking_started = False
         policy.startup_hold_frames = 2
         policy.startup_motion_m = 0.05
+        policy.startup_orientation_deg = 15.0
         policy.startup_confirm_frames = 3
+        policy.startup_hand_frame = None
         policy.startup_motion_frames = 0
         policy.startup_target_motion_max_m = 0.0
+        policy.startup_orientation_error_deg = 0.0
+        policy.startup_orientation_max_deg = 0.0
         policy.tracking_frames = 1
 
         opened, _distance = policy._update_startup_gate((0.2, 0.0, 1.0))
@@ -1394,6 +1399,41 @@ class CameraHandPolicyTests(unittest.TestCase):
             self.assertFalse(opened)
             self.assertAlmostEqual(distance, 0.06)
         opened, _distance = policy._update_startup_gate((0.26, 0.0, 1.0))
+        self.assertTrue(opened)
+
+    def test_a_wrist_rotation_opens_the_startup_gate_without_translation(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.startup_target_position = None
+        policy.startup_hand_frame = None
+        policy.tracking_started = False
+        policy.startup_hold_frames = 2
+        policy.startup_motion_m = 0.05
+        policy.startup_orientation_deg = 15.0
+        policy.startup_confirm_frames = 3
+        policy.startup_motion_frames = 0
+        policy.startup_target_motion_max_m = 0.0
+        policy.startup_orientation_error_deg = 0.0
+        policy.startup_orientation_max_deg = 0.0
+        policy.tracking_frames = 1
+        target_position = (0.2, 0.0, 1.0)
+        desired = np.array(((0.0, 1.0, 0.0),
+                            (0.0, 0.0, 1.0),
+                            (1.0, 0.0, 0.0)))
+        actual = np.eye(3)
+
+        opened, _distance = policy._update_startup_gate(
+            target_position, desired, actual)
+        self.assertFalse(opened)
+        self.assertAlmostEqual(policy.startup_orientation_error_deg, 90.0)
+
+        policy.tracking_frames = 3
+        for _ in range(2):
+            opened, distance = policy._update_startup_gate(
+                target_position, desired, actual)
+            self.assertFalse(opened)
+            self.assertAlmostEqual(distance, 0.0)
+        opened, _distance = policy._update_startup_gate(
+            target_position, desired, actual)
         self.assertTrue(opened)
 
     def test_startup_hold_uses_strong_arm_and_normal_hand_force(self):
