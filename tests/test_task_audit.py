@@ -1024,6 +1024,8 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.grasp_intent_from_hand(None, 0.0, 0.10))
         self.assertTrue(EVAL.grasp_intent_from_hand("fist", 0.8, 0.2))
         self.assertTrue(EVAL.explicit_open_requested(None, 0.05))
+        self.assertTrue(EVAL.explicit_open_requested(None, 0.29))
+        self.assertFalse(EVAL.explicit_open_requested(None, 0.31))
         self.assertFalse(EVAL.explicit_open_requested(None, 0.40))
         self.assertFalse(EVAL.explicit_open_requested("fist", 0.05))
         self.assertFalse(EVAL.ball_grasp_intent_from_hand(

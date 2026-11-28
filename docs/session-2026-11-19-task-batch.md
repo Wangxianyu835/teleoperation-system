@@ -3340,6 +3340,61 @@ middle_inter  = 0.95570 rad
 仍属于 `proxy weld`，不等同于纯摩擦抓取，也未证明 `balltrashcan`
 完整任务成功。
 
+### 2026-11-28 松开手掌与释放小球的双延迟
+
+修改前检查点：
+`checkpoint-20261128-1715-explicit-open-release`，提交 `35f08f9`。
+
+#### v104 实测时间线
+
+机器人手指开始松开：
+
+```text
+frame 515  dex_raw_finger_closure = 0.292, pinch 已经为 none
+frame 530  explicit_open_requested 才变为 true
+frame 531  grasp_release_requested = true
+frame 532  index_intermediate 实际值从 1.10345 -> 0.20218
+frame 538  grasp_constraint_active 仍为 true
+frame 539  grasp_constraint_active 才变为 false
+```
+
+因此有两个独立延迟：
+
+1. Dex 闭合度 `0.292` 时手掌已经明显在张开，但旧阈值要求
+   `<=0.15`，第一段多等约 15 个视频帧；
+2. 第 531 帧确认释放后，手指第 532 帧已经打开，但约束还要等
+   `grasp_release_confirm_steps = 96` 个物理步，第二段又多等约 8 个视频帧。
+
+#### 修改
+
+1. `explicit_open_requested()` 的 Dex 闭合度阈值从 `0.15` 调整为 `0.30`；
+2. 仍要求连续两帧张手，避免单帧 landmark 闪断误释放；
+3. `grasp_release_confirm_steps` 从 `substeps * 8 = 96` 个物理步
+   降为 `substeps = 12` 个物理步，约一个相机周期、50 ms；
+4. 非球物体的接触关闭仍使用相同释放步数，避免两套释放行为不一致。
+
+#### 验证
+
+```text
+CameraHandPolicyTests: Ran 56 tests / OK
+tests.test_task_audit: Ran 94 tests / OK
+check_gbk_safe.py --strict: [OK]
+```
+
+新增边界断言：
+
+```text
+explicit_open_requested(None, 0.29) == true
+explicit_open_requested(None, 0.31) == false
+```
+
+#### v105 边界
+
+v105 使用新释放参数运行 60 秒，但本轮没有形成稳定三指焊接，因此没有
+“焊接后松手”的有效现场样本，不能把释放延迟写成现场已验收。
+遥测保留在：
+`outputs/telemetry/fast_release_v105_20261128_right.jsonl`。
+
 ### 2026-11-28 手臂流畅度：移除任务层腕位冻结
 
 #### 与 `run_arm_quickcheck.py` 的差异

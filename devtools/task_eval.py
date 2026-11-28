@@ -401,7 +401,7 @@ def explicit_open_requested(pinch_finger, raw_closure):
     """An observed open hand, not a missing pinch label by itself."""
     return bool(
         pinch_finger is None
-        and float(raw_closure or 0.0) <= 0.15)
+        and float(raw_closure or 0.0) <= 0.30)
 
 
 def limit_pose_step(current, desired, max_step):
@@ -2634,7 +2634,10 @@ class CameraPolicy:
         # Confirm on camera-frame time, not one 240 Hz physics frame.  Hand
         # classification commonly flickers for a frame while the fist stays closed.
         self.grasp_attach_confirm_steps = max(12, self.substeps * 2)
-        self.grasp_release_confirm_steps = max(12, self.substeps * 8)
+        # Two camera-frame open confirmation already rejects flicker.  A
+        # second 0.4 s constraint hold made the ball remain stuck after the
+        # robot hand had visibly opened.
+        self.grasp_release_confirm_steps = max(2, self.substeps)
         self.grasp_max_attach_gap_m = 0.12
         self.grasp_candidate_steps = 0
         self.grasp_candidate_key = None
