@@ -2976,3 +2976,77 @@ BALL_THUMB_OPPOSITION_PITCH = 0.40
 已启动 v78 摄像头测试，但连续多帧未检测到右手，标定停在 `cal=right=0/30`，
 没有产生有效机器人输入。该次运行被主动停止，不记为任务失败，也不计入成功率。
 摄像头现场抓取仍待下一次有人在镜头前完成复测。
+
+### 2026-11-28 接触后指节约束（proxy）：从 hand base 改为实际手指
+
+#### 策略变更
+
+用户明确要求：纯物理抓取难度过高，允许在“捏稳那一刻”创建闭合约束，
+让手指粘住物体。该模式只作为 `physics proxy` 报告，不冒充纯物理成功率。
+
+最初的 `--camera-grasp-assist on` 会把物体固定到
+`R_hand_base_link`。v79 现场已经触发：
+
+```text
+grasp attached: ball (hand gap 106 mm)
+```
+
+但用户指出这不是手指粘球，而是球被吸到手的其他位置，因此改为：
+
+1. 只在真实接触中寻找 `thumb/index/middle` 指节；
+2. 约束 parent 使用实际接触指节，不使用 hand base；
+3. 球相对该指节的当前位姿保持不变，不在创建约束时移动；
+4. 绑定后临时关闭这只手的指球碰撞，避免固定约束和接触求解器互顶；
+5. 张开手释放时恢复碰撞并删除约束。
+
+#### 现场问题与修正
+
+v80/v81：
+
+- 约束可以触发，但当时仍锚定到 `R_thumb_proximal`；
+- 绑定后 9–12 个高刚度接触同时存在，单帧接触力达到数千牛；
+- 腕部跟随滞后一度达到 `102 mm`，用户反馈“捏稳后手和手臂无法移动”。
+
+v82：
+
+- `contact grip stop: trashcan` 会在球任务中错误冻结手部关节；
+- 已在球任务中禁止把垃圾桶等非目标物体作为 contact-grip 对象；
+- 球任务仍只允许 `ball` 进入手部接触锁存。
+
+v83/v84：
+
+- 球 pinch 阈值由 `0.35` 调整为 `0.25`，因为现场稳定 pinch 实测约
+  `0.30–0.31`；
+- 候选接触允许短暂闪断，不再一帧无候选就立即清零；
+- 拇指与食指/中指接触组出现 2 个物理步后即创建指节约束；
+- 绑定后关闭右手全部指节与该球的碰撞，释放时恢复。
+
+#### v84 结果
+
+报告：
+`outputs/task_eval/balltrashcan_live_test_20261128_v84_proxy.json`。
+
+```text
+grasp_constraint_mode       = contact_finger_proxy
+grasp_constraint_parent     = R_thumb_proximal
+grasp_attach_count          = 1
+grasp_release_count         = 0
+last_arm_error_mm           = 6.66
+final ball position         = [0.358706, 0.134539, 1.594054]
+gui_mouse_picking_mode      = always
+sphere_contact_correction_steps = 0
+task success                = false
+```
+
+结论：
+
+- “捏稳后手和手臂不能移动”已解决，腕部最终跟随误差约 `6.66 mm`；
+- 球随指节约束被抬到 `z=1.594 m`；
+- 当前仍未完成任务，原因是球没有进入垃圾桶，不是抓取或抬臂阶段；
+- 该成功条件属于 proxy，不能计入纯物理成功率。
+
+测试结果：
+
+```text
+93 passed, 5 subtests passed
+```

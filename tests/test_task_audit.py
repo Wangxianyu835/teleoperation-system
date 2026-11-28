@@ -656,6 +656,12 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertTrue(EVAL.contact_grip_update_due(
             "balltrashcan", 3, 3))
         self.assertTrue(EVAL.contact_grip_update_due("pickcube", 1, 3))
+        self.assertTrue(EVAL.contact_grip_object_allowed(
+            "balltrashcan", "ball"))
+        self.assertFalse(EVAL.contact_grip_object_allowed(
+            "balltrashcan", "trashcan"))
+        self.assertTrue(EVAL.contact_grip_object_allowed(
+            "pickcube", "cube"))
 
     def test_contact_force_filter_decays_instead_of_resetting(self):
         held = EVAL.filter_contact_force(4.0, 0.0)
@@ -1065,6 +1071,14 @@ class CameraHandPolicyTests(unittest.TestCase):
             True, True, False, False))
         self.assertFalse(EVAL.latched_ball_thumb_gate(
             True, False, True, True))
+        self.assertTrue(EVAL.ball_grasp_assist_contact_ready([
+            "R_thumb_distal", "R_index_intermediate"]))
+        self.assertTrue(EVAL.ball_grasp_assist_contact_ready([
+            "R_thumb_intermediate", "R_middle_distal"]))
+        self.assertTrue(EVAL.ball_grasp_assist_contact_ready([
+            "R_thumb_proximal", "R_index_intermediate"]))
+        self.assertFalse(EVAL.ball_grasp_assist_contact_ready([
+            "R_thumb_distal", "R_ring_intermediate"]))
         self.assertEqual(
             0.50, EVAL.ball_thumb_capture_target(1.10, 0.50, True))
         self.assertEqual(
@@ -1303,6 +1317,86 @@ class CameraHandPolicyTests(unittest.TestCase):
             self.assertIsNone(policy.grasp_constraint)
             self.assertEqual(1, policy.grasp_release_count)
             remove.assert_called_once()
+
+    def test_ball_assist_welds_to_contacting_finger_not_hand_base(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.grasp_assist_enabled = True
+        policy.manual_grasp = False
+        policy.grasp_min_contacts = 2
+        policy.grasp_pinch_threshold = 0.35
+        policy.grasp_link = 2
+        policy.grasp_assist_excluded = set()
+        policy.grasp_constraint = None
+        policy.grasped_object = None
+        policy.grasp_attach_count = 0
+        policy.grasp_release_count = 0
+        policy.grasp_attach_confirm_steps = 24
+        policy.grasp_release_confirm_steps = 12
+        policy.grasp_max_attach_gap_m = 0.12
+        policy.grasp_candidate_steps = 0
+        policy.grasp_candidate_key = None
+        policy.grasp_open_steps = 0
+        policy.grasp_rejected_distance = 0
+        policy.grasp_constraint_parent_link = None
+        policy.grasp_constraint_parent_name = None
+        policy.grasp_constraint_collision_links = []
+        policy.hand_names = ["R_index_intermediate_joint"]
+        policy.last_pinch = {"finger": "index", "strength": 0.8}
+        policy.last_hand = {"valid": True}
+        env = SimpleNamespace(
+            client=3, robot_id=7,
+            task=SimpleNamespace(objects={"ball": 11}),
+            robot_loader=SimpleNamespace(all_joints={
+                "R_index_intermediate_joint": 11}))
+        contacts = [[0] * 14, [0] * 14]
+        contacts[0][3], contacts[0][9] = 10, 2.0
+        contacts[1][3], contacts[1][9] = 11, 5.0
+
+        def joint_info(_body, link, **_kwargs):
+            info = [0] * 17
+            info[12] = {
+                10: b"R_thumb_distal",
+                11: b"R_index_intermediate"}[link]
+            return info
+
+        def link_state(_body, link, **_kwargs):
+            position = (0.04 if link == 2 else 0.06, 0.0, 0.0)
+            return [position, [0, 0, 0, 1], position, position,
+                    position, [0, 0, 0, 1], position]
+
+        with patch.object(EVAL.p, "getDynamicsInfo",
+                          return_value=(0.03,)), \
+                patch.object(EVAL.p, "getContactPoints",
+                             return_value=contacts), \
+                patch.object(EVAL.p, "getJointInfo",
+                             side_effect=joint_info), \
+                patch.object(EVAL.p, "getBasePositionAndOrientation",
+                             return_value=((0.05, 0.0, 0.0),
+                                           (0.0, 0.0, 0.0, 1.0))), \
+                patch.object(EVAL.p, "getLinkState",
+                             side_effect=link_state), \
+                patch.object(EVAL.p, "invertTransform",
+                             return_value=((0.0, 0.0, 0.0),
+                                           (0.0, 0.0, 0.0, 1.0))), \
+                patch.object(EVAL.p, "multiplyTransforms",
+                             return_value=((-0.01, 0.0, 0.0),
+                                           (0.0, 0.0, 0.0, 1.0))), \
+                patch.object(EVAL.p, "setCollisionFilterPair") as filter_pair, \
+                patch.object(EVAL.p, "createConstraint",
+                             return_value=99) as create:
+            for _ in range(2):
+                policy._update_grasp_assist(env)
+
+        self.assertEqual(99, policy.grasp_constraint)
+        self.assertEqual(11, create.call_args.args[1])
+        self.assertEqual(11, policy.grasp_constraint_parent_link)
+        self.assertEqual("R_index_intermediate",
+                         policy.grasp_constraint_parent_name)
+        self.assertNotEqual(
+            policy.grasp_link, policy.grasp_constraint_parent_link,
+            "ball constraint must anchor to the contacting finger")
+        filter_pair.assert_any_call(
+            7, 11, 11, -1, 0, physicsClientId=3)
 
     def test_manual_grasp_attaches_without_contact_but_stays_near_the_palm(self):
         policy = object.__new__(EVAL.CameraPolicy)
