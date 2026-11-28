@@ -541,4 +541,8 @@ resize cube (0.02, 0.02, 0.02)
 
 适用任务：`pushcube`、`pickcube`、`pickplacecube`。
 
+通用两指 `contact grip stop` 会让方块在第三根手指接触前冻结。方块任务在
+weld 前现改为跳过该 stop，继续实时闭合前三指；只有三组真实接触才进入
+cube weld。cube 遥测新增 `grasp_object` 和对应 `contacts`。
+
 

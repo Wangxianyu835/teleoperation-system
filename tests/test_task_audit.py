@@ -591,6 +591,29 @@ class CameraHandPolicyTests(unittest.TestCase):
 
         np.testing.assert_allclose(policy.action, [1.1, 0.8, 0.7])
 
+    def test_cube_does_not_freeze_after_two_contacts_before_weld(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.last_hand = {"valid": True}
+        policy.last_pinch = {"finger": "index", "strength": 0.7}
+        policy.grasp_assist_enabled = True
+        policy.manual_grasp = False
+        policy.grasp_constraint = None
+        policy.contact_grip_active = True
+        policy.contact_grip_object = "cube"
+        policy.contact_grip_targets = {"R_index_proximal_joint": 0.4}
+        policy.contact_grip_links = ["R_thumb_distal", "R_index_distal"]
+        policy.contact_grip_open_steps = 0
+        policy.action = np.array([0.6], dtype=np.float64)
+        env = SimpleNamespace(
+            task_name="pickcube",
+            task=SimpleNamespace(objects={"cube": 7}))
+
+        policy._update_contact_grip(env)
+
+        self.assertFalse(policy.contact_grip_active)
+        self.assertEqual({}, policy.contact_grip_targets)
+        self.assertEqual([0.6], policy.action.tolist())
+
     def test_contact_wrench_requires_opposing_force_directions(self):
         center = np.zeros(3, dtype=np.float64)
         directions = (

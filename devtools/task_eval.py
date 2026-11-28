@@ -3487,20 +3487,28 @@ class CameraPolicy:
                         physicsClientId=self.env.client)[0]), 5)
             ball = self.env.task.objects.get("ball")
             ball_data = None
+            grasp_key = "ball" if ball is not None else (
+                "cube" if self.env.task.objects.get("cube") is not None
+                else None)
+            grasp_body = self.env.task.objects.get(grasp_key)
+            grasp_data = None
             contacts = []
-            if ball is not None:
+            if grasp_body is not None:
                 position, orientation = p.getBasePositionAndOrientation(
-                    ball, physicsClientId=self.env.client)
+                    grasp_body, physicsClientId=self.env.client)
                 linear, angular = p.getBaseVelocity(
-                    ball, physicsClientId=self.env.client)
-                ball_data = {
+                    grasp_body, physicsClientId=self.env.client)
+                grasp_data = {
+                    "key": grasp_key,
                     "position": [round(float(value), 6) for value in position],
                     "orientation": [round(float(value), 6) for value in orientation],
                     "linear_velocity": [round(float(value), 6) for value in linear],
                     "angular_velocity": [round(float(value), 6) for value in angular],
                 }
+                if grasp_key == "ball":
+                    ball_data = dict(grasp_data)
                 for contact in p.getContactPoints(
-                        bodyA=self.env.robot_id, bodyB=ball,
+                        bodyA=self.env.robot_id, bodyB=grasp_body,
                         physicsClientId=self.env.client):
                     link = int(contact[3])
                     info = p.getJointInfo(
@@ -3540,6 +3548,7 @@ class CameraPolicy:
                 "actual_wrist_world": self.last_arm_world,
                 "arm_info": self.last_info,
                 "ball": ball_data,
+                "grasp_object": grasp_data,
                 "contacts": contacts,
                 "ball_force_closure": bool(getattr(
                     self, "_ball_force_closure", False)),
@@ -4049,6 +4058,21 @@ class CameraPolicy:
             self._ball_finger_forces = {}
             self._ball_finger_commands = {}
             self._ball_finger_servo_frame = -1
+            return
+        task_name = str(getattr(env, "task_name", ""))
+        if (task_name in CUBE_GRASP_TASKS
+                and getattr(self, "grasp_assist_enabled", False)
+                and not getattr(self, "manual_grasp", False)
+                and getattr(self, "grasp_constraint", None) is None):
+            # Cube grasping needs thumb + index + middle to keep closing.
+            # The generic two-contact stop below freezes the hand before the
+            # third finger can reach the cube, so the three-finger weld never
+            # becomes eligible.
+            self.contact_grip_active = False
+            self.contact_grip_object = None
+            self.contact_grip_targets = {}
+            self.contact_grip_links = []
+            self.contact_grip_open_steps = 0
             return
         if getattr(self, "grasp_constraint", None) is not None:
             if str(getattr(env, "task_name", "")).startswith("ball"):

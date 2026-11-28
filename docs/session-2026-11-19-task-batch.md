@@ -3737,3 +3737,25 @@ SceneRegistryTests: Ran 5 tests / OK
 CameraHandPolicyTests: Ran 61 tests / OK
 tests.test_task_audit: Ran 100 tests / OK
 ```
+
+#### 两指提前冻结修复
+
+现场 `pushcube` 控制台反复出现：
+
+```text
+contact grip stop: cube on 2 hand links
+```
+
+通用 `_update_contact_grip()` 在方块已有两指接触时冻结手部关节，
+导致第三指无法继续闭合，三指专用 weld 条件永远不成立。
+
+现在未焊接的 `pushcube/pickcube/pickplacecube` 会跳过两指 contact-grip，
+保持前三指继续闭合；焊接后仍由 `grasp_hold_targets` 锁定三指目标。
+同一轮补充了 cube 的通用遥测：`grasp_object` 和 `contacts` 不再只记录
+球的接触。
+
+验证：
+
+```text
+CameraHandPolicyTests: Ran 62 tests / OK
+```
