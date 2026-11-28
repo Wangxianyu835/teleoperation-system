@@ -3783,7 +3783,13 @@ class CameraPolicy:
                     wanted, dtype=np.float64)
             except (AttributeError, TypeError, p.error):
                 grasp_alignment_m = 0.0
-        if (ball_reference_gap_m is not None
+        proxy_ball_constraint = bool(
+            self.grasp_constraint is not None
+            and self.grasped_object == "ball"
+            and self.grasp_constraint_mode in (
+                "contact_finger_proxy", "manual_proxy"))
+        if (not proxy_ball_constraint
+                and ball_reference_gap_m is not None
                 and ball_reference_gap_m
                 <= BALL_PREGRASP_ALIGNMENT_DISTANCE_M
                 and frame_start_command is not None):
@@ -3795,11 +3801,6 @@ class CameraPolicy:
                 self.target_slew_limited += 1
         lift_slow_limited = False
         lift_start_z = getattr(self, "_ball_grasp_lift_z", None)
-        proxy_ball_constraint = bool(
-            self.grasp_constraint is not None
-            and self.grasped_object == "ball"
-            and self.grasp_constraint_mode in (
-                "contact_finger_proxy", "manual_proxy"))
         ball_lift_load_ok = bool(
             getattr(self, "_ball_force_closure", False)
             and getattr(self, "_ball_slip_margin_ok", False)) or (
@@ -3809,6 +3810,7 @@ class CameraPolicy:
              and self.contact_grip_object == "ball")
             or proxy_ball_constraint)
         if (ball_hold_active
+                and not proxy_ball_constraint
                 and ball_lift_load_ok
                 and frame_start_command is not None
                 and lift_start_z is not None):
@@ -4881,6 +4883,10 @@ class CameraPolicy:
                 for name in state.get("targets", {}):
                     if name in primary_targets:
                         state["targets"][name] = primary_targets[name]
+            self._ball_capture_until_frame = -1
+            self._ball_capture_exit_reason = "finger contact proxy attached"
+            self._ball_capture_hand_frame = None
+            self._ball_capture_target_position = None
             links = {
                 int(index)
                 for name, index in getattr(

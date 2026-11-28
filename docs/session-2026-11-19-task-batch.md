@@ -3579,3 +3579,49 @@ v107 现场遥测：
 
 第 `662-880` 帧存在 `grasp_constraint_active=true`，共 219 帧，说明
 预闭合后三指焊接已经形成。下一步单独处理焊接后的手臂映射问题。
+
+### 2026-11-28 焊接后手臂恢复实时跟随
+
+修改前检查点：
+`checkpoint-20261128-1810-post-grasp-arm-follow`，提交 `8a7536f`。
+
+#### v107 根因
+
+v107 焊接后的 219 帧中：
+
+```text
+arm_info.held = false
+arm_info.valid = true
+arm_info.reason = ""
+```
+
+因此现场看到的“重启”不是重新标定，也不是 startup hold。实际原因是
+proxy 焊接后仍保留了两套球任务层限制：
+
+1. `ball_capture_hold=true`，即使用户已经开始抬臂，掌向仍锁定在捕获
+   瞬间；v107 中该锁持续到第 `752` 帧；
+2. `BALL_LIFT_SLOW_STEP_M=0.001 m/帧` 和
+   `BALL_NEAR_WRIST_STEP_M=0.004 m/帧` 继续限制手腕目标。用户正常移动
+   时，目标不断超前，实测滞后从 `2 mm` 增至 `150 mm`。
+
+另外，第 `858` 帧手部关键点短暂无效时，臂桥进入正常 hold；这进一步放大
+了“手突然停住”的感觉，但不是重启。
+
+#### 修改
+
+1. 指尖 proxy 焊接成功后立即清除 `_ball_capture_until_frame`、
+   `_ball_capture_hand_frame` 和 `_ball_capture_target_position`；
+2. 掌向锁只在真正焊接前存在，焊接后手腕姿态直接跟随操作者；
+3. proxy 焊接后绕过 `BALL_LIFT_SLOW_STEP_M`；
+4. proxy 焊接后绕过 `BALL_NEAR_WRIST_STEP_M`；
+5. 仍保留通用手臂目标速率限制、One-Euro 滤波和短时 landmark hold。
+
+#### 验证
+
+```text
+CameraHandPolicyTests: Ran 57 tests / OK
+```
+
+v108 用于现场复测，但该轮没有形成稳定焊接，因此不计为“抓后抬臂”
+现场验收。遥测保留在：
+`outputs/telemetry/post_grasp_arm_v108_20261128_right.jsonl`。

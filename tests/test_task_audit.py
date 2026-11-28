@@ -1426,6 +1426,10 @@ class CameraHandPolicyTests(unittest.TestCase):
         # A fingertip pinch can be 5+ cm from the nominal palm centre.  The
         # actual three-finger contact, not palm centring, authorizes the weld.
         policy._ball_alignment_error_m = 0.055
+        policy._ball_capture_until_frame = 500
+        policy._ball_capture_exit_reason = "capture active"
+        policy._ball_capture_hand_frame = np.eye(3)
+        policy._ball_capture_target_position = np.ones(3)
         policy.ball_enclosure_targets = {
             "R_thumb_proximal_yaw_joint": 1.25,
             "R_thumb_proximal_pitch_joint": 0.40,
@@ -1552,6 +1556,12 @@ class CameraHandPolicyTests(unittest.TestCase):
             0.96,
             policy._ball_finger_servo["middle"]["targets"][
                 "R_middle_intermediate_joint"])
+        self.assertEqual(-1, policy._ball_capture_until_frame)
+        self.assertEqual(
+            "finger contact proxy attached",
+            policy._ball_capture_exit_reason)
+        self.assertIsNone(policy._ball_capture_hand_frame)
+        self.assertIsNone(policy._ball_capture_target_position)
         filter_pair.assert_any_call(
             7, 11, 11, -1, 0, physicsClientId=3)
 
