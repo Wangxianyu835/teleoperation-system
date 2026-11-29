@@ -2,14 +2,14 @@
 
 - 机械臂/手别：`right`
 - 抓取策略：`ball_three_finger`
-- 正式结果：`pending`
+- 正式结果：`failed`
 - 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\vision_06_ballmug.json`
 - 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\telemetry_06_ballmug.jsonl`
-- 错误：`历史截图；缺少当前正式完成标记，只作迭代记录。`
+- 错误：`RuntimeError: Task did not produce a complete report (exit=1)`
 
 ## 图片分类
 
-- `process/start/`：任务初始布置，0 张；
+- `process/start/`：任务初始布置，1 张；
 - `process/grasp/`：真实接触建立抓取约束，0 张；
 - `process/release/`：明确张手并释放物体，0 张；
 - `final/`：trial 结束状态，0 张；

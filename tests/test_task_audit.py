@@ -1377,6 +1377,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             paths = FIGURES.prepare_task(entry, Path(directory))
             self.assertTrue(paths["root"].name.startswith("task_06_ballmug"))
+            self.assertEqual("process", paths["process"].name)
             self.assertTrue(str(paths["process/start"]).endswith(
                 "process\\start"))
             self.assertTrue(str(paths["process/grasp"]).endswith(

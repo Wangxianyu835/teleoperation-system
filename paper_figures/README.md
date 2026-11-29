@@ -20,7 +20,7 @@ paper_figures/
 
 图片是过程证据，不替代正式判据。成功与否只以对应 JSON 报告为准。
 
-更新时间：2026-11-29 10:42:17
+更新时间：2026-11-29 10:53:10
 
 | # | 任务 | 手别 | 策略 | 状态 | start | grasp | release | final | legacy |
 |--:|---|---|---|---|--:|--:|--:|--:|--:|
@@ -29,7 +29,7 @@ paper_figures/
 | 03 | [pickplacecube](task_03_pickplacecube/README.md) | right | `cube_two_finger` | success | 0 | 0 | 0 | 1 | 0 |
 | 04 | [uprearcup](task_04_uprearcup/README.md) | right | `generic_contact` | failed | 0 | 0 | 0 | 1 | 0 |
 | 05 | [balltrashcan](task_05_balltrashcan/README.md) | right | `ball_three_finger` | success | 0 | 0 | 0 | 1 | 0 |
-| 06 | [ballmug](task_06_ballmug/README.md) | right | `ball_three_finger` | pending | 0 | 0 | 0 | 0 | 1 |
+| 06 | [ballmug](task_06_ballmug/README.md) | right | `ball_three_finger` | failed | 1 | 0 | 0 | 0 | 1 |
 | 07 | [ballbimanual](task_07_ballbimanual/README.md) | both | `ball_three_finger` | pending | 0 | 0 | 0 | 0 | 1 |
 | 08 | [potbimanual](task_08_potbimanual/README.md) | both | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 |
 | 09 | [pottomato](task_09_pottomato/README.md) | right | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 |

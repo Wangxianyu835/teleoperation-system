@@ -39,7 +39,7 @@ def task_dir(entry: dict, figure_root: Path = DEFAULT_FIGURE_ROOT) -> Path:
 def task_paths(
         entry: dict, figure_root: Path = DEFAULT_FIGURE_ROOT) -> dict[str, Path]:
     base = task_dir(entry, figure_root)
-    paths = {"root": base}
+    paths = {"root": base, "process": base / "process"}
     paths.update({str(stage).replace("\\", "/"): base / stage
                   for stage in STAGE_DIRS})
     return paths
