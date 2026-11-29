@@ -588,8 +588,17 @@ def grasp_contact_link_priority(link_name) -> int:
     return 0
 
 
-def grasp_anchor_link_valid(link_name) -> bool:
-    """Only an actual finger or palm link may anchor a generic grasp."""
+def grasp_min_link_priority(task_name, key) -> int:
+    """Task 10 may use any same-side arm link; other grasps use finger/palm."""
+    if task_name == "pottray" and key == "pot":
+        return 0
+    return GENERIC_GRASP_HAND_MIN_PRIORITY
+
+
+def grasp_anchor_link_valid(link_name, task_name=None) -> bool:
+    """Finger/palm anchors are generic; Task 10's pot also accepts arm links."""
+    if task_name == "pottray":
+        return contact_link_side(link_name) is not None
     return grasp_contact_link_priority(link_name) >= (
         GENERIC_GRASP_HAND_MIN_PRIORITY)
 
@@ -4127,8 +4136,10 @@ class CameraPolicy:
                     self.grasp_assist_enabled),
                 "grasp_constraint_anchor_valid": bool(
                     self.grasp_constraint is not None
-                    and grasp_anchor_link_valid(getattr(
-                        self, "grasp_constraint_parent_name", None))
+                    and grasp_anchor_link_valid(
+                        getattr(self, "grasp_constraint_parent_name", None),
+                        str(getattr(
+                            getattr(self, "env", None), "task_name", "")))
                     and getattr(
                         self, "grasp_constraint_anchor_world", None)
                     is not None),
@@ -5404,7 +5415,8 @@ class CameraPolicy:
                         else grasp_contact_link_priority(name))
                     minimum_priority = (
                         2 if key in CONTACT_WELD_OBJECTS
-                        else GENERIC_GRASP_HAND_MIN_PRIORITY)
+                        else grasp_min_link_priority(
+                            str(getattr(env, "task_name", "")), key))
                     if (priority >= minimum_priority
                             and contact_penetration_m(contact)
                             <= BALL_CONTACT_DEPTH_LIMIT_M):
@@ -5791,7 +5803,7 @@ class CameraPolicy:
         if self.grasped_object != "tomato":
             return False, "pottomato grasp proxy is not attached to tomato"
         parent_name = getattr(self, "grasp_constraint_parent_name", None)
-        if not grasp_anchor_link_valid(parent_name):
+        if not grasp_anchor_link_valid(parent_name, task_name):
             return False, "tomato grasp parent is not a finger or palm"
         anchor = getattr(self, "grasp_constraint_anchor_world", None)
         if anchor is None:
@@ -5924,8 +5936,10 @@ class CameraPolicy:
                           self.grasp_constraint_anchor_world]),
                 "grasp_constraint_anchor_valid": bool(
                     self.grasp_constraint is not None
-                    and grasp_anchor_link_valid(getattr(
-                        self, "grasp_constraint_parent_name", None))
+                    and grasp_anchor_link_valid(
+                        getattr(self, "grasp_constraint_parent_name", None),
+                        str(getattr(
+                            getattr(self, "env", None), "task_name", "")))
                     and getattr(
                         self, "grasp_constraint_anchor_world", None)
                     is not None),

@@ -1365,6 +1365,10 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.grasp_anchor_link_valid("R_forearm_link"))
         self.assertTrue(EVAL.grasp_anchor_link_valid("R_index_intermediate"))
         self.assertTrue(EVAL.grasp_anchor_link_valid("R_hand_palm_link"))
+        self.assertTrue(EVAL.grasp_anchor_link_valid(
+            "R_forearm_link", "pottray"))
+        self.assertEqual(
+            0, EVAL.grasp_min_link_priority("pottray", "pot"))
 
     def test_pottomato_success_requires_a_finger_or_palm_contact_proxy(self):
         policy = object.__new__(EVAL.CameraPolicy)
