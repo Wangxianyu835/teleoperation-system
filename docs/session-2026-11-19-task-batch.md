@@ -5002,3 +5002,7 @@ Task 09 固定锅的侧摩擦改为 Task 05 垃圾桶的 `1.2`。其他任务不
 E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
 Ran 122 tests / OK
 ```
+
+Task 09 番茄半径随后从 `0.020 m` 调到 `0.025 m`；碰撞壳同步为
+`25 mm` 原始半径加 `3 mm` padding。相关场景与成功判据测试通过，完整
+`tests.test_task_audit` 为 `122/122 OK`。

@@ -70,7 +70,7 @@ class PotTomato(BaseTask):
         self.load_fixed_table()
         self.load_cylinder('pot', 0.08, 0.06, [0, 0, 0],
                            color=[0.4, 0.4, 0.4, 1.0], mass=0.3, friction=0.5)
-        self.load_sphere('tomato', 0.02, [0, 0, 0],
+        self.load_sphere('tomato', 0.025, [0, 0, 0],
                          color=[1.0, 0, 0, 1.0], mass=0.02, friction=0.5)
 
     def _set_initial_positions(self):

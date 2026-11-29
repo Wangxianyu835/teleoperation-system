@@ -2769,6 +2769,7 @@ class SceneLayerTests(unittest.TestCase):
                     physicsClientId=env.client)[1]))
             shell = setup["tomato_collision_shell"]
             self.assertIsNotNone(shell)
+            self.assertAlmostEqual(0.025, shell["visible_radius_m"])
             self.assertGreater(
                 shell["collision_radius_m"], shell["visible_radius_m"])
 
