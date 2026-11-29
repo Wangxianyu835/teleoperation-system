@@ -1425,7 +1425,8 @@ class CameraHandPolicyTests(unittest.TestCase):
                 10: b"R_index_distal",
                 12: b"R_hand_palm_link",
                 13: b"R_wrist_yaw_link",
-                14: b"R_forearm_link"}[link]
+                14: b"R_forearm_link",
+                15: b"R_middle_distal"}[link]
             return info
 
         def link_state(_body, link, **_kwargs):
@@ -1435,6 +1436,7 @@ class CameraHandPolicyTests(unittest.TestCase):
                 12: (0.31, 0.0, 0.0),
                 13: (0.34, 0.0, 0.0),
                 14: (0.36, 0.0, 0.0),
+                15: (0.27, 0.0, 0.0),
             }[link]
             return [position, [0, 0, 0, 1], position, position,
                     position, [0, 0, 0, 1], position]
@@ -1478,6 +1480,11 @@ class CameraHandPolicyTests(unittest.TestCase):
             contacts[0][5] = [0.29, 0.001, 0.002]
             contacts[1][3] = 12
             contacts[1][5] = [0.30, -0.001, 0.002]
+            contacts.append([0] * 14)
+            contacts[2][3], contacts[2][9] = 15, 5.0
+            contacts[2][5] = [0.28, 0.002, 0.002]
+            policy.grasp_candidate_key = "tomato"
+            policy.grasp_candidate_anchor_link = 10
             policy._update_grasp_assist(env)
             policy._update_grasp_assist(env)
 
@@ -1494,6 +1501,19 @@ class CameraHandPolicyTests(unittest.TestCase):
         np.testing.assert_allclose(
             policy.grasp_constraint_anchor_world,
             [0.29, 0.001, 0.002])
+
+    def test_pottomato_requires_tomato_near_pot_center(self):
+        from teleoperation.simulation.tasks.bimanual import PotTomato
+
+        task = object.__new__(PotTomato)
+        positions = {
+            "pot": np.array([0.5, 0.2, 1.1]),
+            "tomato": np.array([0.515, 0.2, 1.13]),
+        }
+        task.get_object_position = lambda name: positions[name]
+        self.assertTrue(task.check_success())
+        positions["tomato"] = np.array([0.53, 0.2, 1.13])
+        self.assertFalse(task.check_success())
 
     def test_paper_snapshot_focuses_on_the_task_object(self):
         positions = {

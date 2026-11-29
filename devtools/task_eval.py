@@ -5375,13 +5375,22 @@ class CameraPolicy:
                     continue
                 if not contact_links:
                     continue
+                priority = (
+                    (lambda name: anchor_priority(name))
+                    if key in CONTACT_WELD_OBJECTS
+                    else grasp_contact_link_priority)
+                best_priority = max(priority(item[2])
+                                    for item in contact_links)
+                previous_link = getattr(
+                    self, "grasp_candidate_anchor_link", None)
+                stable_contacts = [
+                    item for item in contact_links
+                    if (key == getattr(self, "grasp_candidate_key", None)
+                        and int(item[1]) == previous_link
+                        and priority(item[2]) == best_priority)]
                 anchor_contact = max(
-                    contact_links,
-                    key=lambda item: (
-                        (anchor_priority(item[2])
-                         if key in CONTACT_WELD_OBJECTS
-                         else grasp_contact_link_priority(item[2])),
-                        item[0]))
+                    stable_contacts or contact_links,
+                    key=lambda item: (priority(item[2]), item[0]))
                 parent_link = anchor_contact[1]
                 anchor_world = anchor_contact[3]
             parent_state = p.getLinkState(
