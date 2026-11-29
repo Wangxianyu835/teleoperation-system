@@ -1,16 +1,16 @@
 {
   "task_id": 8,
   "task": "potbimanual",
-  "status": "failed",
+  "status": "success",
   "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128\\vision_08_potbimanual.json",
   "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128\\telemetry_08_potbimanual.jsonl",
-  "error": "RuntimeError: Task did not produce a complete report (exit=1)",
+  "error": null,
   "image_counts": {
     "start": 1,
     "grasp": 0,
     "release": 0,
-    "final": 0,
+    "final": 1,
     "legacy": 2
   },
-  "updated": "2026-11-29 12:12:17"
+  "updated": "2026-11-29 12:16:34"
 }

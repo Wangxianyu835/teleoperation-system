@@ -2326,6 +2326,20 @@ class SceneLayerTests(unittest.TestCase):
                     float(np.linalg.norm(handle[:2] - pot[:2])), 0.15,
                     (key, handle, pot))
                 self.assertGreater(handle[2], report["bench_top_m"] - 0.03)
+            keys = ("pot", "handle_l", "handle_r")
+            EVAL.DualCameraPolicy._set_startup_object_collisions(
+                env, keys, enabled=False)
+            EVAL.p.resetBaseVelocity(
+                task.objects["pot"], [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0], physicsClientId=env.client)
+            EVAL.p.setGravity(
+                0.0, 0.0, -9.81, physicsClientId=env.client)
+            for _ in range(240):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            self.assertFalse(task.check_success())
+            self.assertLess(
+                float(task.get_object_position("pot")[2]),
+                float(report["bench_top_m"]) + 0.15)
         finally:
             env.close()
 

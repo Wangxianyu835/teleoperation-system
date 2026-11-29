@@ -2446,10 +2446,10 @@ class TaskScene:
                 inverse_pos, inverse_orn, child_pos, child_orn)
             constraint = p.createConstraint(
                 parent, -1, child, -1, p.JOINT_FIXED, [0, 0, 0],
-                parentFramePosition=[0.0, 0.0, 0.0],
-                childFramePosition=[float(value) for value in rel_pos],
-                parentFrameOrientation=[0.0, 0.0, 0.0, 1.0],
-                childFrameOrientation=[float(value) for value in rel_orn],
+                parentFramePosition=[float(value) for value in rel_pos],
+                childFramePosition=[0.0, 0.0, 0.0],
+                parentFrameOrientation=[float(value) for value in rel_orn],
+                childFrameOrientation=[0.0, 0.0, 0.0, 1.0],
                 physicsClientId=self.client)
             p.setCollisionFilterPair(
                 parent, child, -1, -1, 0, physicsClientId=self.client)
