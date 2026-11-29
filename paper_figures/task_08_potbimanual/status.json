@@ -4,13 +4,13 @@
   "status": "pending",
   "report": null,
   "telemetry": null,
-  "error": "鼠标抬锅触发的成功已作废；必须由左右机器人手近期真实接触两侧手柄。",
+  "error": "120 秒长窗口试次被关闭，未生成完整报告；不计成败。",
   "image_counts": {
     "start": 0,
     "grasp": 0,
     "release": 0,
     "final": 0,
-    "legacy": 4
+    "legacy": 9
   },
-  "updated": "2026-11-29 12:24:33"
+  "updated": "2026-11-29 12:30:17"
 }
