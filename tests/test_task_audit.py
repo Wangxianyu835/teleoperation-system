@@ -1392,7 +1392,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.grasped_object = None
         policy.grasp_attach_count = 0
         policy.grasp_release_count = 0
-        policy.grasp_attach_confirm_steps = 2
+        policy.grasp_attach_confirm_steps = 12
         policy.grasp_release_confirm_steps = 1
         policy.grasp_max_attach_gap_m = 0.12
         policy.grasp_candidate_steps = 0
@@ -1485,8 +1485,8 @@ class CameraHandPolicyTests(unittest.TestCase):
             contacts[2][5] = [0.28, 0.002, 0.002]
             policy.grasp_candidate_key = "tomato"
             policy.grasp_candidate_anchor_link = 10
-            policy._update_grasp_assist(env)
-            policy._update_grasp_assist(env)
+            for _ in range(EVAL.BALL_GRASP_WELD_CONFIRM_STEPS):
+                policy._update_grasp_assist(env)
 
         self.assertEqual(99, policy.grasp_constraint)
         self.assertEqual(10, policy.grasp_constraint_parent_link)

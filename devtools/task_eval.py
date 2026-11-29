@@ -5481,7 +5481,7 @@ class CameraPolicy:
             self.grasp_candidate_key = key
             self.grasp_candidate_steps = 1
         confirm_steps = self.grasp_attach_confirm_steps
-        if (key in CONTACT_WELD_OBJECTS
+        if ((key in CONTACT_WELD_OBJECTS or key == "tomato")
                 and not getattr(self, "manual_grasp", False)):
             # Reject one-frame impacts, then latch the three-finger pinch at
             # one physical contact point without waiting for a full camera
