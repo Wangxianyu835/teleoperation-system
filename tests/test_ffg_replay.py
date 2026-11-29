@@ -114,3 +114,42 @@ class FFGReplayTests(unittest.TestCase):
             self.assertIsNotNone(poses.pair.violation())
         finally:
             group.close()
+
+    @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
+    def test_right_thumb_matches_standalone_render_and_collision_geometry(self):
+        def right_thumb(side):
+            group = SimulationGroup()
+            try:
+                spec = load_robot_control_spec(
+                    ROBOT_ID, resource_overrides={"parts": "hands", "side": side},
+                )
+                backend = RobotPartSceneBuilder().build(spec, group=group, solve_arms=False)
+                bullet, client = group.scene.p, group.scene.cid
+                body = backend.part_bodies["right_hand"]
+                joints = backend.names[body]
+                view = bullet.computeViewMatrixFromYawPitchRoll([0.13, 0.07, 0.36], 0.32, 45, -20, 0, 2)
+                projection = bullet.computeProjectionMatrixFOV(48, 1, 0.01, 3)
+                image = bullet.getCameraImage(
+                    320, 320, view, projection, renderer=bullet.ER_TINY_RENDERER,
+                    flags=bullet.ER_SEGMENTATION_MASK_OBJECT_AND_LINKINDEX, physicsClientId=client,
+                )
+                segmentation = np.asarray(image[4])
+                masks = {
+                    name: segmentation == (body + ((joints[name] + 1) << 24))
+                    for name in ("thumb_cmc_pitch", "thumb_mcp", "thumb_ip")
+                }
+                contacts = bullet.getClosestPoints(
+                    body, body, 0.1, linkIndexA=joints["thumb_mcp"], linkIndexB=joints["thumb_ip"],
+                    physicsClientId=client,
+                )
+                return masks, min(contact[8] for contact in contacts)
+            finally:
+                group.close()
+
+        standalone, standalone_distance = right_thumb("right")
+        both, both_distance = right_thumb("both")
+        for name, mask in standalone.items():
+            with self.subTest(joint=name):
+                self.assertTrue(mask.any())
+                np.testing.assert_array_equal(both[name], mask)
+        self.assertAlmostEqual(both_distance, standalone_distance, places=6)

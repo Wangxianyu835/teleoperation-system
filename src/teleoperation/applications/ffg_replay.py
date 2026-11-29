@@ -64,13 +64,7 @@ class L21ScenePoses:
             p=self.scene.p, cid=self.scene.cid, bodies=self.bodies,
             joint_index={side: backend.names[body] for side, body in self.bodies.items()},
         )
-        # The shipped right URDF has a 1.375 mm overlap of two static
-        # metacarpal meshes at reference. Reject any increase in penetration.
-        right_overlap = {frozenset(("middle_metacarpals", "thumb_metacarpals")): -0.0014}
-        self.guards = {
-            side: L21CollisionGuard(guard_scene, side, reference_overlap=right_overlap if side == "right" else None)
-            for side in SIDES
-        }
+        self.guards = {side: L21CollisionGuard(guard_scene, side) for side in SIDES}
         self.pair = L21PairCollisionGuard(self.scene, *self.bodies.values())
         if self.pair.violation() is not None:
             raise ValueError("Initial L21 pair violates the clearance margin")

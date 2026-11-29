@@ -21,6 +21,9 @@ def load_urdf(urdf_path: str | Path, **kwargs: Any) -> int:
     if not path.is_file():
         raise FileNotFoundError(f"URDF was not found: {path}")
 
+    # Bullet caches meshes by the resolved filename string. Relative names
+    # such as meshes/thumb_distal.STL can refer to different files after chdir.
+    p.setPhysicsEngineParameter(enableFileCaching=0, physicsClientId=kwargs.get("physicsClientId", 0))
     previous = Path.cwd()
     try:
         os.chdir(path.parent)

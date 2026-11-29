@@ -24,7 +24,7 @@ margin (``--collision-margin-mm``, 1 mm by default) instead of a fixed 0.1 mm.
 New/deeper inter-finger contacts remain forbidden.
 """
 
-    def __init__(self, scene, side, margin=0.001, sample_step=0.02, reference_overlap=None):
+    def __init__(self, scene, side, margin=0.001, sample_step=0.02):
         if not math.isfinite(margin) or margin < 0:
             raise ValueError("collision margin must be finite and nonnegative")
         self.scene, self.side = scene, side
@@ -51,13 +51,6 @@ New/deeper inter-finger contacts remain forbidden.
             if distance is None or distance >= self.margin:
                 continue
             names = (self.link_names[a], self.link_names[b])
-            if reference_overlap is not None:
-                reference_floor = reference_overlap.get(frozenset(names))
-                if reference_floor is not None and distance >= reference_floor:
-                    self.floors[a, b] = distance - 1e-7
-                    self.baseline_contacts.append({"links": list(names), "initial_distance_m": distance,
-                                                   "allowed_distance_m": self.floors[a, b]})
-                    continue
             if not all(name.endswith("_metacarpals") for name in names) or distance < -0.0002:
                 raise RuntimeError(f"Initial L21 pose is inside collision margin: {names}, {distance}")
             self.floors[a, b] = distance - self.margin
