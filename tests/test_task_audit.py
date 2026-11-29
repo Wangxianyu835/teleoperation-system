@@ -1144,6 +1144,7 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual({"plate"}, set(EVAL.grasp_assist_excluded(
             "pickplacecube")))
         self.assertEqual(set(), set(EVAL.grasp_assist_excluded("pickcube")))
+        self.assertEqual({"tray"}, set(EVAL.grasp_assist_excluded("pottray")))
 
     def test_sphere_cage_requires_fist_and_a_nearby_ball(self):
         self.assertTrue(EVAL.sphere_cage_applies("fist", True, True))

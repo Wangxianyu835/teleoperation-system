@@ -361,6 +361,8 @@ def grasp_assist_excluded(task_name: str) -> frozenset:
     """Objects that must stay as targets instead of being latched as grasped."""
     if task_name == "pickplacecube":
         return frozenset(("plate",))
+    if task_name == "pottray":
+        return frozenset(("tray",))
     return frozenset()
 
 
