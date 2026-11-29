@@ -4792,6 +4792,25 @@ picking，没有冻结锅；改为在 `potbimanual` 标定期间仅关闭机器�
 标准固定约束：相对位姿写在父体局部坐标，子体锚点为零。带重力的 240 步
 测试中锅保持直立且不触发成功；针对性测试通过。
 
+修复后的 Task 08 现场正式成功：
+
+```text
+success = true
+completion = 29.200 s
+steps = 7008
+camera frames = 584
+both hands tracking = true
+success hold = 120 physics steps
+initial pot = [0.4114, 0.0, 1.1793] m
+final pot   = [0.3372, 0.2903, 1.5249] m
+final handles = left [0.4379, 0.3523, 1.5227],
+                right [0.2251, 0.3268, 1.5130] m
+```
+
+锅最终高于台面约 `0.43 m`，正式判据连续保持 120 个物理步；左右手均进入
+跟手状态，鼠标 picking 保持 `always`。Task 08 为此前无报告失败和初始化
+假成功之外的独立有效成功 trial。
+
 Task 08 修正后的有效现场 trial 保持 1200 个摄像头帧、60 秒仿真，锅最终
 只抬升约 `4.2 cm`，未达到 `15 cm`，报告为 `failed`。按人工操作延时需求，
 30 任务摄像头入口现把仿真窗口提高到 `120 s`、真实等待上限提高到 `300 s`；
