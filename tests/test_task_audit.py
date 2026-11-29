@@ -2143,24 +2143,16 @@ class TaskChecksTests(unittest.TestCase):
         finally:
             task._clear_objects()
 
-    def test_potbimanual_success_requires_recent_both_hand_contacts(self):
+    def test_potbimanual_success_requires_an_active_arm_clamp(self):
         policy = object.__new__(EVAL.DualCameraPolicy)
         policy.left = SimpleNamespace(tracking_started=True)
         policy.right = SimpleNamespace(tracking_started=True)
         policy.steps = 100
-        policy._pot_handle_success_gate = {
-            "required_recent_steps": 24,
-            "left_last_contact_step": 95,
-            "right_last_contact_step": 98,
-            "left_contact_steps": 12,
-            "right_contact_steps": 12,
-            "handles": {"left": 1, "right": 2},
-        }
+        policy._pot_handle_success_gate = {}
+        policy._pot_arm_clamp = {"active": False}
+        self.assertFalse(policy.success_allowed(None)[0])
+        policy._pot_arm_clamp["active"] = True
         self.assertEqual((True, ""), policy.success_allowed(None))
-        policy._pot_handle_success_gate["right_last_contact_step"] = 20
-        allowed, reason = policy.success_allowed(None)
-        self.assertFalse(allowed)
-        self.assertIn("right", reason)
 
 class SceneShiftTests(unittest.TestCase):
     """``solve_shift`` 是纯 numpy：拉了之后必须进圈，已经进圈的不许乱动。"""

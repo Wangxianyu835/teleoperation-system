@@ -5089,6 +5089,11 @@ class CameraPolicy:
         self._update_contact_feedback(env)
         if not self.grasp_assist_enabled or self.grasp_link is None:
             return
+        task_name = str(getattr(env, "task_name", ""))
+        if task_name == "potbimanual" and not self.manual_grasp:
+            # The dual camera policy owns this task's bilateral clamp.  The
+            # generic path would weld the pot to a single hand-base link.
+            return
         strength = float((self.last_pinch or {}).get("strength") or 0.0)
         if self.grasp_constraint is not None:
             hand_valid = bool((self.last_hand or {}).get("valid"))
@@ -5167,7 +5172,6 @@ class CameraPolicy:
             else:
                 self.grasp_open_steps = 0
             return
-        task_name = str(getattr(env, "task_name", ""))
         if (not task_name.startswith("ball")
                 and task_name not in CUBE_GRASP_TASKS
                 and strength < getattr(
@@ -5885,6 +5889,18 @@ class DualCameraPolicy:
                     for name in policy.hand_names
                     if name in env.robot_loader.all_joints}
                 self._pot_handle_success_gate[f"{side}_links"] = links
+        self._pot_arm_clamp = {
+            "pending_steps": 0,
+            "active": False,
+            "constraint": None,
+            "object": None,
+            "parent_link": None,
+            "parent_name": None,
+            "anchor_world": None,
+            "left_contact": None,
+            "right_contact": None,
+            "release_steps": 0,
+        } if str(getattr(env, "task_name", "")) == "potbimanual" else None
 
     @property
     def tracking_started(self):
@@ -5964,21 +5980,167 @@ class DualCameraPolicy:
                 gate[f"{side}_last_contact_step"] = int(self.steps)
                 gate[f"{side}_contact_steps"] += 1
 
+    @staticmethod
+    def _pot_contact_side(link_name: str):
+        lowered = str(link_name).lower()
+        if lowered.startswith("l_") or lowered.startswith("left_"):
+            return "left"
+        if lowered.startswith("r_") or lowered.startswith("right_"):
+            return "right"
+        return None
+
+    @staticmethod
+    def _pot_contact_priority(link_name: str) -> int:
+        lowered = str(link_name).lower()
+        if any(part in lowered for part in (
+                "thumb", "index", "middle", "ring", "pinky")):
+            return 4
+        if "hand" in lowered or "palm" in lowered:
+            return 3
+        if "wrist" in lowered:
+            return 2
+        if "elbow" in lowered or "forearm" in lowered:
+            return 1
+        return 0
+
+    def _pot_arm_contacts(self, env) -> dict:
+        out = {"left": None, "right": None}
+        for key in ("pot", "handle_l", "handle_r"):
+            body = env.task.objects.get(key)
+            if body is None:
+                continue
+            try:
+                contacts = p.getContactPoints(
+                    bodyA=env.robot_id, bodyB=body,
+                    physicsClientId=env.client)
+            except p.error:
+                continue
+            for contact in contacts:
+                link = int(contact[3])
+                if link < 0:
+                    continue
+                raw = p.getJointInfo(
+                    env.robot_id, link,
+                    physicsClientId=env.client)[12]
+                name = (raw.decode("utf-8", errors="ignore")
+                        if isinstance(raw, bytes) else str(raw))
+                side = self._pot_contact_side(name)
+                priority = self._pot_contact_priority(name)
+                if side is None or priority <= 0:
+                    continue
+                force = max(0.0, float(contact[9]))
+                candidate = {
+                    "key": key,
+                    "body": int(body),
+                    "link": link,
+                    "link_name": name,
+                    "priority": priority,
+                    "force": force,
+                    "point": np.asarray(contact[5], dtype=np.float64),
+                }
+                current = out[side]
+                score = (priority, force)
+                if current is None or score > (
+                        current["priority"], current["force"]):
+                    out[side] = candidate
+        return out
+
+    def _attach_pot_arm_clamp(self, env, contacts) -> None:
+        clamp = self._pot_arm_clamp
+        candidate = max(
+            (contacts["left"], contacts["right"]),
+            key=lambda item: (item["priority"], item["force"]))
+        body = candidate["body"]
+        parent_link = candidate["link"]
+        anchor = candidate["point"]
+        object_pos, object_orn = p.getBasePositionAndOrientation(
+            body, physicsClientId=env.client)
+        parent_state = p.getLinkState(
+            env.robot_id, parent_link, computeForwardKinematics=True,
+            physicsClientId=env.client)
+        inverse_parent_pos, inverse_parent_orn = p.invertTransform(
+            parent_state[4], parent_state[5], physicsClientId=env.client)
+        inverse_object_pos, inverse_object_orn = p.invertTransform(
+            object_pos, object_orn, physicsClientId=env.client)
+        parent_frame, _ = p.multiplyTransforms(
+            inverse_parent_pos, inverse_parent_orn, anchor.tolist(),
+            [0, 0, 0, 1], physicsClientId=env.client)
+        child_frame, child_orn = p.multiplyTransforms(
+            inverse_object_pos, inverse_object_orn, anchor.tolist(),
+            parent_state[5], physicsClientId=env.client)
+        constraint = p.createConstraint(
+            env.robot_id, parent_link, body, -1, p.JOINT_FIXED,
+            [0, 0, 0], parentFramePosition=list(parent_frame),
+            childFramePosition=list(child_frame),
+            parentFrameOrientation=[0, 0, 0, 1],
+            childFrameOrientation=list(child_orn),
+            physicsClientId=env.client)
+        collision_pairs = self._set_startup_object_collisions(
+            env, ("pot", "handle_l", "handle_r"), enabled=False)
+        clamp.update({
+            "active": True,
+            "constraint": int(constraint),
+            "object": candidate["key"],
+            "parent_link": int(parent_link),
+            "parent_name": candidate["link_name"],
+            "anchor_world": anchor.tolist(),
+            "left_contact": contacts["left"]["link_name"],
+            "right_contact": contacts["right"]["link_name"],
+            "collision_pairs": collision_pairs,
+            "attached_step": int(self.steps),
+        })
+        self.right._capture_event_snapshot(env, "grasp", anchor.tolist())
+        print(
+            "[camera:bimanual] pot arm clamp attached: %s -> %s; "
+            "left=%s right=%s"
+            % (candidate["key"], candidate["link_name"],
+               contacts["left"]["link_name"],
+               contacts["right"]["link_name"]), flush=True)
+
+    def _update_pot_arm_clamp(self, env) -> None:
+        clamp = self._pot_arm_clamp
+        if clamp is None or not self.tracking_started:
+            return
+        if clamp["active"]:
+            release = all(
+                bool((policy.last_hand or {}).get(
+                    "grasp_release_requested", False))
+                for policy in (self.left, self.right))
+            clamp["release_steps"] = (
+                int(clamp.get("release_steps", 0)) + 1 if release else 0)
+            if clamp["release_steps"] >= 24:
+                self._release_pot_arm_clamp(env)
+            return
+        contacts = self._pot_arm_contacts(env)
+        if contacts["left"] is not None and contacts["right"] is not None:
+            clamp["pending_steps"] += 1
+        else:
+            clamp["pending_steps"] = 0
+        if clamp["pending_steps"] >= 6:
+            self._attach_pot_arm_clamp(env, contacts)
+
+    def _release_pot_arm_clamp(self, env) -> None:
+        clamp = self._pot_arm_clamp
+        if clamp is None or not clamp["active"]:
+            return
+        if clamp.get("constraint") is not None:
+            try:
+                p.removeConstraint(
+                    int(clamp["constraint"]), physicsClientId=env.client)
+            except p.error:
+                pass
+        self._set_startup_object_collisions(
+            env, ("pot", "handle_l", "handle_r"), enabled=True)
+        clamp.update({"active": False, "constraint": None})
+
     def success_allowed(self, env):
         gate = self._pot_handle_success_gate
         if gate is None:
             return True, ""
         if not self.tracking_started:
             return False, "both camera arms are not tracking"
-        recent = int(gate["required_recent_steps"])
-        now = int(self.steps)
-        missing = [
-            side for side in ("left", "right")
-            if now - int(gate[f"{side}_last_contact_step"]) > recent]
-        if missing:
-            return False, (
-                "pot success requires recent robot-handle contact on " +
-                " and ".join(missing))
+        if not self._pot_arm_clamp["active"]:
+            return False, "pot success requires a bilateral arm clamp"
         return True, ""
 
     def __call__(self, step: int):
@@ -6063,6 +6225,7 @@ class DualCameraPolicy:
         self.left.post_step(env)
         self.right.post_step(env)
         self._update_pot_handle_contacts(env)
+        self._update_pot_arm_clamp(env)
 
     def meta(self) -> dict:
         right = self.right.meta()["camera"]
@@ -6082,9 +6245,11 @@ class DualCameraPolicy:
             pot_handle_success_gate={
                 key: value for key, value in
                 (self._pot_handle_success_gate or {}).items()
-                if key not in ("left_links", "right_links")})
+                if key not in ("left_links", "right_links")},
+            pot_arm_clamp=dict(self._pot_arm_clamp or {}))
 
     def close(self) -> None:
+        self._release_pot_arm_clamp(self.env)
         gate = getattr(self, "_startup_object_collision_gate", None)
         if gate and gate.get("active"):
             self._set_startup_object_collisions(
