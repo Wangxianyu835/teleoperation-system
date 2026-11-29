@@ -82,7 +82,7 @@ class PotTomato(BaseTask):
             physicsClientId=self.client)
 
     def check_success(self) -> bool:
-        return self._is_above('tomato', 'pot', threshold=0.02)
+        return self._is_above('tomato', 'pot', threshold=0.08)
 
 
 @register_task('pottray')

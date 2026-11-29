@@ -1502,7 +1502,7 @@ class CameraHandPolicyTests(unittest.TestCase):
             policy.grasp_constraint_anchor_world,
             [0.29, 0.001, 0.002])
 
-    def test_pottomato_requires_tomato_near_pot_center(self):
+    def test_pottomato_accepts_tomato_anywhere_over_pot(self):
         from teleoperation.simulation.tasks.bimanual import PotTomato
 
         task = object.__new__(PotTomato)
@@ -1513,6 +1513,8 @@ class CameraHandPolicyTests(unittest.TestCase):
         task.get_object_position = lambda name: positions[name]
         self.assertTrue(task.check_success())
         positions["tomato"] = np.array([0.53, 0.2, 1.13])
+        self.assertTrue(task.check_success())
+        positions["tomato"] = np.array([0.59, 0.2, 1.13])
         self.assertFalse(task.check_success())
 
     def test_paper_snapshot_focuses_on_the_task_object(self):
