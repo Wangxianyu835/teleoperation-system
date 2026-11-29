@@ -31,6 +31,7 @@ import numpy as np
 
 AUDIT_PATH = Path(__file__).resolve().parents[1] / "devtools" / "audit_tasks.py"
 EVAL_PATH = Path(__file__).resolve().parents[1] / "devtools" / "task_eval.py"
+FIGURES_PATH = Path(__file__).resolve().parents[1] / "devtools" / "paper_figures.py"
 
 #: op 名 -> 这条 op 应有的字段数（见 ORACLE 表上面的注释）
 OP_ARITY = {"copy_pose": 3, "align": 3, "above": 4, "set_pos": 3,
@@ -53,8 +54,17 @@ def load_eval():
     return module
 
 
+def load_figures():
+    spec = importlib.util.spec_from_file_location(
+        "paper_figures_under_test", FIGURES_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 AUDIT = load_audit()
 EVAL = load_eval()
+FIGURES = load_figures()
 
 
 class PolicyOptionTests(unittest.TestCase):
@@ -86,6 +96,13 @@ class PolicyOptionTests(unittest.TestCase):
         hold = EVAL.build_parser().parse_args(
             ["--camera-arm-calibrate-mode", "hold"])
         self.assertEqual("hold", hold.camera_arm_calibrate_mode)
+
+    def test_camera_parser_accepts_separate_process_snapshots(self):
+        args = EVAL.build_parser().parse_args(
+            ["--event-snapshot-dir", "paper_figures/task_06_ballmug/process"])
+        self.assertEqual(
+            "paper_figures/task_06_ballmug/process",
+            args.event_snapshot_dir)
 
 
 class CameraHandPolicyTests(unittest.TestCase):
@@ -1320,6 +1337,15 @@ class CameraHandPolicyTests(unittest.TestCase):
             [0.5, 1.0],
             EVAL.telemetry_json_default(np.array([0.5, 1.0])))
 
+    def test_paper_snapshot_focuses_on_the_task_object(self):
+        positions = {
+            "table": [0.8, -0.1, 1.1],
+            "ball": [0.45, 0.2, 1.2],
+            "trashcan": [0.5, 0.2, 1.2],
+        }
+        self.assertEqual(
+            positions["ball"], EVAL.snapshot_focus_target(positions))
+
     def test_grasp_event_snapshot_is_saved_and_recorded(self):
         import tempfile
 
@@ -1338,9 +1364,55 @@ class CameraHandPolicyTests(unittest.TestCase):
             self.assertEqual("grasp", policy.event_snapshots[0]["event"])
             self.assertEqual(123, policy.event_snapshots[0]["frame"])
             self.assertTrue(policy.event_snapshots[0]["saved"])
-            self.assertIn(
-                "pickcube_h1_2_right_grasp_01_f0123.png",
-                policy.event_snapshots[0]["path"])
+            saved_path = Path(policy.event_snapshots[0]["path"])
+            self.assertEqual("grasp", saved_path.parent.name)
+            self.assertEqual(
+                "pickcube_h1_2_right_grasp_01_f0123.png", saved_path.name)
+
+    def test_paper_figure_layout_separates_every_task_stage(self):
+        import tempfile
+
+        entry = {"id": 6, "task": "ballmug", "side": "right",
+                 "strategy": "ball_three_finger"}
+        with tempfile.TemporaryDirectory() as directory:
+            paths = FIGURES.prepare_task(entry, Path(directory))
+            self.assertTrue(paths["root"].name.startswith("task_06_ballmug"))
+            self.assertTrue(str(paths["process/start"]).endswith(
+                "process\\start"))
+            self.assertTrue(str(paths["process/grasp"]).endswith(
+                "process\\grasp"))
+            self.assertTrue(str(paths["process/release"]).endswith(
+                "process\\release"))
+            self.assertEqual("final", paths["final"].name)
+            self.assertEqual("legacy", paths["legacy"].name)
+
+    def test_paper_figure_sync_keeps_formal_and_legacy_images_apart(self):
+        import tempfile
+
+        formal = {"id": 6, "task": "ballmug", "side": "right",
+                  "strategy": "ball_three_finger"}
+        legacy = {"id": 7, "task": "ballbimanual", "side": "both",
+                  "strategy": "ball_three_finger"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "snapshots"
+            state = root / "_state"
+            figures = root / "paper_figures"
+            source.mkdir()
+            state.mkdir()
+            (source / "ballmug_h1_2_t0.png").write_bytes(b"formal")
+            (source / "ballbimanual_h1_2_t0.png").write_bytes(b"legacy")
+            (state / "task_06_ballmug.done").write_text(
+                "status=success\n", encoding="utf-8")
+            with patch.object(FIGURES, "load_manifest",
+                              return_value=[formal, legacy]):
+                FIGURES.sync_existing(source, state, figures)
+            self.assertTrue(
+                (figures / "task_06_ballmug" / "final"
+                 / "ballmug_h1_2_t0.png").exists())
+            self.assertTrue(
+                (figures / "task_07_ballbimanual" / "legacy"
+                 / "ballbimanual_h1_2_t0.png").exists())
 
     def test_sphere_collision_shell_stays_outside_the_visible_ball(self):
         from teleoperation.simulation.environment import SimulationEnv

@@ -4565,6 +4565,60 @@ E:\python3.11.7\python.exe -m unittest `
 任务 06 开始时，入口会继续传入 `snapshot_dir`，因此抓取任务无需额外参数
 即可生成 `grasp`、`release` 和最终状态截图。
 
+### 2026-11-29 论文实验图库分类
+
+原先所有任务截图都写入同一个
+`outputs/paper_eval/camera30_20261128/snapshots/`，写报告和论文时无法区分
+任务、阶段和正式性。现在新增独立图库：
+
+```text
+F:\simulation_platform\paper_figures\
+  task_01_pushcube\
+  ...
+  task_30_breadtoaster\
+    process\start\    任务开始
+    process\grasp\    真实接触建立抓取约束
+    process\release\  明确张手释放
+    final\            trial 结束状态
+    legacy\           不能作为当前正式证据的旧截图
+    README.md         状态、证据路径和图注模板
+    status.json       机器可读状态
+```
+
+`devtools/run_camera_task.py` 现在自动创建对应任务目录，并把开始、抓取、
+释放和最终截图分别传入稳定路径。根目录 `README.md` 与 `figure_index.csv`
+自动汇总 30 个任务的状态和各类图片数量。
+
+已有截图采用保守归档：
+
+- Task 01–05 有正式完成标记，trial 结束图进入各自 `final/`；
+- Task 04 的状态保持 `failed`，截图作为失败过程记录；
+- Task 06–07 没有当前正式完成标记，旧图只进入 `legacy/`；
+- Task 05 运行早于过程截图功能，不补造 `start/grasp/release` 图。
+
+图库同步命令：
+
+```powershell
+E:\python3.11.7\python.exe devtools\paper_figures.py
+```
+
+当前结果：30 个任务目录、7 张历史截图归档；图片只作为过程证据，任务成功
+仍以 JSON 报告中的正式判据为准。此次没有修改手臂映射、手部映射、碰撞、
+摩擦、抓取约束或鼠标 picking。
+
+截图构图也改为优先聚焦任务物体，而不是桌面坐标：有球时聚焦 `ball`，
+否则依次选择方块、杯子、锅等；没有具名物体时才取可动物体中心或桌面。
+这只改变取证相机目标，不改变物理与控制器。
+
+回归测试：
+
+```powershell
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+```
+
+结果 `112/112` 通过。此前的 Task 01–05 截图保持原样归档；新构图从下一次
+现场运行开始生效。
+
 #### 跨胸 fallback 现场结果
 
 摄像头试次完整生成报告：

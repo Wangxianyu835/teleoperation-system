@@ -1,0 +1,16 @@
+{
+  "task_id": 28,
+  "task": "openlaptop",
+  "status": "pending",
+  "report": null,
+  "telemetry": null,
+  "error": null,
+  "image_counts": {
+    "start": 0,
+    "grasp": 0,
+    "release": 0,
+    "final": 0,
+    "legacy": 0
+  },
+  "updated": "2026-11-29 10:42:17"
+}

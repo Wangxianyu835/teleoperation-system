@@ -914,6 +914,13 @@ snapshots/balltrashcan_h1_2_t0.png
 截图功能和接触锚点回归测试为 `4/4` 通过，完整任务审计为 `108/108`
 通过。
 
+论文用图现在独立归档到 `F:\simulation_platform\paper_figures`。每个任务
+使用 `task_NN_<task>/process/{start,grasp,release}` 与 `final` 分类；
+不具有当前正式完成标记的历史截图单独放入 `legacy`。任务开始、抓取、
+释放和最终截图由摄像头入口自动生成，根目录 `figure_index.csv` 提供论文
+取材索引。截图默认聚焦任务物体而非桌面，避免机器人和操作对象在画面中
+过小。完整任务审计 `112/112` 通过。
+
 额外做了严格水平目标测试：
 
 ```text

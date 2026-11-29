@@ -61,6 +61,21 @@ F:\simulation_platform\outputs\paper_eval\camera30_20261128\
 
 事件截图只作为过程证据，任务成功仍以正式 JSON 报告中的判据为准。
 
+论文、报告的图片统一归档到：
+
+```text
+F:\simulation_platform\paper_figures\task_NN_<task>\
+  process\start\
+  process\grasp\
+  process\release\
+  final\
+  legacy\
+```
+
+每个任务目录中的 `README.md` 记录正式状态、报告路径和图注模板；
+`paper_figures\figure_index.csv` 汇总 30 个任务的全部图片数量。旧测试图
+只会进入 `legacy\`，不得当作当前正式成功证据。
+
 中央入口：
 
 ```powershell

@@ -5323,7 +5323,7 @@ class CameraPolicy:
         task_name = str(getattr(env, "task_name", "task"))
         robot = str(getattr(env, "robot_type", "robot"))
         index = len(snapshots) + 1
-        path = event_snapshot_dir / (
+        path = event_snapshot_dir / event / (
             f"{task_name}_{robot}_{self.side}_{event}_{index:02d}"
             f"_f{int(self.frames):04d}.png")
         try:
@@ -6272,6 +6272,21 @@ def reinforce_hand_object_contacts(
     return details
 
 
+def snapshot_focus_target(positions: dict):
+    """Pick the task object rather than the tabletop as the camera focus."""
+    for name in ("ball", "cube", "cup", "mug", "pot", "pan", "plate",
+                 "bottle", "tomato", "target"):
+        if name in positions:
+            return positions[name]
+    movable = [
+        np.asarray(position, dtype=np.float64)
+        for name, position in positions.items()
+        if name != TABLE_KEY]
+    if movable:
+        return np.mean(movable, axis=0).tolist()
+    return positions.get(TABLE_KEY) or [0.4, 0.0, 0.9]
+
+
 def snapshot(env, path, target=None, yaw: float = 55.0, pitch: float = -22.0,
              distance: float = 1.9, width: int = 640, height: int = 480) -> bool:
     """离屏渲染一张 PNG（与 ``verify_three_robot_scene.render`` 同一套取景参数）。
@@ -6283,7 +6298,7 @@ def snapshot(env, path, target=None, yaw: float = 55.0, pitch: float = -22.0,
 
     if target is None:
         positions = object_positions(env)
-        target = positions.get("cube") or positions.get("table") or [0.4, 0.0, 0.9]
+        target = snapshot_focus_target(positions)
     view = p.computeViewMatrixFromYawPitchRoll(
         cameraTargetPosition=list(target), distance=float(distance), yaw=float(yaw),
         pitch=float(pitch), roll=0, upAxisIndex=2)
@@ -6303,7 +6318,7 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                   settle_steps: int = SETTLE_STEPS, scene: bool = True,
                   render: bool = False, verbose: bool = True,
                   policy_options: dict = None, max_wall_s: float = None,
-                  snapshot_dir: str = None,
+                  snapshot_dir: str = None, event_snapshot_dir: str = None,
                   success_hold_steps: int = SUCCESS_HOLD_STEPS,
                   stop_on_success: bool = True,
                   allow_gui_mouse_picking: bool = False,
@@ -6312,8 +6327,9 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
     from teleoperation.simulation.environment import SimulationEnv
 
     options = dict(policy_options or {})
-    if policy == "camera" and snapshot_dir:
-        options["event_snapshot_dir"] = snapshot_dir
+    process_snapshot_dir = event_snapshot_dir or snapshot_dir
+    if policy == "camera" and process_snapshot_dir:
+        options["event_snapshot_dir"] = process_snapshot_dir
     camera_path = camera_view_path_for(robot)
     arm = measure_arm(robot) if scene else {}
     report = {"meta": {"robot": robot, "task": task_name, "trials": int(trials),
@@ -6454,6 +6470,18 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                     if key != TABLE_KEY), flush=True)
             annotate_task_objects(env)
 
+            start_snapshot = None
+            if process_snapshot_dir and p.isConnected(env.client):
+                shot = Path(process_snapshot_dir) / "start" / (
+                    "%s_%s_%s_start_t%d.png"
+                    % (task_name, robot, options.get("side", "both"), index))
+                try:
+                    if snapshot(env, shot):
+                        start_snapshot = str(shot)
+                except Exception as error:  # evidence must not stop the trial
+                    print("[snapshot] start image failed: %s: %s"
+                          % (type(error).__name__, error), flush=True)
+
             actions, policy_meta = build_actions(policy, env, actions_path, max_steps,
                                                  **options)
             live = actions if callable(actions) else None
@@ -6464,6 +6492,7 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
             trial = dict(result, trial=index, **policy_meta,
                          scene=scene_report, initial_objects=initial_objects,
                          final_objects=object_positions(env),
+                         start_snapshot=start_snapshot,
                          gui_mouse_picking_enabled=(
                              bool(allow_gui_mouse_picking
                                   or setup_gui_mouse_picking)
@@ -6768,6 +6797,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", default=None, help="报告落盘路径")
     parser.add_argument("--snapshot-dir", default=None,
                         help="每个 trial 结束时离屏渲染一张 PNG 到这个目录（现场取证用）")
+    parser.add_argument("--event-snapshot-dir", default=None,
+                        help="过程截图根目录；按 start/grasp/release 分类保存")
     parser.add_argument("--no-grasp-assist", action="store_true",
                         help="--policy scripted 关掉抓取约束（对照：纯接触抓不住）")
     parser.add_argument("--scripted-speed", type=float, default=None,
@@ -6907,6 +6938,7 @@ def main(argv=None) -> int:
                                policy_options=options,
                                max_wall_s=args.max_wall_s,
                                snapshot_dir=args.snapshot_dir,
+                               event_snapshot_dir=args.event_snapshot_dir,
                                success_hold_steps=success_hold_steps,
                                stop_on_success=not args.demo_keep_open,
                                allow_gui_mouse_picking=(

@@ -10,13 +10,19 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from paper_figures import (
+    load_manifest,
+    prepare_task,
+    update_index,
+    write_task_note,
+)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEVTOOLS = ROOT / "devtools"
 MANIFEST_PATH = DEVTOOLS / "camera30_manifest.json"
 OUT_ROOT = ROOT / "outputs" / "paper_eval" / "camera30_20261128"
 STATE_DIR = OUT_ROOT / "_state"
-SNAPSHOT_DIR = OUT_ROOT / "snapshots"
 
 
 def _entry(number: int) -> dict:
@@ -67,7 +73,7 @@ def _run(number: int, force: bool = False) -> int:
     entry = _entry(number)
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    figure_paths = prepare_task(entry)
 
     if not force:
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
@@ -85,6 +91,9 @@ def _run(number: int, force: bool = False) -> int:
         f"vision_{int(entry['id']):02d}_{entry['task']}.json")
     telemetry = OUT_ROOT / (
         f"telemetry_{int(entry['id']):02d}_{entry['task']}.jsonl")
+    write_task_note(
+        entry, "running", report=report, telemetry=telemetry)
+    update_index(load_manifest())
     command = [
         _worker_python(),
         str(DEVTOOLS / "task_eval.py"),
@@ -104,7 +113,8 @@ def _run(number: int, force: bool = False) -> int:
         "--allow-gui-mouse-picking",
         "--render",
         "--preview",
-        "--snapshot-dir", str(SNAPSHOT_DIR),
+        "--snapshot-dir", str(figure_paths["final"]),
+        "--event-snapshot-dir", str(figure_paths["process"]),
         "--camera-telemetry", str(telemetry),
         "--json", str(report),
     ]
@@ -121,24 +131,35 @@ def _run(number: int, force: bool = False) -> int:
         )
         print(f"report: {report}", flush=True)
         print(f"telemetry: {telemetry}", flush=True)
-        completed = subprocess.run(
-            command, cwd=ROOT, env=_environment(), check=False)
-        if completed.returncode != 0 or not report.exists():
-            raise RuntimeError(
-                "Task did not produce a complete report "
-                f"(exit={completed.returncode})")
-        payload = json.loads(report.read_text(encoding="utf-8"))
-        summary = payload["reports"][0]["summary"]
-        status = "success" if summary["successes"] > 0 else "failed"
-        marker = _marker(entry)
-        marker.write_text(
-            f"{datetime.now():%Y-%m-%d %H:%M:%S}\n"
-            f"status={status}\nreport={report}\n",
-            encoding="utf-8",
-        )
-        print(f"=== TASK {int(entry['id']):02d} COMPLETE: {status} ===",
-              flush=True)
-        return 0
+        print(f"figures: {figure_paths['root']}", flush=True)
+        try:
+            completed = subprocess.run(
+                command, cwd=ROOT, env=_environment(), check=False)
+            if completed.returncode != 0 or not report.exists():
+                raise RuntimeError(
+                    "Task did not produce a complete report "
+                    f"(exit={completed.returncode})")
+            payload = json.loads(report.read_text(encoding="utf-8"))
+            summary = payload["reports"][0]["summary"]
+            status = "success" if summary["successes"] > 0 else "failed"
+            marker = _marker(entry)
+            marker.write_text(
+                f"{datetime.now():%Y-%m-%d %H:%M:%S}\n"
+                f"status={status}\nreport={report}\n",
+                encoding="utf-8",
+            )
+            write_task_note(
+                entry, status, report=report, telemetry=telemetry)
+            update_index(load_manifest())
+            print(f"=== TASK {int(entry['id']):02d} COMPLETE: {status} ===",
+                  flush=True)
+            return 0
+        except Exception as error:
+            write_task_note(
+                entry, "failed", report=report, telemetry=telemetry,
+                error=f"{type(error).__name__}: {error}")
+            update_index(load_manifest())
+            raise
     finally:
         lock.close()
         try:
