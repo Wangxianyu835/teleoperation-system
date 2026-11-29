@@ -182,8 +182,14 @@ def benchmark(path, args, mapper, guard, set_pose, read_pose, fk, *, preview_cli
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="+", type=Path)
-    parser.add_argument("--ffg-calibration", required=True, type=Path)
-    parser.add_argument("--ffg-map", required=True, type=Path)
+    parser.add_argument("--ffg-calibration", type=Path)
+    parser.add_argument("--ffg-map", type=Path)
+    parser.add_argument("--dual", action="store_true", help="Show both L21 hands and drive recorded sides")
+    for side in ("left", "right"):
+        parser.add_argument(f"--{side}-calibration", type=Path)
+        parser.add_argument(f"--{side}-map", type=Path)
+    parser.add_argument("--urdf", type=Path, help="TRON2A URDF for the combined dual preview")
+    parser.add_argument("--arm-calibration", type=Path, help="TRON2A safe poses and hand mounts")
     parser.add_argument("--preview", action="store_true", help="Play the recording in a PyBullet window")
     parser.add_argument("--speed", type=float, default=1.0, help="Preview speed multiplier")
     parser.add_argument("--stride", type=int, default=1, help="Evaluate every Nth frame and the last frame")
@@ -197,6 +203,26 @@ def main():
         parser.error("--speed must be finite and positive")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if args.dual:
+        if (args.ik or args.stride != 1 or args.ffg_map or args.ffg_calibration
+                or len(args.files) != 1 or (args.urdf is None) != (args.arm_calibration is None)):
+            parser.error("Dual replay needs one H5 and side-specific overrides. URDF and arm calibration are paired. IK and stride are single-hand diagnostics.")
+        from teleoperation.applications.ffg_replay import replay
+        from teleoperation.retargeting.arm.calibration import ArmCalibration
+
+        calibrations = {side: path for side, path in (
+            ("left", args.left_calibration), ("right", args.right_calibration),
+        ) if path is not None}
+        replay(
+            args.files[0], preview=args.preview, speed=args.speed, calibrations=calibrations,
+            maps={"left": args.left_map, "right": args.right_map}, urdf=args.urdf,
+            arm_calibration=ArmCalibration.load(args.arm_calibration) if args.arm_calibration else None,
+            wait=wait_in_preview,
+        )
+        return
+    if (not args.ffg_calibration or not args.ffg_map or args.left_calibration or args.right_calibration
+            or args.left_map or args.right_map or args.urdf or args.arm_calibration):
+        parser.error("Single-hand diagnostics require --ffg-calibration and --ffg-map")
     spec = load_hand_spec("l21", "left")
     mapper = FFGJointMapper(spec, args.ffg_calibration, args.ffg_map)
     tree = read_hand_tree(spec.urdf_path, spec.root_link) if args.ik else None

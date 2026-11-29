@@ -153,7 +153,6 @@ class FFGDevice:
                 / float(linkerforce.READ_INTERVAL)
             ),
         )
-        linkerforce.QUERY_INTERVAL = query_loops
         reader = linkerforce.ForceSerialReader(
             hand_enum,
             excludelist=[],
@@ -161,6 +160,7 @@ class FFGDevice:
             isdebug=self.config.serial_debug,
             logger=self._callback_logger,
             log_position_packets=False,
+            query_interval=query_loops,
         )
         try:
             if not reader.openserial(port=port, baudrate=baudrate):
@@ -277,19 +277,22 @@ class FFGDevice:
         deadline = time.monotonic() + max(0.0, timeout_s)
         while time.monotonic() <= deadline:
             reader = self._reader
-            frame_count = int(reader.position_frame_count)
-            if frame_count > self._last_frame_count:
-                positions = np.asarray(reader.poslist, dtype=np.float64).copy()
+            if reader is None:
+                return None
+            snapshot = reader.position_snapshot()
+            if snapshot is not None and snapshot[0] > self._last_frame_count:
+                frame_count, captured_ns, raw_positions, raw_force = snapshot
+                positions = np.asarray(raw_positions, dtype=np.float64)
                 if positions.shape != (EXPECTED_FFG_CHANNELS,):
                     time.sleep(0.001)
                     continue
-                force = np.asarray(reader.realforcelist, dtype=np.float64).reshape(-1)
+                force = np.asarray(raw_force, dtype=np.float64).reshape(-1)
                 if force.size != 5:
                     force = None
                 with self._lock:
                     self._sequence += 1
                     sample = FFGSample(
-                        host_time_ns=time.monotonic_ns(),
+                        host_time_ns=captured_ns,
                         sequence=self._sequence,
                         side=self._actual_side,
                         positions_rad=positions,
@@ -305,6 +308,7 @@ class FFGDevice:
                             "version": self._version,
                             "product_version": self._product_version,
                             "driver_frame_count": frame_count,
+                            "timestamp_source": "host_packet_received",
                         },
                     )
                     self._latest = sample

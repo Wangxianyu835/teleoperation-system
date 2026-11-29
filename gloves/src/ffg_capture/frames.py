@@ -30,6 +30,21 @@ CHANNEL_NAMES = (
     "pinky_tip_flex",
 )
 
+LEGACY_CHANNEL_NAMES = (
+    "thumb_cmc_flex", "thumb_cmc_abduction", "thumb_mcp_flex", "thumb_ip_flex",
+    "thumb_tip_motion",
+) + tuple(
+    f"{finger}_{joint}" for finger in ("index", "middle", "ring", "pinky")
+    for joint in ("mcp_roll", "mcp_flex", "pip_flex", "dip_flex")
+)
+
+
+def canonical_channel_names(names, layout_id):
+    if (layout_id != FFGChannelLayout().layout_id or not isinstance(names, (list, tuple))
+            or tuple(names) not in (CHANNEL_NAMES, LEGACY_CHANNEL_NAMES)):
+        raise ValueError("Unknown FFG channel layout or order")
+    return CHANNEL_NAMES
+
 CHANNEL_GROUPS = {
     "Thumb": tuple(range(0, 5)),
     "Index": tuple(range(5, 9)),

@@ -11,6 +11,7 @@ import h5py
 import numpy as np
 
 from .api import FFGSample
+from .frames import CHANNEL_NAMES, canonical_channel_names
 from .recorder import SCHEMA_VERSION
 
 
@@ -168,6 +169,54 @@ def iter_samples(data: CaptureData) -> Iterator[FFGSample]:
             status=data.status[index],
             metadata={"device_kind": data.device_metadata.get("model", "linker_ffg")},
         )
+
+
+def load_ffg_session(path: str | Path) -> dict[str, tuple[CaptureData, dict | None]]:
+    """Read all recorded hands and their individual calibration, including legacy sessions."""
+    session = {}
+    with h5py.File(path, "r") as handle:
+        calibration_group = handle.get("calibrations")
+        streams = set(handle.get("streams", ())) & {"ffg_left", "ffg_right"}
+        if not streams:
+            raise ValueError(f"{path}: no FFG hand stream")
+        for stream_id in sorted(streams):
+            data = load_capture(path, stream_id)
+            angles = data.positions_rad
+            shape_ok = angles.shape == (len(data.host_time_ns), len(CHANNEL_NAMES))
+            finite = bool(np.isfinite(angles).all())
+            assert shape_ok, f"{stream_id}: invalid angle matrix shape"
+            assert finite, f"{stream_id}: angles contain NaN or Inf"
+            if not shape_ok or not finite:
+                raise ValueError(f"{stream_id}: invalid angle matrix")
+            if (data.device_metadata.get("side") != data.side
+                    or data.device_metadata.get("unit") != "rad"
+                    or data.stream_metadata.get("position_unit") != "rad"):
+                raise ValueError(f"{stream_id}: expected matching FFG side and radians")
+            canonical_channel_names(json.loads(data.stream_metadata.get("channel_names_json", "null")),
+                                    data.stream_metadata.get("layout_id"))
+            if (np.any(data.host_time_ns < 0) or np.any(data.sequence < 0)
+                    or np.any(data.host_time_ns[1:] <= data.host_time_ns[:-1])
+                    or np.any(data.sequence[1:] <= data.sequence[:-1])):
+                raise ValueError(f"{stream_id}: invalid or non-increasing time/sequence")
+            calibration = None
+            if calibration_group is not None:
+                stored = calibration_group.get(stream_id)
+                if stored is None and len(streams) == 1:
+                    stored = calibration_group
+                if stored is not None and "active_calibration_json" in stored.attrs:
+                    calibration = json.loads(stored.attrs["active_calibration_json"])
+                    device = calibration.get("device") if isinstance(calibration, dict) else None
+                    if not isinstance(device, dict) or device.get("side") != data.side:
+                        raise ValueError(f"{stream_id}: embedded calibration has conflicting side")
+            if data.sample_count:
+                session[data.side] = (data, calibration)
+            elif len(streams) == 1 or data.stream_metadata.get("sample_count") != 0:
+                raise ValueError(f"{stream_id}: missing samples")
+        if not session:
+            raise ValueError(f"{path}: no FFG samples were recorded")
+        if len(streams) == 2 and handle.attrs.get("clock_domain") != "host_monotonic":
+            raise ValueError("Dual FFG replay requires a shared host_monotonic timebase")
+    return session
 
 
 def find_latest_session(directory: str | Path) -> Path:

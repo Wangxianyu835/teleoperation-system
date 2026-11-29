@@ -1,5 +1,29 @@
 # Linker FFG 与 Linker TA 实时遥操作接入设计
 
+## 双手回放和 SDK 仿真入口
+
+在仓库根目录运行。Windows PowerShell 示例使用本机已有的 `teleoperation` Conda 环境。
+
+```powershell
+& D:/Anaconda/envs/teleoperation/python.exe -B devtools/ffg_l21_static_benchmark.py "gloves/outputs/sessions/ffg_left_20261126_165229.h5" --dual --preview
+```
+
+`--dual` 加载左右 L21，并按 H5 流的侧别选择标定和映射。文件有内嵌标定时，只传文件路径即可。可用 `--left-calibration`、`--right-calibration` 和对应侧的 `--left-map`、`--right-map` 覆盖配置。去掉 `--preview` 可无窗口逐帧验收。窗口按原始录制时间播放，按 Q 或关闭窗口退出。加上 `--urdf assets/Tron2a/urdf/robot.urdf --arm-calibration` 及实际的 `ArmCalibration` JSON 路径，可在双臂组合场景中运动学回放，手臂使用配置的 `safe_q`。
+
+实时应用的参数可通过以下命令查看。FFG 需要安装 `gloves` 包的串口依赖。接收 TA 的 Python 进程需要能够导入 ROS 2 的 `rclpy`、`sensor_msgs`、`diagnostic_msgs`，并与厂商节点共享可用的 DDS 域和 ROS 时钟。ROS 2 主机从仓库根目录运行时将 `src` 和 `gloves/src` 加入 `PYTHONPATH`。
+
+```powershell
+$env:PYTHONPATH = "$PWD/src;$PWD/gloves/src"
+& D:/Anaconda/envs/teleoperation/python.exe -B -m teleoperation.applications.ffg_ta_teleop --help
+```
+
+- 每只 FFG 提供对应的 `--left-port`/ `--right-port` 和侧别标定文件。选择 `--record` 后，两侧 FFG 样本和各自标定保存进同一个 H5，时基为采集主机的 monotonic clock。
+- TA 用 `--ta-topic` 指定专用的主端弧度话题，用 `--ta-diagnostics` 指定其诊断话题。状态名称默认为厂商节点发布的 `linkerta/arm`，可用 `--ta-diagnostic-name` 覆盖。应用要求最近的健康诊断和新鲜的完整关节快照。模拟端使用 `--urdf`、`--arm-calibration` 和 `--ta-map`。
+- TA 映射 JSON 使用 `schema: linker_ta_tron2a_v1` 和 `source: linker_ta_v2_ros_joint_states_rad`。顶层 `left`、`right` 各有七条绑定。每条绑定提供 `source`、`target`、`source_zero_rad`、`target_zero_rad` 和非零 `gain`。左侧源名为 `joint61` 至 `joint67`，右侧为 `joint51` 至 `joint57`。从实际 TA 的 ROS 输出测源零位和方向，然后用 TRON2A 的命名关节逐轴核验目标轴与增益。项目按目标 URDF 限位截断。
+- 实时组合场景使用已有的简化 TRON2A 几何和电机步进。候选姿态在独立 PyBullet 场景里检查手指及双手近距。运动学回放的精确角度回读标准单独适用于离线模式。
+
+## 设计依据
+
 调研基线为 `glove` 分支的 `cecaf1ca1438b1c2a42d53e3a46aad79cba0fa96`。首个验证场景采用**左 FFG + 左 Linker TA → PyBullet 中的 TRON2A 左臂 + 左 L21**。这是依据现有左手标定、L21 映射和组合场景作出的设计选择。目标机器人采用其他型号时，替换手臂重定向配置和输出适配器。
 
 首选链路是 FFG 沿用本仓库的串口采集，TA 复用厂商维护的 `linkerbot-teleop-arm` v2.0.1，在同一 Linux 主机以同一个单调时钟域采样。控制循环按手套时间在已到达的 TA 快照里找同侧最近样本，通过帧年龄、时间差和状态检查后，再把臂与手的目标交给现有命令输出。首轮接入以动作跟随为验收目标，力反馈单独完成触觉、手套回包和失联释放验证。
@@ -87,7 +111,7 @@ flowchart LR
 | `device_time_ns` | 设备采样时钟。当前接口留空，H5 延续 `-1` 空值约定。以后如固件提供设备时钟，另记设备序号及其到主机时钟的映射。 |
 | `control_time_ns` | 固定控制节拍时刻，派生 session-relative seconds 给 `RobotCommandFrame.timestamp`。实机命令发送、确认、反馈各记自己的时间。 |
 
-现有 FFG 在 `read_new()` 消费缓存时盖 `host_time_ns`，并分开读取计数和位置。正式接入要在串口接收线程把解析时间、有效位置和解析计数一次性封成快照。相同角度可对应两次真实采样。通过帧身份检测重复与覆盖丢失。旧 H5 仍标为 `host_read`，可做分布和离线算法对照。ROS `JointState` 旋转关节采用弧度且同一消息的数据应来自同一记录时刻。 [本地串口读取](../gloves/src/ffg_capture/device.py) · [消息定义](https://github.com/ros2/common_interfaces/blob/humble/sensor_msgs/msg/JointState.msg)
+FFG 串口接收线程把解析时间、位置和解析计数封成快照，`read_new()` 读取这份快照。相同角度可对应两次真实采样。新实时录制标记 `host_packet_received`，旧 H5 的时间来自应用读取缓存。ROS `JointState` 旋转关节采用弧度且同一消息的数据应来自同一记录时刻。 [本地串口读取](../gloves/src/ffg_capture/device.py) · [消息定义](https://github.com/ros2/common_interfaces/blob/humble/sensor_msgs/msg/JointState.msg)
 
 ### 控制节拍、匹配与退化
 

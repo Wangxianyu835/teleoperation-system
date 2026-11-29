@@ -1,0 +1,116 @@
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "gloves" / "src")]
+
+from ffg_capture.api import FFGSample
+from ffg_capture.frames import CHANNEL_NAMES, LEGACY_CHANNEL_NAMES, canonical_channel_names
+from ffg_capture.recorder import CaptureRecorder
+from ffg_capture.replay import load_ffg_session
+from teleoperation.applications.ffg_replay import L21ScenePoses, ROBOT_ID, replay, timed_samples
+from teleoperation.robots.control_spec import load_robot_control_spec
+from teleoperation.simulation.robot_backends import SimulationGroup
+from teleoperation.simulation.robot_part_scene import RobotPartSceneBuilder
+
+
+def calibration(side):
+    return {
+        "schema_version": "ffg_raw_calibration_v2", "unit": "rad", "device": {"side": side},
+        "channel_names": list(CHANNEL_NAMES),
+        "anchors": {
+            "open": {"stable": True, "positions_rad": [0.0] * 21},
+            "fist": {"stable": True, "positions_rad": [1.0] * 21},
+        },
+    }
+
+
+def sample(side, stamp, seq, angle, *, valid=True):
+    return FFGSample(stamp, seq, side, np.full(21, angle), valid=valid,
+                     status="tracking" if valid else "disconnected")
+
+
+def device(side):
+    return {"side": side, "unit": "rad", "model": "linker_ffg"}
+
+
+class FFGReplayTests(unittest.TestCase):
+    def test_legacy_names_require_full_order(self):
+        layout = "ffg_raw21_5_4_4_4_4_v1"
+        self.assertEqual(canonical_channel_names(LEGACY_CHANNEL_NAMES, layout), CHANNEL_NAMES)
+        with self.assertRaises(ValueError):
+            canonical_channel_names(tuple(reversed(LEGACY_CHANNEL_NAMES)), layout)
+
+    @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
+    def test_single_stream_replays_the_embedded_side_and_holds_the_other(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for side, other in (("left", "right"), ("right", "left")):
+                with self.subTest(side=side):
+                    path = Path(folder) / f"unrelated-name-{other}.h5"
+                    with CaptureRecorder(path, stream_id=f"ffg_{side}",
+                                         device_info=device(side), calibration=calibration(side)) as writer:
+                        writer.append(sample(side, 10, 1, 0.1))
+                        writer.append(sample(side, 20, 2, 0.2))
+                        writer.append(sample(side, 30, 3, 0.9, valid=False))
+                    states = replay(path)["parts"]
+                    active, idle = states[f"{side}_hand"], states[f"{other}_hand"]
+                    self.assertEqual(active["tracking"], 2)
+                    self.assertEqual(active["holding"], 1)
+                    self.assertGreater(active["joint_range_rad"]["thumb_cmc_pitch"], 0)
+                    self.assertEqual(idle["initialized"], 3)
+                    self.assertEqual(idle["max_excursion_rad"], 0)
+                    self.assertEqual(active["max_readback_error_rad"], 0)
+
+    def test_two_recorded_streams_share_timeline_but_keep_separate_sequence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "dual.h5"
+            with CaptureRecorder(path, stream_id="ffg_left", device_info=device("left"),
+                                 calibration=calibration("left"),
+                                 additional_streams={"ffg_right": (device("right"), calibration("right"))}) as writer:
+                writer.append(sample("left", 10, 1, 0.1))
+                writer.append(sample("right", 20, 1, 0.1))
+                writer.append(sample("right", 30, 2, 0.2))
+                writer.append(sample("left", 30, 2, 0.2))
+                writer.append(sample("left", 50, 3, 0.3))
+                with self.assertRaises(ValueError):
+                    writer.append(sample("right", 35, 2, 0.2))
+            recordings = load_ffg_session(path)
+            self.assertEqual(recordings["right"][1]["device"]["side"], "right")
+            timeline = [(stamp, {item.side: item.sequence for item in samples})
+                        for stamp, samples in timed_samples(recordings)]
+            self.assertEqual(timeline, [(10, {"left": 1}), (20, {"right": 1}),
+                                        (30, {"left": 2, "right": 2}), (50, {"left": 3})])
+            if importlib.util.find_spec("pybullet"):
+                summary = replay(path)["parts"]
+                self.assertEqual(summary["right_hand"]["initialized"], 1)
+                self.assertEqual(summary["right_hand"]["holding"], 1)
+                self.assertEqual(summary["left_hand"]["tracking"], 3)
+
+    def test_dual_recording_with_one_disconnected_side_loads_as_single_stream(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "partial.h5"
+            with CaptureRecorder(path, stream_id="ffg_left", device_info=device("left"),
+                                 additional_streams={"ffg_right": (device("right"), None)}) as writer:
+                writer.append(sample("right", 20, 1, 0.1))
+            self.assertEqual(set(load_ffg_session(path)), {"right"})
+
+    @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
+    def test_pair_guard_detects_overlapping_palms(self):
+        group = SimulationGroup()
+        try:
+            spec = load_robot_control_spec(ROBOT_ID, resource_overrides={"parts": "hands"})
+            backend = RobotPartSceneBuilder().build(spec, group=group, solve_arms=False)
+            poses = L21ScenePoses(backend)
+            self.assertIsNone(poses.pair.violation())
+            p, cid = group.scene.p, group.scene.cid
+            left, right = poses.pair.bodies
+            pose = p.getBasePositionAndOrientation(left, physicsClientId=cid)
+            p.resetBasePositionAndOrientation(right, *pose, physicsClientId=cid)
+            self.assertIsNotNone(poses.pair.violation())
+        finally:
+            group.close()

@@ -24,7 +24,7 @@ margin (``--collision-margin-mm``, 1 mm by default) instead of a fixed 0.1 mm.
 New/deeper inter-finger contacts remain forbidden.
 """
 
-    def __init__(self, scene, side, margin=0.001, sample_step=0.02):
+    def __init__(self, scene, side, margin=0.001, sample_step=0.02, reference_overlap=None):
         if not math.isfinite(margin) or margin < 0:
             raise ValueError("collision margin must be finite and nonnegative")
         self.scene, self.side = scene, side
@@ -51,6 +51,13 @@ New/deeper inter-finger contacts remain forbidden.
             if distance is None or distance >= self.margin:
                 continue
             names = (self.link_names[a], self.link_names[b])
+            if reference_overlap is not None:
+                reference_floor = reference_overlap.get(frozenset(names))
+                if reference_floor is not None and distance >= reference_floor:
+                    self.floors[a, b] = distance - 1e-7
+                    self.baseline_contacts.append({"links": list(names), "initial_distance_m": distance,
+                                                   "allowed_distance_m": self.floors[a, b]})
+                    continue
             if not all(name.endswith("_metacarpals") for name in names) or distance < -0.0002:
                 raise RuntimeError(f"Initial L21 pose is inside collision margin: {names}, {distance}")
             self.floors[a, b] = distance - self.margin
@@ -149,6 +156,33 @@ New/deeper inter-finger contacts remain forbidden.
                 "pairs": len(self.pairs), "margin_m": self.margin,
                 "path_sample_step_rad": self.sample_step, "blocked_commands": self.blocked,
                 "last_contact": self.last_contact, "baseline_contacts": self.baseline_contacts}
+
+
+class L21PairCollisionGuard:
+    """Check clearance between the two L21 bodies, including the palms."""
+
+    def __init__(self, scene, left_body, right_body, margin=0.001):
+        self.p, self.cid = scene.p, scene.cid
+        self.bodies = left_body, right_body
+        self.margin = float(margin)
+        self.links = tuple(
+            tuple(index for index in range(-1, self.p.getNumJoints(body, physicsClientId=self.cid))
+                  if self.p.getCollisionShapeData(body, index, physicsClientId=self.cid))
+            for body in self.bodies
+        )
+        if not all(self.links) or not math.isfinite(self.margin) or self.margin < 0:
+            raise ValueError("Pair clearance requires two L21 collision bodies and a valid margin")
+
+    def violation(self):
+        bounds = []
+        for body, links in zip(self.bodies, self.links):
+            boxes = np.asarray([self.p.getAABB(body, link, physicsClientId=self.cid) for link in links])
+            bounds.append((boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)))
+        (left_low, left_high), (right_low, right_high) = bounds
+        if np.any(left_low > right_high + self.margin) or np.any(right_low > left_high + self.margin):
+            return None
+        points = self.p.getClosestPoints(*self.bodies, self.margin, physicsClientId=self.cid)
+        return next(((point[3], point[4], point[8]) for point in points if point[8] < self.margin), None)
 
 
 def build_hand_commands(args, scene, sides):

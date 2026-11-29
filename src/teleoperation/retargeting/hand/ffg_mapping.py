@@ -1,4 +1,4 @@
-"""Calibrated Linker FFG angles to left L21 independent joint targets."""
+"""Calibrated Linker FFG angles to L21 independent joint targets."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 
 from ffg_capture.api import FFGSample
 from ffg_capture.calibration import load_calibration
-from ffg_capture.frames import CHANNEL_NAMES, FFGChannelLayout
+from ffg_capture.frames import CHANNEL_NAMES, FFGChannelLayout, canonical_channel_names
 from teleoperation.contracts.hand_control import HandJointResult
 from teleoperation.robots.hand_spec import HandSpec
 
@@ -26,15 +26,19 @@ def _wrap_radians(angle):
 class FFGJointMapper:
     """Load explicit channel bindings and apply the open-to-fist calibration."""
 
-    def __init__(self, spec: HandSpec, calibration_path: Path, mapping_path: Path):
-        if spec.key != ("l21", "left"):
-            raise ValueError("FFG mapping currently requires a left L21 specification")
-        calibration = load_calibration(calibration_path)
+    def __init__(self, spec: HandSpec, calibration_path: Path | dict, mapping_path: Path):
+        if spec.hand_model != "l21":
+            raise ValueError("FFG mapping requires an L21 specification")
+        calibration = (calibration_path if isinstance(calibration_path, dict)
+                       else load_calibration(calibration_path))
+        if calibration.get("schema_version") not in ("ffg_raw_calibration_v1", "ffg_raw_calibration_v2"):
+            raise ValueError("Unsupported FFG calibration schema")
         device = calibration.get("device")
         if (not isinstance(device, dict) or device.get("side") != spec.side
-                or calibration.get("unit") != "rad"
-                or calibration.get("channel_names") != list(CHANNEL_NAMES)):
-            raise ValueError("Calibration must describe left FFG radians in canonical channel order")
+                or calibration.get("unit") != "rad"):
+            raise ValueError(f"Calibration must describe {spec.side} FFG radians")
+        canonical_channel_names(calibration.get("channel_names"),
+                                calibration.get("layout_id", FFGChannelLayout().layout_id))
 
         saved_anchors = calibration.get("anchors")
         if not isinstance(saved_anchors, dict):
@@ -54,7 +58,7 @@ class FFGJointMapper:
         if (not isinstance(profile, dict) or profile.get("schema_version") != "ffg_l21_mapping_v1"
                 or profile.get("side") != spec.side or profile.get("hand_model") != spec.hand_model
                 or profile.get("layout_id") != FFGChannelLayout().layout_id):
-            raise ValueError("Mapping profile must describe the left L21 and the FFG channel layout")
+            raise ValueError(f"Mapping profile must describe the {spec.side} L21 and the FFG channel layout")
         bindings = profile.get("bindings")
         if not isinstance(bindings, list) or not bindings:
             raise ValueError("Mapping profile requires at least one channel binding")
@@ -113,7 +117,7 @@ class FFGJointMapper:
     def map(self, sample: FFGSample) -> tuple[HandJointResult, np.ndarray | None]:
         """Return the target and the unclipped flexion fraction for each binding."""
         if sample.side != self.spec.side:
-            raise ValueError(f"Expected a left FFG sample, got {sample.side!r}")
+            raise ValueError(f"Expected a {self.spec.side} FFG sample, got {sample.side!r}")
         timestamp = sample.host_time_ns / 1_000_000_000
         if not sample.valid or sample.status != "tracking":
             return HandJointResult(

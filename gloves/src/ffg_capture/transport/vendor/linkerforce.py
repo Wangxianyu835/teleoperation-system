@@ -641,6 +641,7 @@ class SerialConnection:
         self._on_disconnect: Optional[Callable[[], None]] = None
         self._on_reconnect: Optional[Callable[[], None]] = None
         self._write_callback: Optional[Callable[[bytes], bool]] = None
+        self.query_interval = QUERY_INTERVAL
 
     def open(self, port: str, baudrate: int) -> bool:
         try:
@@ -648,6 +649,7 @@ class SerialConnection:
                 port=port,
                 baudrate=baudrate,
                 timeout=0.001,
+                write_timeout=0.2,
                 parity=serial.PARITY_NONE,
                 stopbits=serial.STOPBITS_ONE,
                 bytesize=serial.EIGHTBITS,
@@ -761,7 +763,7 @@ class SerialConnection:
                 # 发送查询
                 if query_callback:
                     sendcount += 1
-                    if sendcount > QUERY_INTERVAL:
+                    if sendcount > self.query_interval:
                         query_data = query_callback()
                         if query_data:
                             write_callback = self._write_callback
@@ -796,11 +798,13 @@ class ForceSerialReader:
     def __init__(self, gettype: HandType, excludelist: Optional[List[str]] = None, 
                  baudrates: Optional[List[int]] = None, isdebug: bool = False, 
                  logger: Optional[Callable[[str, str], None]] = None,
-                 log_position_packets: bool = False):
+                 log_position_packets: bool = False, query_interval: Optional[int] = None):
         self.gettype = gettype
         self.isdebug = isdebug
         self.connflag = False
         self.position_frame_count = 0
+        self._position_snapshot = None
+        self._position_lock = threading.Lock()
         self._version: Optional[str] = None
         self.product_version: Optional[str] = None
         self.handtype: Optional[HandType] = None
@@ -812,6 +816,8 @@ class ForceSerialReader:
         self._scanner = SerialScanner(baudrates, excludelist, self._logger)
         self._handler = FrameHandler(gettype, self._logger, log_position_packets=log_position_packets)
         self._connection = SerialConnection(self._logger, isdebug)
+        if query_interval is not None:
+            self._connection.query_interval = query_interval
         self._serial_write_lock = threading.Lock()
 
         # 串口参数代理
@@ -1084,6 +1090,10 @@ class ForceSerialReader:
     def stop(self) -> None:
         self._connection.stop()
 
+    def position_snapshot(self):
+        with self._position_lock:
+            return self._position_snapshot
+
     def _on_data_received(self, frame: array.array) -> None:
         self.connflag = True
         result = self._handler.handle_frame(frame)
@@ -1099,7 +1109,12 @@ class ForceSerialReader:
             elif 'handtype' in result:
                 self.handtype = result['handtype']
             if 'poslist' in result:
-                self.position_frame_count += 1
+                with self._position_lock:
+                    self.position_frame_count += 1
+                    self._position_snapshot = (
+                        self.position_frame_count, time.monotonic_ns(), tuple(result['poslist']),
+                        tuple(self.realforcelist),
+                    )
             if 'force_response' in result and self.serial_port:
                 self._write_serial(self.pack_A7_data(self.forcelist))
 

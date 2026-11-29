@@ -38,7 +38,7 @@ def create_session_path(
 
 
 class CaptureRecorder:
-    """Append-only writer with one stream group and room for future streams."""
+    """Append-only writer for FFG streams sharing one host monotonic clock."""
 
     def __init__(
         self,
@@ -48,7 +48,12 @@ class CaptureRecorder:
         device_info: dict[str, Any],
         calibration: dict[str, Any] | None = None,
         session_metadata: dict[str, Any] | None = None,
+        additional_streams: dict[str, tuple[dict, dict | None]] | None = None,
     ) -> None:
+        additional = additional_streams or {}
+        if additional and ({stream_id, *additional} != {"ffg_left", "ffg_right"} or len(additional) != 1):
+            raise ValueError("A dual recording needs distinct ffg_left and ffg_right streams")
+
         self.path = Path(path).resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.stream_id = stream_id
@@ -73,80 +78,25 @@ class CaptureRecorder:
         )
         self._file.attrs["schema_version"] = SCHEMA_VERSION
 
+        self._file.attrs["clock_domain"] = "host_monotonic"
         devices = self._file.create_group("devices")
-        device_group = devices.create_group(stream_id)
-        for key, value in device_info.items():
-            device_group.attrs[key] = "" if value is None else str(value)
-
         calibrations = self._file.create_group("calibrations")
-        if calibration:
-            calibrations.attrs["active_calibration_json"] = json.dumps(
-                calibration, ensure_ascii=False, allow_nan=False
-            )
-
         streams = self._file.create_group("streams")
-        group = streams.create_group(stream_id)
-        group.attrs["channel_names_json"] = json.dumps(list(CHANNEL_NAMES))
-        group.attrs["position_unit"] = "rad"
-        group.attrs["device_kind"] = "linker_ffg"
-        group.attrs["layout_id"] = "ffg_raw21_5_4_4_4_4_v1"
-        self._group = group
-        self._host_time = group.create_dataset(
-            "host_time_ns",
-            shape=(0,),
-            maxshape=(None,),
-            dtype=np.int64,
-            chunks=(min(1024, 1024),),
-        )
-        self._device_time = group.create_dataset(
-            "device_time_ns",
-            shape=(0,),
-            maxshape=(None,),
-            dtype=np.int64,
-            chunks=(1024,),
-        )
-        self._sequence = group.create_dataset(
-            "sequence",
-            shape=(0,),
-            maxshape=(None,),
-            dtype=np.int64,
-            chunks=(1024,),
-        )
-        self._positions = group.create_dataset(
-            "positions_rad",
-            shape=(0, EXPECTED_FFG_CHANNELS),
-            maxshape=(None, EXPECTED_FFG_CHANNELS),
-            dtype=np.float64,
-            chunks=(1024, EXPECTED_FFG_CHANNELS),
-        )
-        self._realforce = group.create_dataset(
-            "realforce",
-            shape=(0, 5),
-            maxshape=(None, 5),
-            dtype=np.float64,
-            chunks=(1024, 5),
-        )
-        self._realforce_valid = group.create_dataset(
-            "realforce_valid",
-            shape=(0,),
-            maxshape=(None,),
-            dtype=np.bool_,
-            chunks=(1024,),
-        )
-        self._valid = group.create_dataset(
-            "valid",
-            shape=(0,),
-            maxshape=(None,),
-            dtype=np.bool_,
-            chunks=(1024,),
-        )
-        self._status = group.create_dataset(
-            "status",
-            shape=(0,),
-            maxshape=(None,),
-            dtype=h5py.string_dtype(encoding="utf-8"),
-            chunks=(1024,),
-        )
+        self._counts = {}
+        for key, (info, profile) in {stream_id: (device_info, calibration), **additional}.items():
+            device = devices.create_group(key)
+            for name, value in info.items():
+                device.attrs[name] = "" if value is None else str(value)
+            if profile:
+                target = calibrations.create_group(key) if additional else calibrations
+                target.attrs["active_calibration_json"] = json.dumps(
+                    profile, ensure_ascii=False, allow_nan=False
+                )
+            self._create_stream(streams.create_group(key))
+            self._counts[key] = 0
+        primary = streams[stream_id]
+        self._host_time = primary["host_time_ns"]
+        self._sequence = primary["sequence"]
         events = self._file.create_group("events")
         self._event_time = events.create_dataset(
             "time_ns",
@@ -183,39 +133,53 @@ class CaptureRecorder:
     def count(self) -> int:
         return self._count
 
-    def _resize(self, new_size: int) -> None:
-        for dataset in (
-            self._host_time,
-            self._device_time,
-            self._sequence,
-            self._positions,
-            self._realforce,
-            self._realforce_valid,
-            self._valid,
-            self._status,
-        ):
-            dataset.resize((new_size, *dataset.shape[1:]))
+    @staticmethod
+    def _create_stream(group):
+        group.attrs["channel_names_json"] = json.dumps(list(CHANNEL_NAMES))
+        group.attrs["position_unit"] = "rad"
+        group.attrs["device_kind"] = "linker_ffg"
+        group.attrs["layout_id"] = "ffg_raw21_5_4_4_4_4_v1"
+        datasets = {
+            "host_time_ns": ((), np.int64),
+            "device_time_ns": ((), np.int64),
+            "sequence": ((), np.int64),
+            "positions_rad": ((EXPECTED_FFG_CHANNELS,), np.float64),
+            "realforce": ((5,), np.float64),
+            "realforce_valid": ((), np.bool_),
+            "valid": ((), np.bool_),
+            "status": ((), h5py.string_dtype(encoding="utf-8")),
+        }
+        for name, (shape, dtype) in datasets.items():
+            group.create_dataset(name, shape=(0, *shape), maxshape=(None, *shape),
+                                 dtype=dtype, chunks=(1024, *shape))
 
     def append(self, sample: FFGSample) -> None:
         if self._closed:
             raise RuntimeError("Capture recorder is closed")
-        index = self._count
-        self._resize(index + 1)
-        self._host_time[index] = int(sample.host_time_ns)
-        self._device_time[index] = (
-            -1 if sample.device_time_ns is None else int(sample.device_time_ns)
-        )
-        self._sequence[index] = int(sample.sequence)
-        self._positions[index, :] = sample.positions_rad
-        if sample.force_response is None:
-            self._realforce[index, :] = np.nan
-            self._realforce_valid[index] = False
-        else:
-            self._realforce[index, :] = sample.force_response
-            self._realforce_valid[index] = True
-        self._valid[index] = bool(sample.valid)
-        self._status[index] = str(sample.status)
-        self._count += 1
+        key = f"ffg_{sample.side}" if len(self._counts) > 1 else self.stream_id
+        if key not in self._counts or (key in {"ffg_left", "ffg_right"} and key != f"ffg_{sample.side}"):
+            raise ValueError(f"No recording stream for {sample.side} FFG")
+        group = self._file["streams"][key]
+        index = self._counts[key]
+        if index and (sample.host_time_ns <= group["host_time_ns"][index - 1]
+                      or sample.sequence <= group["sequence"][index - 1]):
+            raise ValueError(f"{key}: sample time and sequence must increase")
+        values = {
+            "host_time_ns": sample.host_time_ns,
+            "device_time_ns": -1 if sample.device_time_ns is None else sample.device_time_ns,
+            "sequence": sample.sequence,
+            "positions_rad": sample.positions_rad,
+            "realforce": np.nan if sample.force_response is None else sample.force_response,
+            "realforce_valid": sample.force_response is not None,
+            "valid": sample.valid,
+            "status": sample.status,
+        }
+        for name, value in values.items():
+            dataset = group[name]
+            dataset.resize((index + 1, *dataset.shape[1:]))
+            dataset[index] = value
+        self._counts[key] = index + 1
+        self._count = sum(self._counts.values())
 
         now = datetime.now(timezone.utc)
         if (now - self._last_flush).total_seconds() >= 0.5:
@@ -245,7 +209,7 @@ class CaptureRecorder:
         )
         self._event_sequence[index] = (
             self._sequence[-1]
-            if stream_sequence is None and self._count
+            if stream_sequence is None and self._counts[self.stream_id]
             else int(stream_sequence or 0)
         )
         self._event_label[index] = str(label)
@@ -262,20 +226,16 @@ class CaptureRecorder:
         with self._lock_safe_file():
             # An interrupt can arrive after resizing one dataset but before the
             # complete frame is written. Keep only fully committed frames.
-            for dataset in (
-                self._host_time,
-                self._device_time,
-                self._sequence,
-                self._positions,
-                self._realforce,
-                self._realforce_valid,
-                self._valid,
-                self._status,
-            ):
-                dataset.resize((self._count, *dataset.shape[1:]))
-            self._group.attrs["sample_count"] = self._count
-            self._file["events"].attrs["event_count"] = self._event_count
-            self._group.attrs["closed_at_utc"] = now
+            for key, count in self._counts.items():
+                group = self._file["streams"][key]
+                for dataset in group.values():
+                    dataset.resize((count, *dataset.shape[1:]))
+                group.attrs["sample_count"] = count
+                group.attrs["closed_at_utc"] = now
+            events = self._file["events"]
+            for dataset in events.values():
+                dataset.resize((self._event_count,))
+            events.attrs["event_count"] = self._event_count
             self._file.attrs["sample_count"] = self._count
             self._file.attrs["closed_at_utc"] = now
             self._file.flush()
