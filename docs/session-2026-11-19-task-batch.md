@@ -4851,3 +4851,14 @@ Task 08 的 `35.050 s` trial 使用了接触门控后的 proxy 吸附约束，�
 高度控制有效；但它不是完整的纯物理双手夹取，不能进入 30 任务正式成功率。
 报告已改名为
 `vision_08_potbimanual.partial_proxy_arm_clamp_20261129.json`。
+
+### 2026-11-29 Task 09 通用抓取锚点修正
+
+Task 09 `pottomato` 首轮结果满足番茄相对锅的位置判据，但用户现场确认
+番茄被吸附到手外。报告显示本轮抓取 `2` 次、释放 `1` 次，约束父连杆是
+`R_hand_base_link`，且 `grasp_constraint_anchor_world=null`；根因是通用抓取
+路径固定把父连杆设为掌根，没有使用实际手指接触点和接触连杆。
+
+通用抓取现统一选择同侧真实接触连杆，顺序为指腹 > 手掌 > 腕 > 前臂，
+并以 PyBullet 的 `contact[5]` 实际接触点建立约束。首轮报告、遥测和截图已
+降级到 `legacy`，Task 09 状态恢复为 `failed`，等待修复后重测。

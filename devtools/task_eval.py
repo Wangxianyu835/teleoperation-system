@@ -549,6 +549,29 @@ def cube_two_finger_tip_link(link_name) -> bool:
         and "proximal" not in lower)
 
 
+def contact_link_side(link_name):
+    lowered = str(link_name).lower()
+    if lowered.startswith("l_") or lowered.startswith("left_"):
+        return "left"
+    if lowered.startswith("r_") or lowered.startswith("right_"):
+        return "right"
+    return None
+
+
+def grasp_contact_link_priority(link_name) -> int:
+    lowered = str(link_name).lower()
+    if any(part in lowered for part in (
+            "thumb", "index", "middle", "ring", "pinky")):
+        return 4
+    if "palm" in lowered or "hand" in lowered:
+        return 3
+    if "wrist" in lowered:
+        return 2
+    if "elbow" in lowered or "forearm" in lowered:
+        return 1
+    return 0
+
+
 def two_finger_grasp_contact_ready(link_names) -> bool:
     """Require a thumb/index pinch before the cube proxy weld."""
     lowered = [str(name).lower() for name in link_names]
@@ -5090,7 +5113,8 @@ class CameraPolicy:
         if not self.grasp_assist_enabled or self.grasp_link is None:
             return
         task_name = str(getattr(env, "task_name", ""))
-        if task_name == "potbimanual" and not self.manual_grasp:
+        if (task_name == "potbimanual"
+                and not getattr(self, "manual_grasp", False)):
             # The dual camera policy owns this task's bilateral clamp.  The
             # generic path would weld the pot to a single hand-base link.
             return
@@ -5200,10 +5224,9 @@ class CameraPolicy:
             parent_link = self.grasp_link
             anchor_world = None
             anchor_local = None
-            if (key in CONTACT_WELD_OBJECTS
-                    and not self.manual_grasp):
-                contact_links = []
-                link_names = []
+            contact_links = []
+            link_names = []
+            if not getattr(self, "manual_grasp", False):
                 anchor_priority = (
                     cup_grasp_anchor_priority if key == "cup"
                     else ball_grasp_anchor_priority)
@@ -5217,24 +5240,34 @@ class CameraPolicy:
                     name = (raw.decode("utf-8", errors="ignore")
                             if isinstance(raw, bytes) else str(raw))
                     lower = name.lower()
+                    expected_side = getattr(self, "side", None)
+                    if (expected_side is not None
+                            and contact_link_side(name) != expected_side):
+                        continue
                     contact_ready = (
                         "thumb" in lower
                         or "index" in lower
                         or "middle" in lower)
-                    if contact_ready or key == "cup":
+                    if contact_ready or key in CONTACT_WELD_OBJECTS:
                         link_names.append(name)
-                    if (anchor_priority(name) >= 2
+                    priority = (
+                        anchor_priority(name)
+                        if key in CONTACT_WELD_OBJECTS
+                        else grasp_contact_link_priority(name))
+                    if (priority >= 2
                             and contact_penetration_m(contact)
                             <= BALL_CONTACT_DEPTH_LIMIT_M):
                         contact_links.append((
                             max(0.0, float(contact[9])), link, name,
                             np.asarray(contact[5], dtype=np.float64)))
-                contacts_ready = (
+                contacts_ready = ((
                     two_finger_grasp_contact_ready(link_names)
                     if key == "cube"
                     else cup_grasp_contact_ready(link_names)
                     if key == "cup"
                     else ball_grasp_assist_contact_ready(link_names))
+                    if key in CONTACT_WELD_OBJECTS
+                    else len(contact_links) >= self.grasp_min_contacts)
                 if not contacts_ready:
                     continue
                 if not contact_links:
@@ -5242,7 +5275,10 @@ class CameraPolicy:
                 anchor_contact = max(
                     contact_links,
                     key=lambda item: (
-                        anchor_priority(item[2]), item[0]))
+                        (anchor_priority(item[2])
+                         if key in CONTACT_WELD_OBJECTS
+                         else grasp_contact_link_priority(item[2])),
+                        item[0]))
                 parent_link = anchor_contact[1]
                 anchor_world = anchor_contact[3]
             parent_state = p.getLinkState(
@@ -5255,11 +5291,9 @@ class CameraPolicy:
                 physicsClientId=env.client)
             distance = float(np.linalg.norm(
                 np.asarray(state[4], dtype=np.float64) - position))
-            if (key in CONTACT_WELD_OBJECTS
-                    and not self.manual_grasp):
-                # A fingertip pinch legitimately leaves the object 12-15 cm
-                # from the hand-base origin.  The contact itself is the
-                # proximity proof; measure from the selected finger link.
+            if not getattr(self, "manual_grasp", False):
+                # A fingertip pinch legitimately leaves the object far from
+                # the hand-base origin.  Measure from the actual contact link.
                 distance = float(np.linalg.norm(
                     np.asarray(parent_state[4], dtype=np.float64) - position))
                 inverse_parent_pos, inverse_parent_orn = p.invertTransform(
@@ -5288,8 +5322,7 @@ class CameraPolicy:
          parent_state, anchor_world, anchor_local) = min(
              candidates, key=lambda item: item[0])
         anchor_changed = False
-        if (key in CONTACT_WELD_OBJECTS
-                and not self.manual_grasp):
+        if not getattr(self, "manual_grasp", False):
             previous_anchor = getattr(
                 self, "grasp_candidate_anchor_local", None)
             if previous_anchor is not None:
@@ -5312,7 +5345,7 @@ class CameraPolicy:
             self.grasp_candidate_steps = 1
         confirm_steps = self.grasp_attach_confirm_steps
         if (key in CONTACT_WELD_OBJECTS
-                and not self.manual_grasp):
+                and not getattr(self, "manual_grasp", False)):
             # Reject one-frame impacts, then latch the three-finger pinch at
             # one physical contact point without waiting for a full camera
             # frame (the contact solver can expel the ball before that).
@@ -5355,7 +5388,7 @@ class CameraPolicy:
             None if anchor_world is None else
             np.asarray(anchor_world, dtype=np.float64).copy())
         if (key in CONTACT_WELD_OBJECTS
-                and not self.manual_grasp):
+                and not getattr(self, "manual_grasp", False)):
             if key == "ball":
                 primary_targets = {
                     name: float(value)

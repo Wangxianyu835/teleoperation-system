@@ -2,10 +2,10 @@
 
 - 机械臂/手别：`both`
 - 抓取策略：`generic_contact`
-- 正式结果：`partial_proxy`
-- 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\vision_08_potbimanual.partial_proxy_arm_clamp_20261129.json`
-- 遥测：`尚未生成`
-- 错误：`双臂接触门控后使用吸附约束，只算辅助验证，不计完整成功。`
+- 正式结果：`failed`
+- 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\vision_08_potbimanual.json`
+- 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\telemetry_08_potbimanual.jsonl`
+- 错误：`RuntimeError: Task did not produce a complete report (exit=1)`
 
 ## 图片分类
 

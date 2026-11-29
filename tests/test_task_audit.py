@@ -655,6 +655,9 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.last_pinch = {"finger": "index", "strength": 0.7}
         policy.grasp_assist_enabled = True
         policy.manual_grasp = False
+        policy.side = "right"
+        policy.grasp_min_contacts = 2
+        policy.manual_grasp = False
         policy.grasp_constraint = None
         policy.contact_grip_active = True
         policy.contact_grip_object = "cube"
@@ -1337,6 +1340,16 @@ class CameraHandPolicyTests(unittest.TestCase):
             [0.5, 1.0],
             EVAL.telemetry_json_default(np.array([0.5, 1.0])))
 
+    def test_generic_grasp_prefers_contacting_finger_over_hand_base(self):
+        self.assertEqual("right", EVAL.contact_link_side("R_index_intermediate"))
+        self.assertEqual("left", EVAL.contact_link_side("left_wrist_yaw_link"))
+        self.assertGreater(
+            EVAL.grasp_contact_link_priority("R_thumb_distal"),
+            EVAL.grasp_contact_link_priority("R_hand_base_link"))
+        self.assertGreater(
+            EVAL.grasp_contact_link_priority("L_hand_base_link"),
+            EVAL.grasp_contact_link_priority("left_elbow_roll_link"))
+
     def test_paper_snapshot_focuses_on_the_task_object(self):
         positions = {
             "table": [0.8, -0.1, 1.1],
@@ -1594,6 +1607,9 @@ class CameraHandPolicyTests(unittest.TestCase):
     def test_grasp_assist_requires_contact_confirmation_and_distance(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.grasp_assist_enabled = True
+        policy.manual_grasp = False
+        policy.side = "right"
+        policy.grasp_min_contacts = 2
         policy.grasp_link = 2
         policy.grasp_assist_excluded = set()
         policy.grasp_constraint = None
@@ -1613,15 +1629,29 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.last_pinch = {"strength": 0.5}
         policy.last_hand = {"valid": True}
         env = SimpleNamespace(
-            client=3, robot_id=7,
+            client=3, robot_id=7, task_name="pottomato",
             task=SimpleNamespace(objects={"mug": 11}))
         hand_state = (None, None, None, None,
                       (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), None)
+        contacts = [[0] * 14, [0] * 14]
+        contacts[0][3] = 1
+        contacts[0][5] = [0.0, 0.0, 0.0]
+        contacts[0][9] = 1.0
+        contacts[1][3] = 2
+        contacts[1][5] = [0.0, 0.0, 0.0]
+        contacts[1][9] = 1.0
+
+        def joint_info(_body, link, **_kwargs):
+            info = [0] * 17
+            info[12] = b"R_thumb_distal" if link == 1 else b"R_index_intermediate"
+            return info
 
         with patch.object(EVAL.p, "getDynamicsInfo",
                           return_value=(0.2,)), \
                 patch.object(EVAL.p, "getContactPoints",
-                             return_value=[1, 2]), \
+                             return_value=contacts), \
+                patch.object(EVAL.p, "getJointInfo",
+                             side_effect=joint_info), \
                 patch.object(EVAL.p, "getBasePositionAndOrientation",
                              return_value=((0.20, 0.0, 0.0),
                                            (0.0, 0.0, 0.0, 1.0))), \
@@ -1633,7 +1663,9 @@ class CameraHandPolicyTests(unittest.TestCase):
         with patch.object(EVAL.p, "getDynamicsInfo",
                           return_value=(0.2,)), \
                 patch.object(EVAL.p, "getContactPoints",
-                             return_value=[1, 2]), \
+                             return_value=contacts), \
+                patch.object(EVAL.p, "getJointInfo",
+                             side_effect=joint_info), \
                 patch.object(EVAL.p, "getBasePositionAndOrientation",
                              return_value=((0.05, 0.0, 0.0),
                                            (0.0, 0.0, 0.0, 1.0))), \

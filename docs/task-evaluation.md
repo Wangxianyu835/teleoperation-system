@@ -1072,4 +1072,12 @@ right contact = R_ring_proximal
 成功，也不进入 30 任务正式成功率。报告已降级为
 `vision_08_potbimanual.partial_proxy_arm_clamp_20261129.json`。
 
+### 8.21 Task 09 通用接触锚点修正
+
+Task 09 首轮虽然满足番茄的位置判据，但约束父连杆为
+`R_hand_base_link`，且没有实际接触锚点，现场表现为番茄吸附在手外，不能
+计有效抓取。通用抓取现已按同侧真实接触连杆选择指腹、手掌、腕或前臂，
+并使用实际接触点建立约束。该次报告和截图已降级为 `legacy`，Task 09
+需要重测。
+
 

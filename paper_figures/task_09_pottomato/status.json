@@ -1,16 +1,16 @@
 {
   "task_id": 9,
   "task": "pottomato",
-  "status": "pending",
-  "report": null,
+  "status": "failed",
+  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128\\vision_09_pottomato.invalid_handbase_success_20261129.json",
   "telemetry": null,
-  "error": null,
+  "error": "番茄曾被约束到 hand_base_link，正式结果作废，等待通用接触锚点修复后重测。",
   "image_counts": {
     "start": 0,
     "grasp": 0,
     "release": 0,
     "final": 0,
-    "legacy": 0
+    "legacy": 5
   },
-  "updated": "2026-11-29 10:42:17"
+  "updated": "2026-11-29 14:20:15"
 }

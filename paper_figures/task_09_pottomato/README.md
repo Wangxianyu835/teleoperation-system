@@ -2,10 +2,10 @@
 
 - 机械臂/手别：`right`
 - 抓取策略：`generic_contact`
-- 正式结果：`pending`
-- 报告：`尚未生成`
+- 正式结果：`failed`
+- 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\vision_09_pottomato.invalid_handbase_success_20261129.json`
 - 遥测：`尚未生成`
-
+- 错误：`番茄曾被约束到 hand_base_link，正式结果作废，等待通用接触锚点修复后重测。`
 
 ## 图片分类
 
@@ -13,7 +13,7 @@
 - `process/grasp/`：真实接触建立抓取约束，0 张；
 - `process/release/`：明确张手并释放物体，0 张；
 - `final/`：trial 结束状态，0 张；
-- `legacy/`：不能作为本次正式证据的旧测试图，0 张。
+- `legacy/`：不能作为本次正式证据的旧测试图，5 张。
 
 ## 论文图注模板
 
