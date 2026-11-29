@@ -891,7 +891,8 @@ right-hand valid frames = 469
 grasp attaches = 2
 grasp releases = 2
 success criterion = frames 877-886
-ball final = [0.468978, 0.203761, 1.257506] m
+ball at success onset (frame 877) = [0.468978, 0.203761, 1.257506] m
+ball at trial end (frame 886) = [0.484678, 0.202137, 1.162390] m
 ```
 
 报告、完成标记和最终截图：

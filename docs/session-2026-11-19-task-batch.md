@@ -4520,11 +4520,14 @@ outputs/paper_eval/camera30_20261128/_state/task_05_balltrashcan.done
 status=success
 ```
 
-最终球位置：
+正式判据首次成立（frame 877）时的球位置：
 
 ```text
 ball = [0.468978, 0.203761, 1.257506] m
 ```
+
+正式判据保持到 frame 886；trial 结束帧球位置为
+`[0.484678, 0.202137, 1.162390] m`，不把成功瞬间位置误写成最终位置。
 
 已有 trial 结束截图：
 
