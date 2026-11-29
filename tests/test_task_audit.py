@@ -2087,6 +2087,38 @@ class TaskChecksTests(unittest.TestCase):
         finally:
             task._clear_objects()
 
+    def test_ballmug_uses_an_open_cup_and_requires_the_ball_inside(self):
+        import pybullet as p
+        from teleoperation.simulation.tasks import get_task
+
+        task = get_task("ballmug")(self.client)
+        try:
+            task.reset()
+            ball = task.get_object_position("ball")
+            mug = task.get_object_position("mug")
+            self.assertFalse(task.check_success())
+            self.assertGreater(len(p.getCollisionShapeData(
+                task.objects["mug"], -1,
+                physicsClientId=self.client)), 1)
+
+            p.resetBasePositionAndOrientation(
+                task.objects["ball"], [mug[0], mug[1], mug[2] - 0.015],
+                [0, 0, 0, 1], physicsClientId=self.client)
+            self.assertTrue(task.check_success())
+
+            p.resetBasePositionAndOrientation(
+                task.objects["ball"], [mug[0], mug[1], mug[2] + 0.06],
+                [0, 0, 0, 1], physicsClientId=self.client)
+            self.assertFalse(task.check_success())
+        finally:
+            task._clear_objects()
+
+    def test_ballmug_is_evaluable_with_the_open_cup(self):
+        row = AUDIT.check_task(self.client, "ballmug", 120)
+        self.assertFalse(row["succ_at_reset"], row)
+        self.assertTrue(row["succ_oracle"], row)
+        self.assertEqual([], row["flags"], row)
+
 class SceneShiftTests(unittest.TestCase):
     """``solve_shift`` 是纯 numpy：拉了之后必须进圈，已经进圈的不许乱动。"""
 

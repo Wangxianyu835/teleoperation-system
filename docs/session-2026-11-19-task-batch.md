@@ -4634,6 +4634,35 @@ E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
 这两次不能用于评价 `ballmug` 的抓取策略。Task 06 仍为未完成，修复后必须
 在窗口保持到标定完成并实际完成操作后再验收。
 
+#### Task 06 杯子几何与判据修正
+
+现场截图确认 `BallMug` 的 `mug` 由 `load_cylinder` 创建，视觉和碰撞都是
+实心圆柱；旧判据也只要求球位于圆柱中心上方，不能证明球进入杯子。
+
+现在改为 `load_hollow_cylinder`：外半径 `50 mm`、高 `100 mm`、壁厚和底厚
+均为 `6 mm`、12 段；任务判据改为球心始终位于杯口以下，且球体水平方向
+完整落在杯内壁以内。审计 oracle 同步改为把球放到杯内中心。
+
+相关命令与结果：
+
+```powershell
+E:\python3.11.7\python.exe -m unittest `
+  tests.test_task_audit.TaskChecksTests.test_ballmug_uses_an_open_cup_and_requires_the_ball_inside `
+  tests.test_task_audit.TaskChecksTests.test_ballmug_is_evaluable_with_the_open_cup -v
+```
+
+`2/2` 通过：杯体为复合空腔几何，重置时判据不成立，球放入杯内后成立，
+球停在杯口上方不成立。
+
+修正后的现场窗口已确认杯体显示为开口容器。但本次运行 900 个摄像头帧中
+人体/手检测始终为 `L=0 R=0`，右手标定保持 `0/30`，没有任何抓取动作；
+45 s 仿真结束后报告为 `failed`，`grasp_attach_count=0`。因此这是摄像头
+画面中无人导致的无操作试次，不是杯体或抓取策略失败。
+
+空腔杯改为动态复合体后，旧初始中心 `z=0.42 m` 会让杯底嵌入桌面并导致
+审计漂移 `0.73 m`。初始高度已改为杯底贴桌面的 `z=0.47 m`，球的球心高度
+改为 `z=0.445 m`。完整任务审计最终 `114/114` 通过。
+
 #### 跨胸 fallback 现场结果
 
 摄像头试次完整生成报告：
