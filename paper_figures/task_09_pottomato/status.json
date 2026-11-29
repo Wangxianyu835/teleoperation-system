@@ -2,15 +2,15 @@
   "task_id": 9,
   "task": "pottomato",
   "status": "failed",
-  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128\\vision_09_pottomato.invalid_handbase_success_20261129.json",
-  "telemetry": null,
-  "error": "番茄曾被约束到 hand_base_link，正式结果作废，等待通用接触锚点修复后重测。",
+  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128\\vision_09_pottomato.invalid_startup_hold_20261129_1619.json",
+  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128\\telemetry_09_pottomato_right.invalid_startup_hold_20261129_1619.jsonl",
+  "error": "最新试次在 startup hold 阶段中断，手部有效帧为 0，尚无可用抓取结果。",
   "image_counts": {
     "start": 0,
     "grasp": 0,
     "release": 0,
     "final": 0,
-    "legacy": 5
+    "legacy": 8
   },
-  "updated": "2026-11-29 14:20:15"
+  "updated": "2026-11-29 16:32:03"
 }

@@ -1347,8 +1347,153 @@ class CameraHandPolicyTests(unittest.TestCase):
             EVAL.grasp_contact_link_priority("R_thumb_distal"),
             EVAL.grasp_contact_link_priority("R_hand_base_link"))
         self.assertGreater(
-            EVAL.grasp_contact_link_priority("L_hand_base_link"),
-            EVAL.grasp_contact_link_priority("left_elbow_roll_link"))
+            EVAL.grasp_contact_link_priority("R_index_intermediate"),
+            EVAL.grasp_contact_link_priority("R_hand_palm_link"))
+        self.assertGreater(
+            EVAL.grasp_contact_link_priority("R_hand_palm_link"),
+            EVAL.grasp_contact_link_priority("R_hand_base_link"))
+        self.assertFalse(EVAL.grasp_anchor_link_valid("R_hand_base_link"))
+        self.assertFalse(EVAL.grasp_anchor_link_valid("R_wrist_yaw_link"))
+        self.assertFalse(EVAL.grasp_anchor_link_valid("R_forearm_link"))
+        self.assertTrue(EVAL.grasp_anchor_link_valid("R_index_intermediate"))
+        self.assertTrue(EVAL.grasp_anchor_link_valid("R_hand_palm_link"))
+
+    def test_pottomato_success_requires_a_finger_or_palm_contact_proxy(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.tracking_started = True
+        policy.grasp_constraint = None
+        policy.grasped_object = None
+        policy.grasp_constraint_parent_name = None
+        policy.grasp_constraint_anchor_world = None
+        env = SimpleNamespace(task_name="pottomato")
+
+        self.assertFalse(policy.success_allowed(env)[0])
+        policy.grasp_constraint = 99
+        policy.grasped_object = "tomato"
+        policy.grasp_constraint_parent_name = "R_hand_base_link"
+        policy.grasp_constraint_anchor_world = [0.3, 0.0, 1.1]
+        self.assertFalse(policy.success_allowed(env)[0])
+        policy.grasp_constraint_parent_name = "R_index_intermediate"
+        self.assertEqual((True, ""), policy.success_allowed(env))
+        policy.grasp_constraint_anchor_world = None
+        self.assertFalse(policy.success_allowed(env)[0])
+
+    def test_generic_grasp_welds_the_stable_contact_on_both_surfaces(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.grasp_assist_enabled = True
+        policy.manual_grasp = False
+        policy.side = "right"
+        policy.grasp_min_contacts = 2
+        policy.grasp_pinch_threshold = 0.35
+        policy.grasp_link = 2
+        policy.grasp_link_name = "R_hand_base_link"
+        policy.grasp_assist_excluded = set()
+        policy.grasp_constraint = None
+        policy.grasped_object = None
+        policy.grasp_attach_count = 0
+        policy.grasp_release_count = 0
+        policy.grasp_attach_confirm_steps = 2
+        policy.grasp_release_confirm_steps = 1
+        policy.grasp_max_attach_gap_m = 0.12
+        policy.grasp_candidate_steps = 0
+        policy.grasp_candidate_key = None
+        policy.grasp_candidate_anchor_link = None
+        policy.grasp_candidate_anchor_world = None
+        policy.grasp_candidate_anchor_local = None
+        policy.grasp_candidate_anchor_object_local = None
+        policy.grasp_open_steps = 0
+        policy.grasp_rejected_distance = 0
+        policy.grasp_hold_targets = {}
+        policy.last_pinch = {"finger": None, "strength": 0.0}
+        policy.last_hand = {"valid": True}
+        # The real contact set, not image-space pinch strength, authorizes this
+        # generic contact grasp after the contact servo has stopped closure.
+        policy.contact_grip_active = True
+        policy.contact_grip_object = "tomato"
+        policy._capture_event_snapshot = lambda *_args, **_kwargs: None
+        env = SimpleNamespace(
+            client=3, robot_id=7, task_name="pottomato",
+            task=SimpleNamespace(objects={"tomato": 11}))
+        contacts = [[0] * 14, [0] * 14]
+        contacts[0][3], contacts[0][9] = 13, 1.0
+        contacts[1][3], contacts[1][9] = 14, 1.0
+
+        def joint_info(_body, link, **_kwargs):
+            info = [0] * 17
+            info[12] = {
+                2: b"R_hand_base_link",
+                10: b"R_index_distal",
+                12: b"R_hand_palm_link",
+                13: b"R_wrist_yaw_link",
+                14: b"R_forearm_link"}[link]
+            return info
+
+        def link_state(_body, link, **_kwargs):
+            position = {
+                2: (0.30, 0.0, 0.0),
+                10: (0.28, 0.0, 0.0),
+                12: (0.31, 0.0, 0.0),
+                13: (0.34, 0.0, 0.0),
+                14: (0.36, 0.0, 0.0),
+            }[link]
+            return [position, [0, 0, 0, 1], position, position,
+                    position, [0, 0, 0, 1], position]
+
+        def invert_transform(position, _orientation, **_kwargs):
+            return tuple(-np.asarray(position, dtype=np.float64)), [
+                0, 0, 0, 1]
+
+        def multiply_transform(position, _orientation, local_position,
+                               _local_orientation, **_kwargs):
+            return (
+                np.asarray(position, dtype=np.float64)
+                + np.asarray(local_position, dtype=np.float64)).tolist(), [
+                    0, 0, 0, 1]
+
+        with patch.object(EVAL.p, "getDynamicsInfo",
+                          return_value=(0.20,)), \
+                patch.object(EVAL.p, "getContactPoints",
+                             return_value=contacts), \
+                patch.object(EVAL.p, "getJointInfo",
+                             side_effect=joint_info), \
+                patch.object(EVAL.p, "getBasePositionAndOrientation",
+                             return_value=((0.30, 0.0, 0.0),
+                                           (0.0, 0.0, 0.0, 1.0))), \
+                patch.object(EVAL.p, "getLinkState",
+                             side_effect=link_state), \
+                patch.object(EVAL.p, "invertTransform",
+                             side_effect=invert_transform), \
+                patch.object(EVAL.p, "multiplyTransforms",
+                             side_effect=multiply_transform), \
+                patch.object(EVAL.p, "createConstraint",
+                             return_value=99) as create:
+            # Wrist and forearm contact cannot become a generic grasp anchor.
+            for _ in range(3):
+                policy._update_grasp_assist(env)
+            self.assertIsNone(policy.grasp_constraint)
+
+            # The subsequent actual index-finger contact is the object point
+            # welded after two stable physics updates.
+            contacts[0][3] = 10
+            contacts[0][5] = [0.29, 0.001, 0.002]
+            contacts[1][3] = 12
+            contacts[1][5] = [0.30, -0.001, 0.002]
+            policy._update_grasp_assist(env)
+            policy._update_grasp_assist(env)
+
+        self.assertEqual(99, policy.grasp_constraint)
+        self.assertEqual(10, policy.grasp_constraint_parent_link)
+        self.assertEqual("R_index_distal",
+                         policy.grasp_constraint_parent_name)
+        np.testing.assert_allclose(
+            create.call_args.kwargs["parentFramePosition"],
+            [0.01, 0.001, 0.002])
+        np.testing.assert_allclose(
+            create.call_args.kwargs["childFramePosition"],
+            [-0.01, 0.001, 0.002])
+        np.testing.assert_allclose(
+            policy.grasp_constraint_anchor_world,
+            [0.29, 0.001, 0.002])
 
     def test_paper_snapshot_focuses_on_the_task_object(self):
         positions = {
@@ -2580,6 +2725,50 @@ class SceneLayerTests(unittest.TestCase):
                 float(EVAL.body_pose(
                     env.client, env.task.objects["ball"])[0][2]),
                 float(can_position[2]) + 0.08)
+        finally:
+            env.close()
+
+    def test_camera_pottomato_fixes_pot_at_balltrashcan_position(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="pottomato", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            arm = EVAL.measure_arm("h1_2")
+            scene = EVAL.TaskScene(
+                env.client, env.task, robot="h1_2",
+                shoulder=arm["shoulder_m"], reach=arm["reach_m"],
+                name="pottomato", robot_id=env.robot_id)
+            report = scene.prepare(
+                120, ik_workspace=True, side="right", hold_robot=True,
+                layout_forward=0.38, layout_drop=0.18,
+                layout_lateral=0.15, layout_side_bias=-0.06,
+                layout_table_min_x=0.29, camera_pottomato_setup=True)
+            setup = report["camera_pottomato_setup"]
+            self.assertTrue(setup["pot_fixed"])
+            self.assertEqual(
+                "camera_balltrashcan_initial", setup["position_source"])
+            pot = EVAL.body_pose(env.client, env.task.objects["pot"])[0]
+            np.testing.assert_allclose(
+                pot[:2], EVAL.POTTOMATO_POT_CAMERA_XY_M, atol=1e-6)
+            self.assertAlmostEqual(
+                float(pot[2]),
+                float(report["bench_top_m"])
+                + EVAL.POTTOMATO_POT_HALF_HEIGHT_M,
+                places=5)
+            self.assertEqual(
+                0.0, float(EVAL.p.getDynamicsInfo(
+                    env.task.objects["pot"], -1,
+                    physicsClientId=env.client)[0]))
+
+            before = np.asarray(pot, dtype=np.float64)
+            for _ in range(240):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            after = np.asarray(EVAL.body_pose(
+                env.client, env.task.objects["pot"])[0], dtype=np.float64)
+            np.testing.assert_allclose(after, before, atol=1e-6)
         finally:
             env.close()
 

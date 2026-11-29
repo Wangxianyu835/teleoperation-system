@@ -1080,4 +1080,42 @@ Task 09 首轮虽然满足番茄的位置判据，但约束父连杆为
 并使用实际接触点建立约束。该次报告和截图已降级为 `legacy`，Task 09
 需要重测。
 
+### 8.22 Task 09 的锅固定到 Task 05 垃圾桶位置
+
+用户要求 Task 09 的容器不随机器人或番茄移动，并复用 Task 05 已成功
+摄像头试次中垃圾桶的桌面位置。正式 Task 05 报告的垃圾桶初始中心为
+`[0.5013, 0.1891, 1.1894]`，其中 x/y 是桌面位置；Task 09 的锅高度为
+`0.12 m`，因此保持 x/y 为 `[0.5013, 0.1891]`，中心 z 按锅半高 `0.06 m`
+放到当前桌面上。
+
+摄像头 Task 09 场景在布局和静置结束后执行专用放置：
+
+- `pot` 位置固定为本题要求的 x/y，朝向保持竖直；
+- `pot` 质量设为 `0`，清除基座速度，作为静态场景目标；
+- 只对 `--policy camera --task pottomato` 生效，不改任务源码中的通用
+  布局，也不影响 Task 05、手臂、手腕或手部映射；
+- 场景报告新增 `camera_pottomato_setup`，记录固定位置、来源和静置高度；
+- 新增测试推进 240 个物理步，确认锅的 x/y/z 不发生位移。
+
+验证命令与结果：
+
+```text
+E:\python3.11.7\python.exe -m py_compile devtools\task_eval.py tests\test_task_audit.py
+exit=0
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit.SceneLayerTests.test_camera_pottomato_fixes_pot_at_balltrashcan_position tests.test_task_audit.SceneLayerTests.test_camera_balltrashcan_uses_a_real_pre_grasp_start tests.test_task_audit.CameraHandPolicyTests.test_pottomato_success_requires_a_finger_or_palm_contact_proxy -v
+Ran 3 tests / OK
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+Ran 122 tests / OK
+
+E:\python3.11.7\python.exe devtools\check_gbk_safe.py --strict
+exit=0
+```
+
+16:19 和 16:27 的两次试次都在 `startup hold` 中断，没有手部有效帧、
+接触或抓取约束，因此不是可评价的抓取失败。对应开始图和遥测已移入
+`legacy` 或带 `invalid_startup_hold` 的归档名；Task 09 仍记为 `failed`，
+现场成功判定必须来自修复后的新正式 JSON。
+
 

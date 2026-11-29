@@ -85,6 +85,8 @@ TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
 BALL_COLLISION_PADDING_M = 0.003
 BALL_TABLE_EDGE_MARGIN_M = 0.12
+POTTOMATO_POT_CAMERA_XY_M = (0.5013, 0.1891)
+POTTOMATO_POT_HALF_HEIGHT_M = 0.06
 MEASURED_BALL_CAGE_POSE = (
     1.251770, 1.103450, 0.955700, 1.418860, 1.467590, 0.400000)
 MEASURED_BALL_CAGE_CENTER = (
@@ -158,6 +160,10 @@ DEFAULT_TASKS = ("pushcube", "pickcube", "pickplacecube", "uprearcup", "balltras
                  "penbrushpot")
 CUBE_GRASP_TASKS = frozenset(("pushcube", "pickcube", "pickplacecube"))
 CONTACT_WELD_OBJECTS = frozenset(("ball", "cube", "cup"))
+# Generic objects may only weld to the actual fingers or palm surface.  Wrist
+# and forearm contacts remain useful contact feedback, but are not grasp
+# anchors.
+GENERIC_GRASP_HAND_MIN_PRIORITY = 3
 WELD_TASKS_WITHOUT_CONTACT_GRIP = CUBE_GRASP_TASKS | {"uprearcup"}
 CUP_WELD_RELEASE_CONFIRM_STEPS = 120
 CUP_WELD_OPEN_STREAK_FRAMES = 4
@@ -560,16 +566,22 @@ def contact_link_side(link_name):
 
 def grasp_contact_link_priority(link_name) -> int:
     lowered = str(link_name).lower()
-    if any(part in lowered for part in (
-            "thumb", "index", "middle", "ring", "pinky")):
+    is_finger = any(part in lowered for part in (
+        "thumb", "index", "middle", "ring", "pinky"))
+    if is_finger and (
+            "distal" in lowered or "intermediate" in lowered):
+        return 5
+    if is_finger and "proximal" in lowered:
         return 4
-    if "palm" in lowered or "hand" in lowered:
+    if "palm" in lowered and "base" not in lowered:
         return 3
-    if "wrist" in lowered:
-        return 2
-    if "elbow" in lowered or "forearm" in lowered:
-        return 1
     return 0
+
+
+def grasp_anchor_link_valid(link_name) -> bool:
+    """Only an actual finger or palm link may anchor a generic grasp."""
+    return grasp_contact_link_priority(link_name) >= (
+        GENERIC_GRASP_HAND_MIN_PRIORITY)
 
 
 def two_finger_grasp_contact_ready(link_names) -> bool:
@@ -2161,6 +2173,39 @@ class TaskScene:
               % [round(float(value), 3) for value in target], flush=True)
         return details
 
+    def _place_pottomato_pot_camera(self) -> dict:
+        """Fix Task 09's pot at Task 05's verified trashcan tabletop position."""
+        pot = self.task.objects.get("pot")
+        if pot is None:
+            return {}
+        table_top = self._table_top()
+        position = [
+            float(POTTOMATO_POT_CAMERA_XY_M[0]),
+            float(POTTOMATO_POT_CAMERA_XY_M[1]),
+            float(table_top) + POTTOMATO_POT_HALF_HEIGHT_M,
+        ]
+        p.resetBasePositionAndOrientation(
+            pot, position, [0.0, 0.0, 0.0, 1.0],
+            physicsClientId=self.client)
+        p.resetBaseVelocity(
+            pot, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+            physicsClientId=self.client)
+        p.changeDynamics(
+            pot, -1, mass=0.0, lateralFriction=1.0, restitution=0.0,
+            physicsClientId=self.client)
+        details = {
+            "pot_fixed": True,
+            "pot_position_m": position,
+            "position_xy_m": list(POTTOMATO_POT_CAMERA_XY_M),
+            "position_source": "camera_balltrashcan_initial",
+            "resting_height_m": POTTOMATO_POT_HALF_HEIGHT_M,
+        }
+        self.report["camera_pottomato_setup"] = details
+        print("[scene] camera pottomato: pot fixed at Task 05 trashcan x/y %s"
+              % [round(float(value), 4) for value in
+                 POTTOMATO_POT_CAMERA_XY_M], flush=True)
+        return details
+
     def _place_ballmug_camera(self, side: str = "right") -> dict:
         """Place Task 06 at the measured ball grasp center and fix the cup."""
         ball = self.task.objects.get("ball")
@@ -2495,6 +2540,7 @@ class TaskScene:
                 camera_cup_stability: bool = False,
                 camera_balltrashcan_setup: bool = False,
                  camera_ballmug_setup: bool = False,
+                camera_pottomato_setup: bool = False,
                 ik_comfort_fraction: float = 0.80,
                 camera_pushcube_target: bool = False) -> dict:
 
@@ -2572,6 +2618,8 @@ class TaskScene:
             self._place_balltrashcan_camera(side=side or "right")
         if camera_ballmug_setup:
             self._place_ballmug_camera(side=side or "right")
+        if camera_pottomato_setup:
+            self._place_pottomato_pot_camera()
         self._in_reach()
         self.report["criteria_at_reset"] = bool(self.task.check_success())
         return self.report
@@ -3014,6 +3062,7 @@ class CameraPolicy:
         self.grasp_candidate_anchor_link = None
         self.grasp_candidate_anchor_world = None
         self.grasp_candidate_anchor_local = None
+        self.grasp_candidate_anchor_object_local = None
         self.grasp_hold_targets = {}
         self.grasp_open_steps = 0
         self.grasp_rejected_distance = 0
@@ -3976,6 +4025,11 @@ class CameraPolicy:
                         self, "grasp_candidate_anchor_local", None) is None
                     else [round(float(value), 6) for value in
                           self.grasp_candidate_anchor_local]),
+                "grasp_candidate_anchor_object_local": (
+                    None if getattr(
+                        self, "grasp_candidate_anchor_object_local", None)
+                    is None else [round(float(value), 6) for value in
+                                  self.grasp_candidate_anchor_object_local]),
                 "grasp_constraint_active": bool(
                     self.grasp_constraint is not None),
                 "grasp_constraint_parent_link": getattr(
@@ -3987,6 +4041,15 @@ class CameraPolicy:
                         self, "grasp_constraint_anchor_world", None) is None
                     else [round(float(value), 6) for value in
                           self.grasp_constraint_anchor_world]),
+                "grasp_constraint_proxy": bool(
+                    self.grasp_assist_enabled),
+                "grasp_constraint_anchor_valid": bool(
+                    self.grasp_constraint is not None
+                    and grasp_anchor_link_valid(getattr(
+                        self, "grasp_constraint_parent_name", None))
+                    and getattr(
+                        self, "grasp_constraint_anchor_world", None)
+                    is not None),
                 "grasp_release_requested": bool(
                     (self.last_hand or {}).get(
                         "grasp_release_requested", False)),
@@ -5199,12 +5262,14 @@ class CameraPolicy:
         if (not task_name.startswith("ball")
                 and task_name not in CUBE_GRASP_TASKS
                 and strength < getattr(
-                    self, "grasp_pinch_threshold", 0.35)):
+                    self, "grasp_pinch_threshold", 0.35)
+                and not getattr(self, "contact_grip_active", False)):
             self.grasp_candidate_steps = 0
             self.grasp_candidate_key = None
             self.grasp_candidate_anchor_link = None
             self.grasp_candidate_anchor_world = None
             self.grasp_candidate_anchor_local = None
+            self.grasp_candidate_anchor_object_local = None
             return
         candidates = []
         for key, body in env.task.objects.items():
@@ -5224,6 +5289,7 @@ class CameraPolicy:
             parent_link = self.grasp_link
             anchor_world = None
             anchor_local = None
+            object_anchor_local = None
             contact_links = []
             link_names = []
             if not getattr(self, "manual_grasp", False):
@@ -5254,7 +5320,10 @@ class CameraPolicy:
                         anchor_priority(name)
                         if key in CONTACT_WELD_OBJECTS
                         else grasp_contact_link_priority(name))
-                    if (priority >= 2
+                    minimum_priority = (
+                        2 if key in CONTACT_WELD_OBJECTS
+                        else GENERIC_GRASP_HAND_MIN_PRIORITY)
+                    if (priority >= minimum_priority
                             and contact_penetration_m(contact)
                             <= BALL_CONTACT_DEPTH_LIMIT_M):
                         contact_links.append((
@@ -5284,8 +5353,10 @@ class CameraPolicy:
             parent_state = p.getLinkState(
                 env.robot_id, parent_link, computeForwardKinematics=True,
                 physicsClientId=env.client)
-            position = np.asarray(p.getBasePositionAndOrientation(
-                body, physicsClientId=env.client)[0], dtype=np.float64)
+            object_position, object_orientation = (
+                p.getBasePositionAndOrientation(
+                    body, physicsClientId=env.client))
+            position = np.asarray(object_position, dtype=np.float64)
             state = p.getLinkState(
                 env.robot_id, self.grasp_link, computeForwardKinematics=True,
                 physicsClientId=env.client)
@@ -5303,12 +5374,19 @@ class CameraPolicy:
                     inverse_parent_pos, inverse_parent_orn,
                     anchor_world.tolist(), [0, 0, 0, 1],
                     physicsClientId=env.client)
+                inverse_object_pos, inverse_object_orn = p.invertTransform(
+                    object_position, object_orientation,
+                    physicsClientId=env.client)
+                object_anchor_local, _ = p.multiplyTransforms(
+                    inverse_object_pos, inverse_object_orn,
+                    anchor_world.tolist(), [0, 0, 0, 1],
+                    physicsClientId=env.client)
             if distance > self.grasp_max_attach_gap_m:
                 self.grasp_rejected_distance += 1
                 continue
             candidates.append((
                 distance, key, body, state, parent_link, parent_state,
-                anchor_world, anchor_local))
+                anchor_world, anchor_local, object_anchor_local))
         if not candidates:
             if self.grasp_candidate_steps > 0:
                 self.grasp_candidate_steps -= 1
@@ -5317,14 +5395,18 @@ class CameraPolicy:
                     self.grasp_candidate_anchor_link = None
                     self.grasp_candidate_anchor_world = None
                     self.grasp_candidate_anchor_local = None
+                    self.grasp_candidate_anchor_object_local = None
             return
         (_distance, key, body, hand_state, parent_link,
-         parent_state, anchor_world, anchor_local) = min(
+         parent_state, anchor_world, anchor_local,
+         object_anchor_local) = min(
              candidates, key=lambda item: item[0])
         anchor_changed = False
         if not getattr(self, "manual_grasp", False):
             previous_anchor = getattr(
                 self, "grasp_candidate_anchor_local", None)
+            previous_object_anchor = getattr(
+                self, "grasp_candidate_anchor_object_local", None)
             if previous_anchor is not None:
                 anchor_changed = bool(
                     int(parent_link) != int(getattr(
@@ -5332,12 +5414,24 @@ class CameraPolicy:
                     or float(np.linalg.norm(
                         np.asarray(anchor_local, dtype=np.float64)
                         - np.asarray(previous_anchor, dtype=np.float64)))
+                    > BALL_GRASP_ANCHOR_DRIFT_M
+                    or (
+                        previous_object_anchor is not None
+                        and float(np.linalg.norm(
+                            np.asarray(
+                                object_anchor_local, dtype=np.float64)
+                            - np.asarray(
+                                previous_object_anchor,
+                                dtype=np.float64)))
                     > BALL_GRASP_ANCHOR_DRIFT_M)
+                    )
             self.grasp_candidate_anchor_link = int(parent_link)
             self.grasp_candidate_anchor_world = np.asarray(
                 anchor_world, dtype=np.float64).copy()
             self.grasp_candidate_anchor_local = np.asarray(
                 anchor_local, dtype=np.float64).copy()
+            self.grasp_candidate_anchor_object_local = np.asarray(
+                object_anchor_local, dtype=np.float64).copy()
         if key == self.grasp_candidate_key and not anchor_changed:
             self.grasp_candidate_steps += 1
         else:
@@ -5464,6 +5558,7 @@ class CameraPolicy:
         self.grasp_candidate_anchor_link = None
         self.grasp_candidate_anchor_world = None
         self.grasp_candidate_anchor_local = None
+        self.grasp_candidate_anchor_object_local = None
         self.grasp_open_steps = 0
         print("[camera] grasp attached: %s -> %s (hand gap %.0f mm)"
               % (key, self.grasp_constraint_parent_name,
@@ -5593,6 +5688,27 @@ class CameraPolicy:
                 max_angular_rad_s=1.5)):
             self.cup_velocity_clamp_count += 1
 
+    def success_allowed(self, env):
+        """Reject Task 09 success unless a real finger/palm proxy is active."""
+        task_name = str(getattr(env, "task_name", ""))
+        if task_name != "pottomato":
+            return True, ""
+        if not self.tracking_started:
+            return False, "camera hand is not tracking"
+        if self.grasp_constraint is None:
+            return False, "pottomato success requires an active grasp proxy"
+        if self.grasped_object != "tomato":
+            return False, "pottomato grasp proxy is not attached to tomato"
+        parent_name = getattr(self, "grasp_constraint_parent_name", None)
+        if not grasp_anchor_link_valid(parent_name):
+            return False, "tomato grasp parent is not a finger or palm"
+        anchor = getattr(self, "grasp_constraint_anchor_world", None)
+        if anchor is None:
+            return False, "tomato grasp has no real contact anchor"
+        if not np.isfinite(np.asarray(anchor, dtype=np.float64)).all():
+            return False, "tomato grasp contact anchor is invalid"
+        return True, ""
+
     def meta(self) -> dict:
         return {"camera": {"side": self.side, "substeps": self.substeps,
                            "input_npz": self.input_npz,
@@ -5715,6 +5831,13 @@ class CameraPolicy:
                         self, "grasp_constraint_anchor_world", None) is None
                     else [round(float(value), 5) for value in
                           self.grasp_constraint_anchor_world]),
+                "grasp_constraint_anchor_valid": bool(
+                    self.grasp_constraint is not None
+                    and grasp_anchor_link_valid(getattr(
+                        self, "grasp_constraint_parent_name", None))
+                    and getattr(
+                        self, "grasp_constraint_anchor_world", None)
+                    is not None),
                 "grasp_assist_excluded": sorted(self.grasp_assist_excluded),
                 "grasp_attach_count": self.grasp_attach_count,
                 "grasp_release_count": self.grasp_release_count,
@@ -5736,6 +5859,11 @@ class CameraPolicy:
                         self, "grasp_candidate_anchor_local", None) is None
                     else [round(float(value), 6) for value in
                           self.grasp_candidate_anchor_local]),
+                "grasp_candidate_anchor_object_local": (
+                    None if getattr(
+                        self, "grasp_candidate_anchor_object_local", None)
+                    is None else [round(float(value), 6) for value in
+                                  self.grasp_candidate_anchor_object_local]),
                 "grasp_max_attach_gap_m": self.grasp_max_attach_gap_m,
                 "grasp_rejected_distance": self.grasp_rejected_distance,
                 "grasp_feedback": dict(self.grasp_feedback),
@@ -6907,6 +7035,9 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                              camera_ballmug_setup=(
                                                  policy == "camera"
                                                  and task_name == "ballmug"),
+                                             camera_pottomato_setup=(
+                                                 policy == "camera"
+                                                 and task_name == "pottomato"),
                                              camera_pushcube_target=(
                                                  policy == "camera"
                                                  and task_name == "pushcube"),

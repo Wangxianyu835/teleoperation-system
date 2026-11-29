@@ -4862,3 +4862,119 @@ Task 09 `pottomato` 首轮结果满足番茄相对锅的位置判据，但用户
 通用抓取现统一选择同侧真实接触连杆，顺序为指腹 > 手掌 > 腕 > 前臂，
 并以 PyBullet 的 `contact[5]` 实际接触点建立约束。首轮报告、遥测和截图已
 降级到 `legacy`，Task 09 状态恢复为 `failed`，等待修复后重测。
+
+### 2026-11-29 通用抓取改为稳定接触点双表面锚定
+
+用户进一步明确：稳定抓取时必须把物体表面焊在**当次真实接触点**，不能使用
+预置固定点，也不能退到手腕或前臂。检查发现上一版虽然已使用 `contact[5]`，
+但通用物体仍允许优先选择腕/前臂作为父连杆，而且只比较相邻物理步的父连杆
+局部锚点，无法确认物体表面上的接触位置同样稳定。
+
+修改内容：
+
+- 通用物体的抓取锚点只接受手指或手掌接触，优先选择指腹；腕、前臂和掌根
+  不再可作为通用物体验证通过的抓取锚点。
+- 同时对真实接触点计算父连杆局部坐标和物体局部坐标。父连杆局部位置或
+  物体表面局部位置任一项超过 `BALL_GRASP_ANCHOR_DRIFT_M` 即重新稳定计数。
+- 达到确认步数后，以同一帧的真实世界接触点建立固定约束；父体和物体两侧
+  的约束局部坐标均由该接触点反算，不读取任何预置焊接点。
+- 遥测新增 `grasp_candidate_anchor_object_local`，便于复核接触点是否落在
+  物体表面且保持稳定。
+- 新增测试覆盖“腕/前臂接触不得挂接”和“真实食指接触点同时换算到手指与
+  物体局部坐标”的完整路径。
+
+根因证据：无效首轮报告
+`outputs/paper_eval/camera30_20261128/vision_09_pottomato.invalid_handbase_success_20261129.json`
+的父连杆为 `R_hand_base_link`，锚点为 `null`；对应遥测和截图已移入
+`legacy`。
+
+运行命令与结果：
+
+```text
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit.CameraHandPolicyTests.test_generic_grasp_welds_the_stable_contact_on_both_surfaces -v
+Ran 1 test / OK
+
+E:\python3.11.7\python.exe -m py_compile devtools\task_eval.py tests\test_task_audit.py
+exit=0
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+Ran 120 tests / OK
+```
+
+当前代码基线：分支 `restore/arm-1aaabb2`，HEAD `bc598b7`，本次修改尚未
+提交。修改后尚未进行摄像头现场测试，因此 Task 09 仍不能记为成功；必须
+重测并检查正式报告中约束父连杆为实际指腹/手掌、世界锚点非空、物体在锅
+上方保持 120 个物理步。
+
+### 2026-11-29 Task 09 正式门控补齐
+
+复核发现上一版 `grasp_contact_link_priority()` 仍把任何名称含 `hand`
+的连杆视为 3 分，而通用抓取门槛也是 3 分；因此 `R_hand_base_link` 仍可能
+通过，和“只允许手指或手掌”的约束不一致。正式 trial 也没有任务级门控，
+旧报告即使使用手基座 proxy，仍会被顶层 `success=true` 接收。
+
+本次只修改通用接触锚点和 Task 09 成功验收：
+
+- 指腹/中间指节优先级为 5，其他手指连杆为 4，明确 `*_hand_palm_link`
+  为 3；`hand_base_link`、腕和前臂为 0，不能参与通用锚点选择。
+- Task 09 只有同时满足“右手正在跟踪、proxy 约束仍活动、对象为 tomato、
+  父连杆为实际手指/手掌、世界接触锚点非空且有限”才允许正式成功。
+- 报告和逐帧遥测新增 `grasp_constraint_anchor_valid`，遥测同时明确
+  `grasp_constraint_proxy`。鼠标 picking 保持常开，但鼠标单独移动不能
+  产生上述约束，因此不能触发 Task 09 正式成功。
+
+14:27 的最新文件
+`outputs/paper_eval/camera30_20261128/telemetry_09_pottomato_right.jsonl`
+只有 1128 帧且没有完整报告；全程 `contacts=0`、
+`grasp_candidate_steps=0`，后半段手部与手臂输入均无效。这是没有形成接触
+即中断的试次，不属于可供评价的抓取失败。
+
+运行验证：
+
+```text
+E:\python3.11.7\python.exe -m py_compile devtools\task_eval.py tests\test_task_audit.py
+exit=0
+
+E:\python3.11.7\python.exe devtools\check_gbk_safe.py --strict
+exit=0
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+Ran 121 tests / OK
+```
+
+14:27 中断试次只留下的开始图已从 `process/start/` 移入
+`legacy/interrupted_no_contact_20261129_pottomato_h1_2_right_start_t0.png`。
+Task 09 当前仍记为 `failed`，代码修复尚待摄像头正式 trial 验证。
+
+### 2026-11-29 Task 09 锅固定到 Task 05 垃圾桶位置
+
+用户要求 Task 09 的锅不能移动，并与 Task 05 垃圾桶使用同一桌面位置。
+任务源码的对象 key 是 `pot`；Task 05 正式报告的垃圾桶初始位置为
+`[0.5013, 0.1891, 1.1894]`。锅高 `0.12 m`，所以复用 x/y
+`[0.5013, 0.1891]`，z 使用 Task 09 当前桌面高度加锅半高 `0.06 m`。
+
+只在摄像头 Task 09 的场景准备末尾放置并固定锅：设置 `mass=0`、清除基座
+速度。场景报告记录在 `camera_pottomato_setup`。通用任务源码、手臂、手腕、
+Dex 手部映射、鼠标 picking 和 Task 05 均未改动。
+
+新增
+`SceneLayerTests.test_camera_pottomato_fixes_pot_at_balltrashcan_position`，
+断言锅的 x/y 与 Task 05 垃圾桶一致、落在当前桌面上、质量为 0，并且再推进
+240 个物理步仍不移动。
+
+```text
+E:\python3.11.7\python.exe -m py_compile devtools\task_eval.py tests\test_task_audit.py
+exit=0
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit.SceneLayerTests.test_camera_pottomato_fixes_pot_at_balltrashcan_position tests.test_task_audit.SceneLayerTests.test_camera_balltrashcan_uses_a_real_pre_grasp_start tests.test_task_audit.CameraHandPolicyTests.test_pottomato_success_requires_a_finger_or_palm_contact_proxy -v
+Ran 3 tests / OK
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+Ran 122 tests / OK
+
+E:\python3.11.7\python.exe devtools\check_gbk_safe.py --strict
+exit=0
+```
+
+16:19 的无接触试次和 16:27 的 21 帧 `startup hold` 试次已分别归档；
+Task 09 仍无新的正式成功报告，状态保持 `failed`。
