@@ -1118,4 +1118,26 @@ exit=0
 `legacy` 或带 `invalid_startup_hold` 的归档名；Task 09 仍记为 `failed`，
 现场成功判定必须来自修复后的新正式 JSON。
 
+### 8.23 Task 09 对齐 Task 05 接触与滚动参数
+
+Task 09 的番茄原比 Task 05 的球更容易滚动。Task 05 球使用
+`lateralFriction=2.0`、`rollingFriction=0.12`、`spinningFriction=0.03`、
+`linearDamping=0.30`、`angularDamping=1.00`；固定垃圾桶使用
+`lateralFriction=1.2`。
+
+现在 Task 05 的球和 Task 09 的番茄在接触增强时保留同一组物体动态参数，
+Task 09 锅使用与垃圾桶相同的静态侧摩擦 `1.2`。番茄增加与 Task 05 球
+相同的 `3 mm` 碰撞壳。其他任务保持原接触参数，避免改变已验证的
+`uprearcup` 自然倾倒行为。
+
+验证：
+
+```text
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+Ran 122 tests / OK
+```
+
+16:58 Task 09 最新遥测为 1182 帧、`contacts=0`、候选锚点 `0`，因此
+“焊不上”的直接原因是手指尚未形成真实接触，不是接触锚点代码拒绝。
+
 

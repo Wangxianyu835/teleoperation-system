@@ -2762,6 +2762,36 @@ class SceneLayerTests(unittest.TestCase):
                 0.0, float(EVAL.p.getDynamicsInfo(
                     env.task.objects["pot"], -1,
                     physicsClientId=env.client)[0]))
+            self.assertEqual(
+                EVAL.TASK05_CONTAINER_LATERAL_FRICTION,
+                float(EVAL.p.getDynamicsInfo(
+                    env.task.objects["pot"], -1,
+                    physicsClientId=env.client)[1]))
+            shell = setup["tomato_collision_shell"]
+            self.assertIsNotNone(shell)
+            self.assertGreater(
+                shell["collision_radius_m"], shell["visible_radius_m"])
+
+            reinforcement = EVAL.reinforce_hand_object_contacts(
+                env, side="right", preserve_object_dynamics=("tomato",))
+            self.assertTrue(
+                reinforcement["objects"][0]["preserved_contact_profile"])
+            tomato = env.task.objects["tomato"]
+            dynamics = EVAL.p.getDynamicsInfo(
+                tomato, -1, physicsClientId=env.client)
+            self.assertEqual(
+                EVAL.TASK05_OBJECT_LATERAL_FRICTION, float(dynamics[1]))
+            self.assertEqual(0.0, float(dynamics[5]))
+            self.assertEqual(
+                EVAL.TASK05_OBJECT_ROLLING_FRICTION, float(dynamics[6]))
+            self.assertEqual(
+                EVAL.TASK05_OBJECT_SPINNING_FRICTION, float(dynamics[7]))
+            self.assertEqual(
+                EVAL.TASK05_OBJECT_LINEAR_DAMPING,
+                setup["object_dynamics"]["linear_damping"])
+            self.assertEqual(
+                EVAL.TASK05_OBJECT_ANGULAR_DAMPING,
+                setup["object_dynamics"]["angular_damping"])
 
             before = np.asarray(pot, dtype=np.float64)
             for _ in range(240):

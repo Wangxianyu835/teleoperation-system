@@ -4978,3 +4978,27 @@ exit=0
 
 16:19 的无接触试次和 16:27 的 21 帧 `startup hold` 试次已分别归档；
 Task 09 仍无新的正式成功报告，状态保持 `failed`。
+
+### 2026-11-29 Task 09 接触与滚动参数对齐 Task 05
+
+16:58 试次仍为 `contacts=0`、`grasp_candidate_steps=0`，说明焊点代码未收到
+真实接触。番茄滚动明显，原因是缺少 Task 05 球的阻尼和碰撞壳参数。
+
+现在 Task 05 球与 Task 09 番茄共用：
+
+```text
+lateralFriction=2.0
+rollingFriction=0.12
+spinningFriction=0.03
+linearDamping=0.30
+angularDamping=1.00
+ballistic padding=3 mm
+```
+
+Task 09 固定锅的侧摩擦改为 Task 05 垃圾桶的 `1.2`。其他任务不套用该
+动态参数，避免改变 `uprearcup` 的已验证倾倒行为。
+
+```text
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+Ran 122 tests / OK
+```

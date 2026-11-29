@@ -87,6 +87,12 @@ BALL_COLLISION_PADDING_M = 0.003
 BALL_TABLE_EDGE_MARGIN_M = 0.12
 POTTOMATO_POT_CAMERA_XY_M = (0.5013, 0.1891)
 POTTOMATO_POT_HALF_HEIGHT_M = 0.06
+TASK05_OBJECT_LATERAL_FRICTION = 2.0
+TASK05_OBJECT_SPINNING_FRICTION = 0.03
+TASK05_OBJECT_ROLLING_FRICTION = 0.12
+TASK05_OBJECT_LINEAR_DAMPING = 0.30
+TASK05_OBJECT_ANGULAR_DAMPING = 1.00
+TASK05_CONTAINER_LATERAL_FRICTION = 1.2
 MEASURED_BALL_CAGE_POSE = (
     1.251770, 1.103450, 0.955700, 1.418860, 1.467590, 0.400000)
 MEASURED_BALL_CAGE_CENTER = (
@@ -2086,10 +2092,10 @@ class TaskScene:
             self.task.objects["ball"] = ball
         p.changeDynamics(
             ball, -1,
-            rollingFriction=0.12,
-            spinningFriction=0.03,
-            linearDamping=0.30,
-            angularDamping=1.00,
+            rollingFriction=TASK05_OBJECT_ROLLING_FRICTION,
+            spinningFriction=TASK05_OBJECT_SPINNING_FRICTION,
+            linearDamping=TASK05_OBJECT_LINEAR_DAMPING,
+            angularDamping=TASK05_OBJECT_ANGULAR_DAMPING,
             restitution=0.0,
             activationState=p.ACTIVATION_STATE_WAKE_UP,
             physicsClientId=self.client)
@@ -2152,7 +2158,8 @@ class TaskScene:
             baseOrientation=[float(value) for value in can_orientation],
             physicsClientId=self.client)
         self.task.objects["trashcan"] = can
-        p.changeDynamics(can, -1, mass=0.0, lateralFriction=1.2,
+        p.changeDynamics(can, -1, mass=0.0,
+                         lateralFriction=TASK05_CONTAINER_LATERAL_FRICTION,
                          physicsClientId=self.client)
         details = {
             "side": side,
@@ -2174,7 +2181,7 @@ class TaskScene:
         return details
 
     def _place_pottomato_pot_camera(self) -> dict:
-        """Fix Task 09's pot at Task 05's verified trashcan tabletop position."""
+        """Use Task 05's fixed-container position and sphere contact profile."""
         pot = self.task.objects.get("pot")
         if pot is None:
             return {}
@@ -2191,14 +2198,41 @@ class TaskScene:
             pot, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
             physicsClientId=self.client)
         p.changeDynamics(
-            pot, -1, mass=0.0, lateralFriction=1.0, restitution=0.0,
+            pot, -1, mass=0.0,
+            lateralFriction=TASK05_CONTAINER_LATERAL_FRICTION,
+            restitution=0.0,
             physicsClientId=self.client)
+        tomato = self.task.objects.get("tomato")
+        collision_shell = None
+        if tomato is not None:
+            collision_shell = add_sphere_collision_shell(
+                self.client, tomato, padding_m=BALL_COLLISION_PADDING_M)
+            if collision_shell is not None:
+                tomato = int(collision_shell["body"])
+                self.task.objects["tomato"] = tomato
+            p.changeDynamics(
+                tomato, -1,
+                rollingFriction=TASK05_OBJECT_ROLLING_FRICTION,
+                spinningFriction=TASK05_OBJECT_SPINNING_FRICTION,
+                linearDamping=TASK05_OBJECT_LINEAR_DAMPING,
+                angularDamping=TASK05_OBJECT_ANGULAR_DAMPING,
+                restitution=0.0,
+                activationState=p.ACTIVATION_STATE_WAKE_UP,
+                physicsClientId=self.client)
         details = {
             "pot_fixed": True,
             "pot_position_m": position,
             "position_xy_m": list(POTTOMATO_POT_CAMERA_XY_M),
             "position_source": "camera_balltrashcan_initial",
             "resting_height_m": POTTOMATO_POT_HALF_HEIGHT_M,
+            "tomato_collision_shell": collision_shell,
+            "object_dynamics": {
+                "lateral_friction": TASK05_OBJECT_LATERAL_FRICTION,
+                "spinning_friction": TASK05_OBJECT_SPINNING_FRICTION,
+                "rolling_friction": TASK05_OBJECT_ROLLING_FRICTION,
+                "linear_damping": TASK05_OBJECT_LINEAR_DAMPING,
+                "angular_damping": TASK05_OBJECT_ANGULAR_DAMPING,
+            },
         }
         self.report["camera_pottomato_setup"] = details
         print("[scene] camera pottomato: pot fixed at Task 05 trashcan x/y %s"
@@ -6784,7 +6818,9 @@ def disable_robot_object_collision_except_hand(env, key: str,
 
 
 def reinforce_hand_object_contacts(
-        env, side: str = "right", friction: float = 2.0) -> dict:
+        env, side: str = "right",
+        friction: float = TASK05_OBJECT_LATERAL_FRICTION,
+        preserve_object_dynamics=()) -> dict:
     """Enable swept-sphere collision and explicit finger contact settings.
 
     A 4 cm cube can otherwise tunnel through a fast-moving finger link between
@@ -6797,6 +6833,7 @@ def reinforce_hand_object_contacts(
         for name in env.robot_loader.hand_joints.get(selected, [])
     }
     friction = max(0.0, float(friction))
+    preserve_object_dynamics = set(preserve_object_dynamics)
     # Link-specific friction is not reported consistently by every PyBullet
     # build.  Keep the body-level fallback high as well.
     p.changeDynamics(
@@ -6850,17 +6887,26 @@ def reinforce_hand_object_contacts(
             low, high = aabb(env.client, body)
             radius = max(0.001, 0.45 * float(
                 np.min(np.asarray(high) - np.asarray(low))))
-            p.changeDynamics(
-                body, -1,
-                ccdSweptSphereRadius=radius,
-                collisionMargin=0.001,
-                lateralFriction=friction,
-                spinningFriction=0.05,
-                rollingFriction=0.01,
-                restitution=0.0,
-                contactProcessingThreshold=0.0,
-                physicsClientId=env.client)
-            objects.append({"name": key, "ccd_radius_m": round(radius, 5)})
+            preserve = key in preserve_object_dynamics
+            dynamics = {
+                "ccdSweptSphereRadius": radius,
+                "collisionMargin": 0.001,
+                "lateralFriction": friction,
+                "restitution": 0.0,
+                "contactProcessingThreshold": 0.0,
+            }
+            if not preserve:
+                dynamics.update({
+                    "spinningFriction": 0.05,
+                    "rollingFriction": 0.01,
+                })
+            p.changeDynamics(body, -1, **dynamics, physicsClientId=env.client)
+            objects.append({
+                "name": key,
+                "ccd_radius_m": round(radius, 5),
+                "lateral_friction": friction,
+                "preserved_contact_profile": preserve,
+            })
         except p.error:
             continue
     details = {"side": side, "hand_links": len(hand_links),
@@ -7065,7 +7111,11 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                           flush=True)
                     scene_report["hand_contact_reinforcement"] = (
                         reinforce_hand_object_contacts(
-                            env, side=options.get("side", "right")))
+                            env, side=options.get("side", "right"),
+                            preserve_object_dynamics=(
+                                ("ball",) if task_name == "balltrashcan"
+                                else ("tomato",) if task_name == "pottomato"
+                                else ())))
 
             camera_view = (
                 apply_camera_view(env, robot, camera_path) if render else {})
