@@ -2143,6 +2143,25 @@ class TaskChecksTests(unittest.TestCase):
         finally:
             task._clear_objects()
 
+    def test_potbimanual_success_requires_recent_both_hand_contacts(self):
+        policy = object.__new__(EVAL.DualCameraPolicy)
+        policy.left = SimpleNamespace(tracking_started=True)
+        policy.right = SimpleNamespace(tracking_started=True)
+        policy.steps = 100
+        policy._pot_handle_success_gate = {
+            "required_recent_steps": 24,
+            "left_last_contact_step": 95,
+            "right_last_contact_step": 98,
+            "left_contact_steps": 12,
+            "right_contact_steps": 12,
+            "handles": {"left": 1, "right": 2},
+        }
+        self.assertEqual((True, ""), policy.success_allowed(None))
+        policy._pot_handle_success_gate["right_last_contact_step"] = 20
+        allowed, reason = policy.success_allowed(None)
+        self.assertFalse(allowed)
+        self.assertIn("right", reason)
+
 class SceneShiftTests(unittest.TestCase):
     """``solve_shift`` 是纯 numpy：拉了之后必须进圈，已经进圈的不许乱动。"""
 
@@ -3229,6 +3248,29 @@ class TrialRunnerTests(unittest.TestCase):
             env.close()
         self.assertFalse(result["success"], result)
         self.assertLess(result["success_streak_max_steps"], 10, result)
+
+    def test_callable_success_gate_blocks_mouse_only_success(self):
+        env = self._env()
+        try:
+            env.task.check_success = lambda: True
+
+            class Denied:
+                stopped = False
+
+                def __call__(self, _step):
+                    return np.zeros(env.action_dim, dtype=np.float64)
+
+                def success_allowed(self, _env):
+                    return False, "mouse-only completion rejected"
+
+            result = EVAL.run_trial(
+                env, Denied(), 30, success_hold_steps=5)
+        finally:
+            env.close()
+        self.assertFalse(result["success"], result)
+        self.assertEqual(
+            "mouse-only completion rejected",
+            result["success_rejected_reason"])
 
     def test_success_must_hold_for_the_configured_window(self):
         env = self._env()

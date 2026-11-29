@@ -5854,6 +5854,7 @@ class DualCameraPolicy:
         self.mouse_setup = self.right.mouse_setup
         self.mouse_picking_closed = False
         self._startup_object_collision_gate = None
+        self._pot_handle_success_gate = None
         if str(getattr(env, "task_name", "")) == "potbimanual":
             keys = tuple(
                 key for key in ("pot", "handle_l", "handle_r")
@@ -5865,6 +5866,25 @@ class DualCameraPolicy:
                 "objects": list(keys),
                 "pairs": pairs,
             }
+            self._pot_handle_success_gate = {
+                "required_recent_steps": 24,
+                "left_last_contact_step": -10_000,
+                "right_last_contact_step": -10_000,
+                "left_contact_steps": 0,
+                "right_contact_steps": 0,
+                "left_links": set(),
+                "right_links": set(),
+                "handles": {
+                    "left": env.task.objects.get("handle_l"),
+                    "right": env.task.objects.get("handle_r"),
+                },
+            }
+            for side, policy in (("left", self.left), ("right", self.right)):
+                links = {
+                    int(env.robot_loader.all_joints[name])
+                    for name in policy.hand_names
+                    if name in env.robot_loader.all_joints}
+                self._pot_handle_success_gate[f"{side}_links"] = links
 
     @property
     def tracking_started(self):
@@ -5924,6 +5944,42 @@ class DualCameraPolicy:
         self._set_startup_object_collisions(
             env, gate["objects"], enabled=True)
         gate.update({"active": False, "released_frame": int(self.frames)})
+
+    def _update_pot_handle_contacts(self, env) -> None:
+        gate = self._pot_handle_success_gate
+        if gate is None:
+            return
+        for side in ("left", "right"):
+            body = gate["handles"][side]
+            if body is None:
+                continue
+            try:
+                contacts = p.getContactPoints(
+                    bodyA=env.robot_id, bodyB=body,
+                    physicsClientId=env.client)
+            except p.error:
+                contacts = []
+            links = gate[f"{side}_links"]
+            if any(int(contact[3]) in links for contact in contacts):
+                gate[f"{side}_last_contact_step"] = int(self.steps)
+                gate[f"{side}_contact_steps"] += 1
+
+    def success_allowed(self, env):
+        gate = self._pot_handle_success_gate
+        if gate is None:
+            return True, ""
+        if not self.tracking_started:
+            return False, "both camera arms are not tracking"
+        recent = int(gate["required_recent_steps"])
+        now = int(self.steps)
+        missing = [
+            side for side in ("left", "right")
+            if now - int(gate[f"{side}_last_contact_step"]) > recent]
+        if missing:
+            return False, (
+                "pot success requires recent robot-handle contact on " +
+                " and ".join(missing))
+        return True, ""
 
     def __call__(self, step: int):
         self.steps = int(step) + 1
@@ -6006,6 +6062,7 @@ class DualCameraPolicy:
     def post_step(self, env) -> None:
         self.left.post_step(env)
         self.right.post_step(env)
+        self._update_pot_handle_contacts(env)
 
     def meta(self) -> dict:
         right = self.right.meta()["camera"]
@@ -6021,7 +6078,11 @@ class DualCameraPolicy:
         return dict(
             right, side="both", dual_policy=True,
             sides={"left": left, "right": right},
-            startup_object_collision_gate=self._startup_object_collision_gate)
+            startup_object_collision_gate=self._startup_object_collision_gate,
+            pot_handle_success_gate={
+                key: value for key, value in
+                (self._pot_handle_success_gate or {}).items()
+                if key not in ("left_links", "right_links")})
 
     def close(self) -> None:
         gate = getattr(self, "_startup_object_collision_gate", None)
@@ -6127,8 +6188,13 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
         if hasattr(actions, "post_step"):
             actions.post_step(env)
         criterion = bool(env.task.check_success())
+        criterion_allowed = True
+        criterion_gate_reason = ""
+        success_gate = getattr(actions, "success_allowed", None)
+        if callable(success_gate):
+            criterion_allowed, criterion_gate_reason = success_gate(env)
         supported, support_reason = task_objects_supported(env)
-        if criterion and supported:
+        if criterion and supported and criterion_allowed:
             success_streak += 1
             success_streak_max = max(success_streak_max, success_streak)
             if success_streak >= max(1, int(success_hold_steps)):
@@ -6142,6 +6208,8 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
         else:
             if criterion and support_reason:
                 success_rejected_reason = support_reason
+            elif criterion and criterion_gate_reason:
+                success_rejected_reason = criterion_gate_reason
             success_streak = 0
         if max_wall_s is not None and (step % 24) == 23 and time.time() - t0 > max_wall_s:
             wall_hit = True
