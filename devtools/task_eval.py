@@ -5853,6 +5853,18 @@ class DualCameraPolicy:
         self.last_target = None
         self.mouse_setup = self.right.mouse_setup
         self.mouse_picking_closed = False
+        self._startup_object_collision_gate = None
+        if str(getattr(env, "task_name", "")) == "potbimanual":
+            keys = tuple(
+                key for key in ("pot", "handle_l", "handle_r")
+                if key in env.task.objects)
+            pairs = self._set_startup_object_collisions(
+                env, keys, enabled=False)
+            self._startup_object_collision_gate = {
+                "active": True,
+                "objects": list(keys),
+                "pairs": pairs,
+            }
 
     @property
     def tracking_started(self):
@@ -5871,6 +5883,47 @@ class DualCameraPolicy:
                 if slot is not None and slot < merged.size:
                     merged[slot] = float(policy.action[slot])
         return merged
+
+    @staticmethod
+    def _set_startup_object_collisions(env, keys, enabled):
+        pairs = []
+        links = [-1] + list(range(p.getNumJoints(
+            env.robot_id, physicsClientId=env.client)))
+        for key in keys:
+            body = env.task.objects.get(key)
+            if body is None:
+                continue
+            for link in links:
+                try:
+                    p.setCollisionFilterPair(
+                        env.robot_id, body, int(link), -1,
+                        int(bool(enabled)), physicsClientId=env.client)
+                    pairs.append((int(link), int(body)))
+                except p.error:
+                    continue
+        return pairs
+
+    def _release_startup_object_collisions(self, env) -> None:
+        gate = self._startup_object_collision_gate
+        if not gate or not gate.get("active"):
+            return
+        if not (self.left.tracking_started and self.right.tracking_started):
+            return
+        for key in gate["objects"]:
+            body = env.task.objects.get(key)
+            if body is None:
+                continue
+            try:
+                points = p.getClosestPoints(
+                    env.robot_id, body, distance=0.005,
+                    physicsClientId=env.client)
+            except p.error:
+                points = []
+            if points:
+                return
+        self._set_startup_object_collisions(
+            env, gate["objects"], enabled=True)
+        gate.update({"active": False, "released_frame": int(self.frames)})
 
     def __call__(self, step: int):
         self.steps = int(step) + 1
@@ -5897,6 +5950,7 @@ class DualCameraPolicy:
                 "left": self.left.last_target,
                 "right": self.right.last_target,
             }
+            self._release_startup_object_collisions(self.env)
             self.action = self._merged_action()
         return self.action
 
@@ -5958,16 +6012,23 @@ class DualCameraPolicy:
         left = self.left.meta()["camera"]
         return {"camera": dict(
             right, side="both", sides=("left", "right"),
-            left=left, right=right, dual_policy=True)}
+            left=left, right=right, dual_policy=True,
+            startup_object_collision_gate=self._startup_object_collision_gate)}
 
     def report(self) -> dict:
         right = self.right.report()
         left = self.left.report()
         return dict(
             right, side="both", dual_policy=True,
-            sides={"left": left, "right": right})
+            sides={"left": left, "right": right},
+            startup_object_collision_gate=self._startup_object_collision_gate)
 
     def close(self) -> None:
+        gate = getattr(self, "_startup_object_collision_gate", None)
+        if gate and gate.get("active"):
+            self._set_startup_object_collisions(
+                self.env, gate["objects"], enabled=True)
+            gate["active"] = False
         self.left.close()
         self.right.close()
 
