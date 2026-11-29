@@ -30,24 +30,25 @@ class PotBimanual(BaseTask):
     """双手抬起锅"""
     def _load_objects(self):
         self.load_fixed_table()
-        # 锅本体
-        self.load_cylinder('pot', 0.08, 0.06, [0, 0, 0],
-                           color=[0.4, 0.4, 0.4, 1.0], mass=0.3, friction=0.5)
-        # 两个手柄
-        self.load_box('handle_l', [0.02, 0.04, 0.02], [0, 0, 0],
+        self.load_hollow_cylinder(
+            'pot', 0.09, 0.13, [0, 0, 0],
+            color=[0.4, 0.4, 0.4, 1.0], mass=0.3, friction=0.5,
+            wall_thickness=0.008, bottom_thickness=0.008, segments=12)
+        # Handles sit on opposite sides of the raised rim.
+        self.load_box('handle_l', [0.025, 0.015, 0.02], [0, 0, 0],
                       color=[0.3, 0.3, 0.3, 1.0], mass=0.02, friction=0.6)
-        self.load_box('handle_r', [0.02, 0.04, 0.02], [0, 0, 0],
+        self.load_box('handle_r', [0.025, 0.015, 0.02], [0, 0, 0],
                       color=[0.3, 0.3, 0.3, 1.0], mass=0.02, friction=0.6)
 
     def _set_initial_positions(self):
         p.resetBasePositionAndOrientation(
-            self.objects['pot'], [0.5, 0, 0.42], [0, 0, 0, 1],
+            self.objects['pot'], [0.5, 0, 0.485], [0, 0, 0, 1],
             physicsClientId=self.client)
         p.resetBasePositionAndOrientation(
-            self.objects['handle_l'], [0.40, 0, 0.44], [0, 0, 0, 1],
+            self.objects['handle_l'], [0.5, -0.107, 0.535], [0, 0, 0, 1],
             physicsClientId=self.client)
         p.resetBasePositionAndOrientation(
-            self.objects['handle_r'], [0.60, 0, 0.44], [0, 0, 0, 1],
+            self.objects['handle_r'], [0.5, 0.107, 0.535], [0, 0, 0, 1],
             physicsClientId=self.client)
 
     def check_success(self) -> bool:

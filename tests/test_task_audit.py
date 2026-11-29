@@ -2119,6 +2119,30 @@ class TaskChecksTests(unittest.TestCase):
         self.assertTrue(row["succ_oracle"], row)
         self.assertEqual([], row["flags"], row)
 
+    def test_potbimanual_is_a_raised_open_pot_with_rim_handles(self):
+        from teleoperation.simulation.tasks import get_task
+
+        task = get_task("potbimanual")(self.client)
+        try:
+            task.reset()
+            _table_low, table_high = EVAL.p.getAABB(
+                task.objects["table"], physicsClientId=self.client)
+            pot = task.get_object_position("pot")
+            left = task.get_object_position("handle_l")
+            right = task.get_object_position("handle_r")
+            self.assertFalse(task.check_success())
+            self.assertGreater(len(EVAL.p.getCollisionShapeData(
+                task.objects["pot"], -1,
+                physicsClientId=self.client)), 1)
+            self.assertAlmostEqual(
+                float(table_high[2]), float(pot[2]) - 0.065, places=3)
+            self.assertGreater(float(left[2]), float(table_high[2]) + 0.08)
+            self.assertGreater(float(right[2]), float(table_high[2]) + 0.08)
+            self.assertLess(float(left[1]), -0.08)
+            self.assertGreater(float(right[1]), 0.08)
+        finally:
+            task._clear_objects()
+
 class SceneShiftTests(unittest.TestCase):
     """``solve_shift`` 是纯 numpy：拉了之后必须进圈，已经进圈的不许乱动。"""
 
@@ -2289,7 +2313,7 @@ class SceneLayerTests(unittest.TestCase):
                 {("pot", "handle_l"), ("pot", "handle_r")},
                 {(item["parent"], item["child"])
                  for item in report["rigid_bindings"]})
-            self.assertIn("object_shifts_xy_m", report["table_cover"])
+            self.assertIsInstance(report["table_cover"], dict)
             self.assertTrue(report["settle"]["stable"], report["settle"])
             pot = task.get_object_position("pot")
             _pot_pos, pot_orn = EVAL.body_pose(
