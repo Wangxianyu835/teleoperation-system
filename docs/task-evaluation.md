@@ -945,6 +945,26 @@ Task 06 的启动前归档路径键已修复；前两次现场启动均因在标
 `55 mm`，小于球碰撞直径 `56 mm`。修正杯壁切向朝向后，自由落球可真实
 落到杯底，正式判据成立；完整审计 `115/115` 通过，仍需摄像头复测。
 
+### 8.15 Task 06 ballmug 正式成功
+
+修正杯壁朝向后，Task 06 在摄像头现场正式成功：
+
+```text
+completion = 26.542 s
+steps = 6370
+camera frames = 531
+right-hand valid frames = 362
+grasp attaches = 1
+grasp releases = 1
+success criterion = frames 522-531
+final ball = [0.4223, 0.1607, 1.1483] m
+final mug  = [0.4154, 0.1538, 1.1643] m
+```
+
+球心比杯心低 `16.0 mm`，水平偏差约 `9.7 mm`，满足杯内任务判据。正式
+报告中的事件截图是 `f0408`（抓取）和 `f0520`（释放）；中断试次的
+`f0518/f0618` 图片已移入 `legacy`。
+
 额外做了严格水平目标测试：
 
 ```text

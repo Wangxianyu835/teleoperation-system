@@ -4686,6 +4686,36 @@ Task 05 使用专用掌心抓取布景，而 Task 06 仍走通用布景。
 真实落球从杯口上方自由下落到杯底，球心相对杯底为 `-16.0 mm`，正式判据
 成立。该几何同时被垃圾桶和锅使用，完整任务审计现为 `115/115` 通过。
 
+修复后的 Task 06 现场正式成功：
+
+```text
+success = true
+completion = 26.542 s
+steps = 6370
+camera frames = 531
+right-hand valid frames = 362
+grasp attaches = 1
+grasp releases = 1
+success criterion frames = 522-531
+final ball = [0.4223, 0.1607, 1.1483] m
+final mug  = [0.4154, 0.1538, 1.1643] m
+ball below cup centre = 16.0 mm
+```
+
+正式报告、完成标记和图片：
+
+```text
+outputs/paper_eval/camera30_20261128/vision_06_ballmug.json
+outputs/paper_eval/camera30_20261128/_state/task_06_ballmug.done
+paper_figures/task_06_ballmug/process/grasp/ballmug_h1_2_right_grasp_01_f0408.png
+paper_figures/task_06_ballmug/process/release/ballmug_h1_2_right_release_02_f0520.png
+paper_figures/task_06_ballmug/final/ballmug_h1_2_t0.png
+```
+
+之前中断试次生成的 `f0518` 抓取图和 `f0618` 释放图没有进入当前正式
+报告，已移入 `paper_figures/task_06_ballmug/legacy/`，不得作为 Task 06
+成功证据引用。
+
 #### 跨胸 fallback 现场结果
 
 摄像头试次完整生成报告：
