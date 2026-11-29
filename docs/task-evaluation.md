@@ -965,6 +965,23 @@ final mug  = [0.4154, 0.1538, 1.1643] m
 报告中的事件截图是 `f0408`（抓取）和 `f0520`（释放）；中断试次的
 `f0518/f0618` 图片已移入 `legacy`。
 
+### 8.16 Task 07 ballbimanual 正式成功
+
+双手摄像头任务已按正式报告成功：
+
+```text
+completion = 26.150 s
+steps = 6276
+camera frames = 523
+success criterion = frames 514-523
+success hold = 120 physics steps
+final ball = [0.4656, -0.0789, 1.4685] m
+```
+
+最终球在身体中线 `|y| = 0.0789 m`，高于桌面超过 `0.15 m`。左、右手
+过程记录分别在 frame 497 抓取/498 释放与 frame 498 抓取，图像已归档到
+`paper_figures/task_07_ballbimanual/process/`。
+
 额外做了严格水平目标测试：
 
 ```text

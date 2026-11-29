@@ -4716,6 +4716,25 @@ paper_figures/task_06_ballmug/final/ballmug_h1_2_t0.png
 报告，已移入 `paper_figures/task_06_ballmug/legacy/`，不得作为 Task 06
 成功证据引用。
 
+### 2026-11-29 Task 07 ballbimanual 正式成功
+
+双手摄像头现场 trial 按正式报告成功：
+
+```text
+success = true
+completion = 26.150 s
+steps = 6276
+camera frames = 523
+success criterion frames = 514-523
+success hold = 120 physics steps
+final ball = [0.4656, -0.0789, 1.4685] m
+```
+
+任务判据要求球在身体中线 `|y| < 0.1 m`，且高于桌面 `0.15 m`；最终
+`|y| = 0.0789 m`。报告记录左、右手两组过程图：左手在 frame 497 建立
+抓取、frame 498 释放，右手在 frame 498 建立抓取，符合双手交接的现场
+过程。鼠标 picking 模式仍为 `always`。
+
 #### 跨胸 fallback 现场结果
 
 摄像头试次完整生成报告：
