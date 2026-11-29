@@ -6,7 +6,7 @@
 5,balltrashcan,right,ball_three_finger,success,0,0,0,1,0,task_05_balltrashcan
 6,ballmug,right,ball_three_finger,success,1,1,1,1,3,task_06_ballmug
 7,ballbimanual,both,ball_three_finger,success,1,2,1,1,1,task_07_ballbimanual
-8,potbimanual,both,generic_contact,pending,0,0,0,0,0,task_08_potbimanual
+8,potbimanual,both,generic_contact,failed,0,0,0,0,0,task_08_potbimanual
 9,pottomato,right,generic_contact,pending,0,0,0,0,0,task_09_pottomato
 10,pottray,both,generic_contact,pending,0,0,0,0,0,task_10_pottray
 11,stackboxes,right,generic_contact,pending,0,0,0,0,0,task_11_stackboxes

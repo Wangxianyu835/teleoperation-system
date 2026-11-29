@@ -2290,7 +2290,12 @@ class SceneLayerTests(unittest.TestCase):
                 {(item["parent"], item["child"])
                  for item in report["rigid_bindings"]})
             self.assertIn("object_shifts_xy_m", report["table_cover"])
+            self.assertTrue(report["settle"]["stable"], report["settle"])
             pot = task.get_object_position("pot")
+            _pot_pos, pot_orn = EVAL.body_pose(
+                env.client, task.objects["pot"])
+            self.assertLess(abs(float(pot_orn[0])), 0.05)
+            self.assertLess(abs(float(pot_orn[1])), 0.05)
             for key in ("handle_l", "handle_r"):
                 handle = task.get_object_position(key)
                 self.assertLess(

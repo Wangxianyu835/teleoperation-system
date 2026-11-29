@@ -1522,6 +1522,42 @@ class TaskScene:
                                     targetPosition=angle, force=force,
                                     physicsClientId=self.client)
 
+    def _freeze_task_objects_for_settle(self) -> dict:
+        """Keep the bimanual pot assembly intact while the robot initializes."""
+        frozen = {}
+        if self.name != "potbimanual":
+            return frozen
+        for key in ("pot", "handle_l", "handle_r"):
+            body = self.task.objects.get(key)
+            if body is None:
+                continue
+            try:
+                mass = float(p.getDynamicsInfo(
+                    body, -1, physicsClientId=self.client)[0])
+                if mass <= 0.0:
+                    continue
+                p.resetBaseVelocity(
+                    body, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+                    physicsClientId=self.client)
+                p.changeDynamics(
+                    body, -1, mass=0.0, physicsClientId=self.client)
+                frozen[key] = (body, mass)
+            except p.error:
+                continue
+        return frozen
+
+    def _restore_settle_objects(self, frozen: dict) -> None:
+        for _key, (body, mass) in frozen.items():
+            try:
+                p.changeDynamics(
+                    body, -1, mass=float(mass),
+                    physicsClientId=self.client)
+                p.resetBaseVelocity(
+                    body, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+                    physicsClientId=self.client)
+            except p.error:
+                continue
+
     def _settle(self, steps: int, hold: bool = False) -> None:
         start = audit.poses(self.client, self.task.objects)
         if hold:
@@ -2480,7 +2516,15 @@ class TaskScene:
         # Camera/replay actions only address arm + hand joints. Without holding the
         # rest of the body, gravity folds the legs into the arm path and the arm gets
         # blocked by its own robot before the task starts.
-        self._settle(settle_steps, hold=(ik_workspace or hold_robot))
+        settle_frozen = self._freeze_task_objects_for_settle()
+        try:
+            self._settle(
+                settle_steps, hold=(ik_workspace or hold_robot))
+        finally:
+            self._restore_settle_objects(settle_frozen)
+        self.report["settle_objects_frozen"] = {
+            "objects": sorted(settle_frozen),
+        }
 
 
         # 静置后物体可能被挤出去几厘米（锅被两个手柄推），最后再收一次；
