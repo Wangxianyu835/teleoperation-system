@@ -1146,6 +1146,13 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(set(), set(EVAL.grasp_assist_excluded("pickcube")))
         self.assertEqual({"tray"}, set(EVAL.grasp_assist_excluded("pottray")))
 
+    def test_pottray_pot_uses_fast_real_contact_confirmation(self):
+        self.assertEqual(
+            EVAL.BALL_GRASP_WELD_CONFIRM_STEPS,
+            EVAL.fast_grasp_confirm_steps("pottray", "pot", 24))
+        self.assertEqual(
+            24, EVAL.fast_grasp_confirm_steps("pottray", "tray", 24))
+
     def test_sphere_cage_requires_fist_and_a_nearby_ball(self):
         self.assertTrue(EVAL.sphere_cage_applies("fist", True, True))
         self.assertFalse(EVAL.sphere_cage_applies("index", True, True))
@@ -2823,6 +2830,47 @@ class SceneLayerTests(unittest.TestCase):
             after = np.asarray(EVAL.body_pose(
                 env.client, env.task.objects["pot"])[0], dtype=np.float64)
             np.testing.assert_allclose(after, before, atol=1e-6)
+        finally:
+            env.close()
+
+    def test_camera_pottray_fixes_tray_at_balltrashcan_position(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="pottray", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            arm = EVAL.measure_arm("h1_2")
+            scene = EVAL.TaskScene(
+                env.client, env.task, robot="h1_2",
+                shoulder=arm["shoulder_m"], reach=arm["reach_m"],
+                name="pottray", robot_id=env.robot_id)
+            report = scene.prepare(
+                120, ik_workspace=True, side="both", hold_robot=True,
+                layout_forward=0.38, layout_drop=0.18,
+                layout_lateral=0.15, layout_side_bias=0.0,
+                layout_table_min_x=0.29, camera_pottray_setup=True)
+            setup = report["camera_pottray_setup"]
+            self.assertTrue(setup["tray_fixed"])
+            tray = EVAL.body_pose(env.client, env.task.objects["tray"])[0]
+            np.testing.assert_allclose(
+                tray[:2], EVAL.POTTRAY_TRAY_CAMERA_XY_M, atol=1e-6)
+            self.assertAlmostEqual(
+                float(tray[2]),
+                float(report["bench_top_m"])
+                + EVAL.POTTRAY_TRAY_HALF_HEIGHT_M,
+                places=5)
+            self.assertEqual(
+                0.0, float(EVAL.p.getDynamicsInfo(
+                    env.task.objects["tray"], -1,
+                    physicsClientId=env.client)[0]))
+            before = tray.copy()
+            for _ in range(240):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            np.testing.assert_allclose(
+                EVAL.body_pose(env.client, env.task.objects["tray"])[0],
+                before, atol=1e-6)
         finally:
             env.close()
 

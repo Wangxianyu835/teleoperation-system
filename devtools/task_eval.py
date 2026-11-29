@@ -87,6 +87,8 @@ BALL_COLLISION_PADDING_M = 0.003
 BALL_TABLE_EDGE_MARGIN_M = 0.12
 POTTOMATO_POT_CAMERA_XY_M = (0.5013, 0.1891)
 POTTOMATO_POT_HALF_HEIGHT_M = 0.06
+POTTRAY_TRAY_CAMERA_XY_M = (0.5013, 0.1891)
+POTTRAY_TRAY_HALF_HEIGHT_M = 0.01
 TASK05_OBJECT_LATERAL_FRICTION = 2.0
 TASK05_OBJECT_SPINNING_FRICTION = 0.03
 TASK05_OBJECT_ROLLING_FRICTION = 0.12
@@ -590,6 +592,15 @@ def grasp_anchor_link_valid(link_name) -> bool:
     """Only an actual finger or palm link may anchor a generic grasp."""
     return grasp_contact_link_priority(link_name) >= (
         GENERIC_GRASP_HAND_MIN_PRIORITY)
+
+
+def fast_grasp_confirm_steps(task_name, key, default_steps):
+    """Small round objects and Task 10's pot latch before contact bounces."""
+    if key in CONTACT_WELD_OBJECTS or key == "tomato":
+        return BALL_GRASP_WELD_CONFIRM_STEPS
+    if task_name == "pottray" and key == "pot":
+        return BALL_GRASP_WELD_CONFIRM_STEPS
+    return max(1, int(default_steps))
 
 
 def two_finger_grasp_contact_ready(link_names) -> bool:
@@ -2242,6 +2253,38 @@ class TaskScene:
                  POTTOMATO_POT_CAMERA_XY_M], flush=True)
         return details
 
+    def _place_pottray_tray_camera(self) -> dict:
+        """Fix Task 10's tray at Task 05's verified trashcan tabletop position."""
+        tray = self.task.objects.get("tray")
+        if tray is None:
+            return {}
+        position = [
+            float(POTTRAY_TRAY_CAMERA_XY_M[0]),
+            float(POTTRAY_TRAY_CAMERA_XY_M[1]),
+            float(self._table_top()) + POTTRAY_TRAY_HALF_HEIGHT_M,
+        ]
+        p.resetBasePositionAndOrientation(
+            tray, position, [0.0, 0.0, 0.0, 1.0],
+            physicsClientId=self.client)
+        p.resetBaseVelocity(
+            tray, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+            physicsClientId=self.client)
+        p.changeDynamics(
+            tray, -1, mass=0.0,
+            lateralFriction=TASK05_CONTAINER_LATERAL_FRICTION,
+            restitution=0.0, physicsClientId=self.client)
+        details = {
+            "tray_fixed": True,
+            "tray_position_m": position,
+            "position_xy_m": list(POTTRAY_TRAY_CAMERA_XY_M),
+            "position_source": "camera_balltrashcan_initial",
+        }
+        self.report["camera_pottray_setup"] = details
+        print("[scene] camera pottray: tray fixed at Task 05 trashcan x/y %s"
+              % [round(float(value), 4) for value in
+                 POTTRAY_TRAY_CAMERA_XY_M], flush=True)
+        return details
+
     def _place_ballmug_camera(self, side: str = "right") -> dict:
         """Place Task 06 at the measured ball grasp center and fix the cup."""
         ball = self.task.objects.get("ball")
@@ -2577,6 +2620,7 @@ class TaskScene:
                 camera_balltrashcan_setup: bool = False,
                  camera_ballmug_setup: bool = False,
                 camera_pottomato_setup: bool = False,
+                camera_pottray_setup: bool = False,
                 ik_comfort_fraction: float = 0.80,
                 camera_pushcube_target: bool = False) -> dict:
 
@@ -2656,6 +2700,8 @@ class TaskScene:
             self._place_ballmug_camera(side=side or "right")
         if camera_pottomato_setup:
             self._place_pottomato_pot_camera()
+        if camera_pottray_setup:
+            self._place_pottray_tray_camera()
         self._in_reach()
         self.report["criteria_at_reset"] = bool(self.task.check_success())
         return self.report
@@ -5483,12 +5529,12 @@ class CameraPolicy:
             self.grasp_candidate_key = key
             self.grasp_candidate_steps = 1
         confirm_steps = self.grasp_attach_confirm_steps
-        if ((key in CONTACT_WELD_OBJECTS or key == "tomato")
-                and not getattr(self, "manual_grasp", False)):
+        if not getattr(self, "manual_grasp", False):
             # Reject one-frame impacts, then latch the three-finger pinch at
             # one physical contact point without waiting for a full camera
             # frame (the contact solver can expel the ball before that).
-            confirm_steps = BALL_GRASP_WELD_CONFIRM_STEPS
+            confirm_steps = fast_grasp_confirm_steps(
+                str(getattr(env, "task_name", "")), key, confirm_steps)
         if self.grasp_candidate_steps < confirm_steps:
             return
         obj_pos, obj_orn = p.getBasePositionAndOrientation(
@@ -7095,6 +7141,9 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                              camera_pottomato_setup=(
                                                  policy == "camera"
                                                  and task_name == "pottomato"),
+                                             camera_pottray_setup=(
+                                                 policy == "camera"
+                                                 and task_name == "pottray"),
                                              camera_pushcube_target=(
                                                  policy == "camera"
                                                  and task_name == "pushcube"),
