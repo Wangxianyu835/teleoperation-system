@@ -4840,3 +4840,52 @@ Task 08 现改为专用双臂夹持：左右手、腕或前臂任一处真实接
 夹持期间关闭该锅组与机器人之间的重复碰撞，避免约束和碰撞互相拉扯。通用
 `hand_base_link` 抓取路径对 Task 08 已禁用。鼠标仍可拖动物体，但没有该双臂
 夹持约束时不能通过成功门控。完整任务审计 `118/118` 通过。
+
+首次现场验证发现双手张开/闭合识别短时跳变会拆夹并立即重新夹住，造成锅
+再次抖动。正式 trial 现已改为：一旦双臂夹持建立，就保持到成功或窗口关闭；
+结束流程再删除约束并恢复碰撞，避免反复夹放。
+
+修正后的 Task 08 现场正式成功：
+
+```text
+success = true
+completion = 35.050 s
+steps = 8412
+camera frames = 701
+success hold = 120 physics steps
+initial pot = [0.4114, 0.0, 1.1793] m
+final pot   = [0.4254, 0.0536, 1.3379] m
+table top   = 1.0943 m
+height above table = 0.2436 m
+clamp anchor = pot -> L_pinky_intermediate
+left contact = L_pinky_intermediate
+right contact = R_ring_proximal
+```
+
+左右手均进入跟手状态，最终双臂夹持约束保持有效。鼠标 picking 仍为
+`always`，但成功门控要求存在双臂夹持约束，因此本次不是鼠标移动锅触发的
+成功。过程图中 frame 675 的
+`potbimanual_h1_2_right_grasp_12_f0675.png` 是最终有效夹持代表图。
+完整任务审计 `118/118` 通过。
+
+修正后的 Task 08 现场正式成功：
+
+```text
+success = true
+completion = 35.050 s
+steps = 8412
+camera frames = 701
+success hold = 120 physics steps
+initial pot = [0.4114, 0.0, 1.1793] m
+final pot   = [0.4254, 0.0536, 1.3379] m
+table top   = 1.0943 m
+pot height above table = 0.2436 m
+clamp anchor = pot -> L_pinky_intermediate
+left contact = L_pinky_intermediate
+right contact = R_ring_proximal
+```
+
+左右手均进入跟手状态，最终双臂夹持约束保持有效；锅实际由左右手掌侧夹持
+后抬起，而不是鼠标拖动。鼠标 picking 仍为 `always`，但成功门控要求存在
+双臂夹持约束。过程图以 frame 675 的
+`potbimanual_h1_2_right_grasp_12_f0675.png` 最具代表性。

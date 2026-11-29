@@ -1049,4 +1049,45 @@ frame 1778-1802 连续成立 25 帧，说明手确实把锅抬到桌面以上至
 机器人—锅碰撞。通用 `hand_base_link` 焊接已禁用，鼠标仍可拖动物体，
 但必须形成双臂夹持才能通过成功门控。完整任务审计 `118/118` 通过。
 
+首次现场验证发现手部开合识别抖动会触发“拆夹后立刻重夹”。正式 trial 中
+双臂夹持建立后现保持到成功或窗口关闭，不再因短时手势波动中途释放。
+
+### 8.20 Task 08 potbimanual 正式成功
+
+```text
+completion = 35.050 s
+steps = 8412
+camera frames = 701
+success hold = 120 physics steps
+initial pot = [0.4114, 0.0, 1.1793] m
+final pot   = [0.4254, 0.0536, 1.3379] m
+final height above table = 0.2436 m
+clamp anchor = pot -> L_pinky_intermediate
+left contact = L_pinky_intermediate
+right contact = R_ring_proximal
+```
+
+锅被双臂夹持后抬到桌面以上约 `0.244 m`，超过 `0.15 m` 判据并连续保持
+120 个物理步。成功门控确认双臂夹持约束有效；鼠标 picking 虽保持开启，
+但未形成双臂夹持时不能触发成功。完整任务审计 `118/118` 通过。
+
+### 8.19 Task 08 potbimanual 正式成功
+
+```text
+completion = 35.050 s
+steps = 8412
+camera frames = 701
+success hold = 120 physics steps
+initial pot = [0.4114, 0.0, 1.1793] m
+final pot   = [0.4254, 0.0536, 1.3379] m
+final height above table = 0.2436 m
+clamp anchor = pot -> L_pinky_intermediate
+left contact = L_pinky_intermediate
+right contact = R_ring_proximal
+```
+
+最终锅高于桌面约 `0.244 m`，超过 `0.15 m` 判据并连续保持 120 个物理步。
+双臂夹持锚点是真实接触连杆，不再是 `hand_base_link`；鼠标 picking 虽保持
+开启，但未形成双臂夹持时不能触发成功。
+
 

@@ -6102,14 +6102,6 @@ class DualCameraPolicy:
         if clamp is None or not self.tracking_started:
             return
         if clamp["active"]:
-            release = all(
-                bool((policy.last_hand or {}).get(
-                    "grasp_release_requested", False))
-                for policy in (self.left, self.right))
-            clamp["release_steps"] = (
-                int(clamp.get("release_steps", 0)) + 1 if release else 0)
-            if clamp["release_steps"] >= 24:
-                self._release_pot_arm_clamp(env)
             return
         contacts = self._pot_arm_contacts(env)
         if contacts["left"] is not None and contacts["right"] is not None:
