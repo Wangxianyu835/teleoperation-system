@@ -2102,6 +2102,119 @@ class TaskScene:
               % [round(float(value), 3) for value in target], flush=True)
         return details
 
+    def _place_ballmug_camera(self, side: str = "right") -> dict:
+        """Place Task 06 at the measured ball grasp center and fix the cup."""
+        ball = self.task.objects.get("ball")
+        mug = self.task.objects.get("mug")
+        if ball is None or mug is None or self.robot_id is None:
+            return {}
+        side = "right" if side == "both" else side
+        prefix = "R_" if side == "right" else "L_"
+        wanted = {
+            prefix + "hand_base_link",
+            prefix + "thumb_distal",
+            prefix + "index_intermediate",
+            prefix + "middle_intermediate",
+        }
+        positions = {}
+        for index in range(p.getNumJoints(
+                self.robot_id, physicsClientId=self.client)):
+            info = p.getJointInfo(
+                self.robot_id, index, physicsClientId=self.client)
+            link_name = info[12].decode("utf-8", errors="ignore")
+            if link_name not in wanted:
+                continue
+            positions[link_name] = np.asarray(p.getLinkState(
+                self.robot_id, int(index), computeForwardKinematics=True,
+                physicsClientId=self.client)[4], dtype=np.float64)
+        if len(positions) != len(wanted):
+            return {}
+
+        palm = positions[prefix + "hand_base_link"]
+        fingertip_center = (
+            positions[prefix + "thumb_distal"]
+            + positions[prefix + "index_intermediate"]
+            + positions[prefix + "middle_intermediate"]) / 3.0
+        target = np.array([
+            palm[0] + 0.90 * (fingertip_center[0] - palm[0]),
+            0.5 * (palm[1] + fingertip_center[1]),
+            0.0,
+        ])
+        table = self.task.objects.get(TABLE_KEY)
+        table_edge_margin = None
+        if table is not None:
+            low, high = aabb(self.client, table)
+            table_edge_margin = BALL_TABLE_EDGE_MARGIN_M
+            target[0] = min(
+                max(target[0], float(low[0]) + table_edge_margin),
+                float(high[0]) - table_edge_margin)
+            target[1] = min(
+                max(target[1], float(low[1]) + table_edge_margin),
+                float(high[1]) - table_edge_margin)
+            target[2] = float(high[2]) + 0.03
+            support_edge = float(target[0] - table_edge_margin)
+            if float(low[0]) > support_edge:
+                move_body(self.client, table,
+                          np.array([support_edge - float(low[0]), 0.0, 0.0]))
+
+        current, _orientation = body_pose(self.client, ball)
+        move_body(self.client, ball, target - current)
+        collision_shell = add_sphere_collision_shell(
+            self.client, ball, padding_m=BALL_COLLISION_PADDING_M)
+        if collision_shell is not None:
+            ball = int(collision_shell["body"])
+            self.task.objects["ball"] = ball
+        p.changeDynamics(
+            ball, -1, rollingFriction=0.12, spinningFriction=0.03,
+            linearDamping=0.30, angularDamping=1.00, restitution=0.0,
+            activationState=p.ACTIVATION_STATE_WAKE_UP,
+            physicsClientId=self.client)
+
+        mug_position, _mug_orientation = body_pose(self.client, mug)
+        requested_side_shift = 0.10
+        requested_forward_shift = 0.03
+        previous_mug_x = float(mug_position[0])
+        previous_mug_y = float(mug_position[1])
+        target_mug_x = previous_mug_x + requested_forward_shift
+        target_mug_y = previous_mug_y + requested_side_shift
+        target_mug_z = float(mug_position[2])
+        if table is not None:
+            low, high = aabb(self.client, table)
+            target_mug_x = min(
+                max(target_mug_x, float(low[0]) + 0.09),
+                float(high[0]) - 0.09)
+            target_mug_y = min(
+                max(target_mug_y, float(low[1]) + 0.09),
+                float(high[1]) - 0.09)
+            target_mug_z = float(high[2]) + 0.05
+        p.resetBasePositionAndOrientation(
+            mug, [target_mug_x, target_mug_y, target_mug_z],
+            [0.0, 0.0, 0.0, 1.0], physicsClientId=self.client)
+        p.changeDynamics(
+            mug, -1, mass=0.0, lateralFriction=1.0, restitution=0.0,
+            physicsClientId=self.client)
+
+        details = {
+            "side": side,
+            "palm_m": palm.tolist(),
+            "fingertip_center_m": fingertip_center.tolist(),
+            "target_center_m": target.tolist(),
+            "mug_position_m": [target_mug_x, target_mug_y, target_mug_z],
+            "mug_upright": True,
+            "mug_fixed": True,
+            "mug_side_shift_m": round(
+                target_mug_y - previous_mug_y, 4),
+            "mug_forward_shift_m": round(
+                target_mug_x - previous_mug_x, 4),
+            "grasp_pose": "true_fist",
+            "ball_collision_shell": collision_shell,
+            "table_edge_margin_m": table_edge_margin,
+        }
+        self.report["camera_ballmug_setup"] = details
+        print("[scene] camera ballmug: ball pre-grasp %s; mug fixed upright"
+              % [round(float(value), 3) for value in target], flush=True)
+        return details
+
     def _place_pushcube_target_camera(self) -> dict:
         """Keep the goal away from the near table edge and on the body centreline."""
         cube = self.task.objects.get("cube")
@@ -2322,6 +2435,7 @@ class TaskScene:
                 camera_cube_pre_grasp: bool = False,
                 camera_cup_stability: bool = False,
                 camera_balltrashcan_setup: bool = False,
+                 camera_ballmug_setup: bool = False,
                 ik_comfort_fraction: float = 0.80,
                 camera_pushcube_target: bool = False) -> dict:
 
@@ -2380,6 +2494,8 @@ class TaskScene:
             clamp_exclusions.append("cup")
         if camera_balltrashcan_setup:
             clamp_exclusions.extend(("ball", "trashcan"))
+        if camera_ballmug_setup:
+            clamp_exclusions.extend(("ball", "mug"))
         self._clamp_to_reach(exclude_keys=tuple(clamp_exclusions))
         if camera_pickplace_spacing:
             self._place_pickplace_cube_camera_grasp(side=side or "right")
@@ -2387,6 +2503,8 @@ class TaskScene:
             self._place_pickplace_cube_camera_grasp(side=side or "right")
         if camera_balltrashcan_setup:
             self._place_balltrashcan_camera(side=side or "right")
+        if camera_ballmug_setup:
+            self._place_ballmug_camera(side=side or "right")
         self._in_reach()
         self.report["criteria_at_reset"] = bool(self.task.check_success())
         return self.report
@@ -6423,6 +6541,9 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                              camera_balltrashcan_setup=(
                                                  policy == "camera"
                                                  and task_name == "balltrashcan"),
+                                             camera_ballmug_setup=(
+                                                 policy == "camera"
+                                                 and task_name == "ballmug"),
                                              camera_pushcube_target=(
                                                  policy == "camera"
                                                  and task_name == "pushcube"),

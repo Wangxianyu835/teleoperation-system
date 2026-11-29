@@ -4,7 +4,7 @@
 3,pickplacecube,right,cube_two_finger,success,0,0,0,1,0,task_03_pickplacecube
 4,uprearcup,right,generic_contact,failed,0,0,0,1,0,task_04_uprearcup
 5,balltrashcan,right,ball_three_finger,success,0,0,0,1,0,task_05_balltrashcan
-6,ballmug,right,ball_three_finger,failed,1,0,0,1,1,task_06_ballmug
+6,ballmug,right,ball_three_finger,failed,1,1,1,1,1,task_06_ballmug
 7,ballbimanual,both,ball_three_finger,pending,0,0,0,0,1,task_07_ballbimanual
 8,potbimanual,both,generic_contact,pending,0,0,0,0,0,task_08_potbimanual
 9,pottomato,right,generic_contact,pending,0,0,0,0,0,task_09_pottomato

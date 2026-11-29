@@ -2497,6 +2497,62 @@ class SceneLayerTests(unittest.TestCase):
         finally:
             env.close()
 
+    def test_camera_ballmug_uses_validated_grasp_start_and_fixed_cup(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="h1_2", task_name="ballmug", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            arm = EVAL.measure_arm("h1_2")
+            scene = EVAL.TaskScene(
+                env.client, env.task, robot="h1_2",
+                shoulder=arm["shoulder_m"], reach=arm["reach_m"],
+                name="ballmug", robot_id=env.robot_id)
+            report = scene.prepare(
+                120, ik_workspace=True, side="right", hold_robot=True,
+                layout_forward=0.38, layout_drop=0.18,
+                layout_lateral=0.15, layout_side_bias=-0.06,
+                layout_table_min_x=0.29, camera_ballmug_setup=True)
+            supported, reason = EVAL.task_objects_supported(env)
+            self.assertTrue(supported, reason)
+            self.assertFalse(report["criteria_at_reset"])
+            setup = report["camera_ballmug_setup"]
+            ball = np.asarray(EVAL.body_pose(
+                env.client, env.task.objects["ball"])[0])
+            np.testing.assert_allclose(
+                ball, setup["target_center_m"], atol=0.01)
+            self.assertEqual(
+                0.0, float(EVAL.p.getDynamicsInfo(
+                    env.task.objects["mug"], -1,
+                    physicsClientId=env.client)[0]))
+            mug = np.asarray(EVAL.body_pose(
+                env.client, env.task.objects["mug"])[0])
+            self.assertGreater(
+                float(np.linalg.norm(ball[:2] - mug[:2])), 0.20)
+            self.assertIsNotNone(setup["ball_collision_shell"])
+            EVAL.p.resetBasePositionAndOrientation(
+                env.task.objects["ball"],
+                [float(mug[0]), float(mug[1]), float(mug[2]) + 0.12],
+                [0.0, 0.0, 0.0, 1.0], physicsClientId=env.client)
+            EVAL.p.resetBaseVelocity(
+                env.task.objects["ball"], [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0], physicsClientId=env.client)
+            EVAL.p.setGravity(
+                0.0, 0.0, -9.81, physicsClientId=env.client)
+            for _ in range(720):
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            ball_after = np.asarray(EVAL.body_pose(
+                env.client, env.task.objects["ball"])[0])
+            self.assertTrue(
+                env.task.check_success(), (mug.tolist(), ball_after.tolist()))
+            self.assertLess(
+                float(ball_after[2]),
+                float(mug[2]) + 0.05)
+        finally:
+            env.close()
+
     def test_sphere_cage_pose_forms_multiple_physical_contacts(self):
         from teleoperation.simulation.environment import SimulationEnv
         from teleoperation.robots.hand_spec import load_hand_spec
