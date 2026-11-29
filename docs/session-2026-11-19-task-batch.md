@@ -4494,6 +4494,74 @@ release open_hand_streak = 22 camera frames
 H1-2 指节质量已在所有摄像头任务中统一为 `30 g`；后续手抖问题若仍出现，
 应直接看接触力/帧时遥测，不应再引入 Task 04 专用增益。
 
+### 2026-11-29 Task 05 balltrashcan 正式成功
+
+修改前检查点：
+`checkpoint-20261129-event-snapshots`。
+
+PyCharm 中运行的 Task 05 已按正式报告核验，不是只看窗口：
+
+```text
+task = balltrashcan
+report success = true
+completion = 44.271 s
+simulation steps = 10625
+camera frames = 886
+right-hand valid frames = 469
+grasp attach count = 2
+grasp release count = 2
+success criterion frames = 877-886
+```
+
+完成标记：
+
+```text
+outputs/paper_eval/camera30_20261128/_state/task_05_balltrashcan.done
+status=success
+```
+
+最终球位置：
+
+```text
+ball = [0.468978, 0.203761, 1.257506] m
+```
+
+已有 trial 结束截图：
+
+```text
+outputs/paper_eval/camera30_20261128/snapshots/balltrashcan_h1_2_t0.png
+```
+
+该截图只能证明最终状态，缺少稳定抓取阶段。现在统一任务策略会在焊接成功
+时自动保存 `grasp` 事件截图，在明确松手时保存 `release` 截图，trial 结束
+继续保存最终截图；报告中的 `camera.event_snapshots` 记录事件、帧号和路径。
+
+截图建议：
+
+1. 稳定抓取后：证明物体确实在手指接触点/包络中；
+2. 搬运到目标附近：证明目标任务正在发生；
+3. 正式判据成立后：证明最终结果。
+
+如果只能选一张，稳定抓取后的截图最有排障价值；但成功验收仍必须使用
+最终报告和正式判据。
+
+事件截图实现后的回归验证：
+
+```powershell
+E:\python3.11.7\python.exe -m unittest `
+  tests.test_task_audit.CameraHandPolicyTests.test_ball_assist_welds_to_contacting_finger_not_hand_base `
+  tests.test_task_audit.CameraHandPolicyTests.test_grasp_assist_requires_contact_confirmation_and_distance `
+  tests.test_task_audit.CameraHandPolicyTests.test_manual_grasp_attaches_without_contact_but_stays_near_the_palm `
+  tests.test_task_audit.CameraHandPolicyTests.test_grasp_event_snapshot_is_saved_and_recorded -v
+```
+
+根因是部分测试直接构造未初始化完整属性的策略对象，而截图方法直接读取新增
+的 `event_snapshot_dir/event_snapshots`。方法现已对这两个字段使用兼容默认值。
+针对性测试 `4/4` 通过，完整任务审计 `108/108` 通过，耗时 `26.691 s`。
+
+任务 06 开始时，入口会继续传入 `snapshot_dir`，因此抓取任务无需额外参数
+即可生成 `grasp`、`release` 和最终状态截图。
+
 #### 跨胸 fallback 现场结果
 
 摄像头试次完整生成报告：

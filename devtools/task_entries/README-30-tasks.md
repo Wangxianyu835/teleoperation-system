@@ -54,8 +54,12 @@ F:\simulation_platform\outputs\paper_eval\camera30_20261128\
 
 - `vision_NN_<task>.json`
 - `telemetry_NN_<task>*.jsonl`
-- `snapshots/`
+- `snapshots/*_grasp_*.png`：真实接触建立焊接约束时；
+- `snapshots/*_release_*.png`：明确张手并删除约束时；
+- `snapshots/<task>_<robot>_tN.png`：trial 结束/最终判据状态；
 - `_state/task_NN_<task>.done`
+
+事件截图只作为过程证据，任务成功仍以正式 JSON 报告中的判据为准。
 
 中央入口：
 

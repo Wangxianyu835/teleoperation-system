@@ -1320,6 +1320,28 @@ class CameraHandPolicyTests(unittest.TestCase):
             [0.5, 1.0],
             EVAL.telemetry_json_default(np.array([0.5, 1.0])))
 
+    def test_grasp_event_snapshot_is_saved_and_recorded(self):
+        import tempfile
+
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.side = "right"
+        policy.frames = 123
+        policy.event_snapshots = []
+        with tempfile.TemporaryDirectory() as directory:
+            policy.event_snapshot_dir = Path(directory)
+            env = SimpleNamespace(task_name="pickcube", robot_type="h1_2",
+                                  client=7)
+            with patch.object(EVAL, "snapshot", return_value=True) as shot:
+                policy._capture_event_snapshot(
+                    env, "grasp", [0.4, -0.1, 1.1])
+            shot.assert_called_once()
+            self.assertEqual("grasp", policy.event_snapshots[0]["event"])
+            self.assertEqual(123, policy.event_snapshots[0]["frame"])
+            self.assertTrue(policy.event_snapshots[0]["saved"])
+            self.assertIn(
+                "pickcube_h1_2_right_grasp_01_f0123.png",
+                policy.event_snapshots[0]["path"])
+
     def test_sphere_collision_shell_stays_outside_the_visible_ball(self):
         from teleoperation.simulation.environment import SimulationEnv
 

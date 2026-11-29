@@ -880,6 +880,39 @@ forearm direction error p90 = 9.08 deg
 这证明焊接保持和遮挡去抖已工作，剩余问题是需要更大的腕部俯仰/侧偏
 转动才能把圆柱轴抬到竖直。
 
+### 8.14 Task 05 正式成功与过程截图
+
+`balltrashcan` 已按正式报告确认成功：
+
+```text
+completion = 44.271 s
+camera frames = 886
+right-hand valid frames = 469
+grasp attaches = 2
+grasp releases = 2
+success criterion = frames 877-886
+ball final = [0.468978, 0.203761, 1.257506] m
+```
+
+报告、完成标记和最终截图：
+
+```text
+vision_05_balltrashcan.json
+_state/task_05_balltrashcan.done
+snapshots/balltrashcan_h1_2_t0.png
+```
+
+摄像头策略现在自动保存：
+
+- `grasp`：稳定抓取/焊接建立时；
+- `release`：明确松手并删除约束时；
+- trial 结束快照：最终状态。
+
+事件截图路径写入 `camera.event_snapshots`，避免只有最终图、无法证明抓取
+过程。Task 05 这次运行发生在事件截图功能加入前，因此当前只有最终快照。
+截图功能和接触锚点回归测试为 `4/4` 通过，完整任务审计为 `108/108`
+通过。
+
 额外做了严格水平目标测试：
 
 ```text

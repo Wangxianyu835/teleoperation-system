@@ -2585,6 +2585,7 @@ class CameraPolicy:
                  input_npz: str = None,
                  source=None,
                  telemetry_path: str = None,
+                 event_snapshot_dir: str = None,
                  substeps: int = CAMERA_SUBSTEPS, calibrate_frames: int = 30,
                  arm_calibrate_mode: str = "track",
                  arm_map: str = "posture", hand_model=None, pose_model=None,
@@ -2639,6 +2640,10 @@ class CameraPolicy:
         self.telemetry_path = None
         self._telemetry_file = None
         self._telemetry_error_reported = False
+        self.event_snapshot_dir = (
+            None if event_snapshot_dir is None
+            else Path(event_snapshot_dir))
+        self.event_snapshots = []
         if telemetry_path:
             base = Path(telemetry_path)
             base.parent.mkdir(parents=True, exist_ok=True)
@@ -4944,6 +4949,16 @@ class CameraPolicy:
                     p.removeConstraint(self.grasp_constraint,
                                        physicsClientId=env.client)
                     released_body = env.task.objects.get(released_key)
+                    release_target = None
+                    if released_body is not None:
+                        try:
+                            release_target = p.getBasePositionAndOrientation(
+                                released_body,
+                                physicsClientId=env.client)[0]
+                        except p.error:
+                            release_target = None
+                    self._capture_event_snapshot(
+                        env, "release", release_target)
                     released_links = list(getattr(
                         self, "grasp_constraint_collision_links", []))
                     if (released_body is not None
@@ -5254,6 +5269,7 @@ class CameraPolicy:
         print("[camera] grasp attached: %s -> %s (hand gap %.0f mm)"
               % (key, self.grasp_constraint_parent_name,
                  _distance * 1000.0), flush=True)
+        self._capture_event_snapshot(env, "grasp", obj_pos)
 
     def _update_contact_feedback(self, env) -> None:
         """Expose real hand-object contacts in both the preview and the terminal."""
@@ -5295,6 +5311,34 @@ class CameraPolicy:
             self._last_grasp_feedback_state = transition
             print("[camera] grasp feedback: %s object=%s contacts=%d force=%.1f N"
                   % (state, key, int(count), float(force)), flush=True)
+
+    def _capture_event_snapshot(self, env, event: str, target) -> None:
+        """Save an offscreen process image at a grasp/release transition."""
+        event_snapshot_dir = getattr(self, "event_snapshot_dir", None)
+        if event_snapshot_dir is None:
+            return
+        snapshots = getattr(self, "event_snapshots", None)
+        if snapshots is None:
+            self.event_snapshots = snapshots = []
+        task_name = str(getattr(env, "task_name", "task"))
+        robot = str(getattr(env, "robot_type", "robot"))
+        index = len(snapshots) + 1
+        path = event_snapshot_dir / (
+            f"{task_name}_{robot}_{self.side}_{event}_{index:02d}"
+            f"_f{int(self.frames):04d}.png")
+        try:
+            saved = snapshot(
+                env, path, target=target, yaw=55.0, pitch=-22.0,
+                distance=1.2, width=640, height=480)
+        except Exception as error:  # noqa: BLE001 - evidence must not stop task
+            snapshots.append({
+                "event": event, "frame": int(self.frames),
+                "error": f"{type(error).__name__}: {error}"})
+            return
+        snapshots.append({
+            "event": event, "frame": int(self.frames),
+            "path": str(path) if saved else None,
+            "saved": bool(saved)})
 
     def __call__(self, step: int):
         """``run_trial`` 每步调一次；每 ``substeps`` 步读一帧摄像头。"""
@@ -5421,6 +5465,7 @@ class CameraPolicy:
                     None if self.camera_view_path is None
                     else str(self.camera_view_path)),
                 "camera_view_saves": self._camera_view_save_count,
+                "event_snapshots": list(self.event_snapshots),
                 "hand_frames": dict(self.hand_frames),
                 "hand_valid_frames": self.hand_valid_frames,
                 "hand_invalid_frames": self.hand_invalid_frames,
@@ -6267,6 +6312,8 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
     from teleoperation.simulation.environment import SimulationEnv
 
     options = dict(policy_options or {})
+    if policy == "camera" and snapshot_dir:
+        options["event_snapshot_dir"] = snapshot_dir
     camera_path = camera_view_path_for(robot)
     arm = measure_arm(robot) if scene else {}
     report = {"meta": {"robot": robot, "task": task_name, "trials": int(trials),
