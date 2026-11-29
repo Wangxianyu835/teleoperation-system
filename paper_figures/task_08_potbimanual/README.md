@@ -2,7 +2,7 @@
 
 - 机械臂/手别：`both`
 - 抓取策略：`generic_contact`
-- 正式结果：`success`
+- 正式结果：`failed`
 - 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\vision_08_potbimanual.json`
 - 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\telemetry_08_potbimanual.jsonl`
 
