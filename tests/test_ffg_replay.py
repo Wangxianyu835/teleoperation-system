@@ -153,3 +153,39 @@ class FFGReplayTests(unittest.TestCase):
                 self.assertTrue(mask.any())
                 np.testing.assert_array_equal(both[name], mask)
         self.assertAlmostEqual(both_distance, standalone_distance, places=6)
+
+    @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
+    def test_dual_hand_camera_exposes_left_index_segments(self):
+        group = SimulationGroup()
+        try:
+            spec = load_robot_control_spec(ROBOT_ID, resource_overrides={"parts": "hands"})
+            backend = RobotPartSceneBuilder().build(spec, group=group, solve_arms=False)
+            poses = L21ScenePoses(backend)
+            right = spec.parts["right_hand"]
+            curled = [1.25 if name in ("index_mcp_pitch", "index_pip") else position
+                      for name, position in zip(right.joint_names, right.reference)]
+            poses.place_positions({"right_hand": curled})
+            scene = group.scene
+            bullet, client = scene.p, scene.cid
+            left = backend.part_bodies["left_hand"]
+            projection = bullet.computeProjectionMatrixFOV(55, 400 / 380, 0.01, 30)
+
+            def left_index_pixels(yaw):
+                view = bullet.computeViewMatrixFromYawPitchRoll(scene.camera_target, scene.camera_distance,
+                                                               yaw, -20, 0, 2)
+                image = bullet.getCameraImage(
+                    400, 380, view, projection, renderer=bullet.ER_TINY_RENDERER,
+                    flags=bullet.ER_SEGMENTATION_MASK_OBJECT_AND_LINKINDEX, physicsClientId=client,
+                )
+                mask = np.asarray(image[4])
+                return np.array([
+                    np.count_nonzero(mask == (left + ((backend.names[left][name] + 1) << 24)))
+                    for name in ("index_mcp_roll", "index_mcp_pitch", "index_pip")
+                ])
+
+            previous = left_index_pixels(45)
+            current = left_index_pixels(scene.camera_yaw)
+            self.assertGreater(current[0], 0, "Index metacarpal should remain visible")
+            self.assertTrue(np.all(current[1:] > previous[1:]), (previous, current))
+        finally:
+            group.close()

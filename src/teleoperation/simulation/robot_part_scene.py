@@ -59,6 +59,7 @@ class RobotPartWorld:
         self.steps_per_frame=8; self.closed=False
         self.borrowed_resources=[]
         self.camera_target=[0.,0.,.5]; self.camera_distance=1.
+        self.camera_yaw = 45
         p.setGravity(0,0,-9.81,physicsClientId=self.cid)
         p.setTimeStep(1/240,physicsClientId=self.cid)
         from .urdf_loader import create_ground
@@ -138,11 +139,15 @@ class RobotPartWorld:
             self.camera_target=((low+high)/2).tolist()
             self.camera_distance=max(.18,float(np.linalg.norm(high-low))*1.3)
         if self.gui:
-            self.p.resetDebugVisualizerCamera(self.camera_distance,45,-20,self.camera_target,physicsClientId=self.cid)
+            self.p.resetDebugVisualizerCamera(
+                self.camera_distance, self.camera_yaw, -20, self.camera_target, physicsClientId=self.cid,
+            )
 
     def render(self,width=320,height=320):
         self.frame_scene()
-        view=self.p.computeViewMatrixFromYawPitchRoll(self.camera_target,self.camera_distance,45,-20,0,2)
+        view = self.p.computeViewMatrixFromYawPitchRoll(
+            self.camera_target, self.camera_distance, self.camera_yaw, -20, 0, 2,
+        )
         projection=self.p.computeProjectionMatrixFOV(55,width/height,.01,30.)
         image=self.p.getCameraImage(width,height,view,projection,renderer=self.p.ER_TINY_RENDERER,physicsClientId=self.cid)
         return np.asarray(image[2],dtype=np.uint8).reshape(height,width,4)
@@ -249,5 +254,8 @@ class RobotPartSceneBuilder:
                 for i in range(p.getNumJoints(body,physicsClientId=scene.cid))}
             scene.visible_indices[body]={item[1] for item in p.getVisualShapeData(body,physicsClientId=scene.cid)}
         record['body']=main if main is not None else next(iter(part_bodies.values()))
+        if not has_arms and len(spec.hand_specs) == 2:
+            # View the index side of the left hand while keeping both hands in frame.
+            scene.camera_yaw = 240
         scene.robots.append(record); scene.frame_scene()
         return Tron2AL21Backend(spec,scene,group,record,part_bodies,names,calibration)
