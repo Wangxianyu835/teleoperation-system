@@ -443,6 +443,26 @@ H5 时间戳播放左手姿态。可用 `--speed 0.5` 慢放，用鼠标旋转�
 静态仿真关节是否收到正确的目标角。用同次标定和逐指动作核对实际通道方向与截断情况。
 通道选择、上游方法和离线对比见 [FFG 到 L21 映射调研](docs/ffg-l21-mapping.md)。
 
+### 3.5 FFG 原装手仿真验收
+
+在仓库根目录使用含 PyBullet 和 h5py 的 `teleoperation` 环境。以下命令按原始 H5
+时间戳，在同一个 PyBullet 场景回放 H1-2、GR1-T2 和 G1 的原装手。
+
+```powershell
+$env:PYTHONPATH = "$PWD/src;$PWD/gloves/src"
+$ffgH5 = "gloves/outputs/sessions/ffg_left_20261126_165229.h5"
+python -B -m teleoperation.applications.ffg_native_replay $ffgH5 --report outputs/ffg_native_acceptance.json
+python -B -m teleoperation.applications.ffg_native_replay $ffgH5 --preview
+```
+
+将 `$ffgH5` 指向自己的录制即可复验。默认读取 H5 内嵌标定，可用
+`--left-calibration` 或 `--right-calibration` 指定对应手套的 JSON。预览按 `Q` 退出，
+`--speed 0.5` 可慢放。退出码 0 表示完成回放，三台机器人的已录制侧均有有效命令和实测运动，
+未录制侧的目标保持参考位。JSON 按机器人和侧别报告绑定、帧数、关节行程和最大回读误差。
+
+各手的开合端点见 [映射配置目录](gloves/configs/)。H1-2 和 GR1-T2 的从动关节按各自
+URDF 联动。G1 的食指和中指分别控制两节。端点是仿真初值，拇指旋转的方向和幅度需用隔离动作确认。
+
 ## 4. 扩展：身体采集、双臂和任务仿真
 
 ### 4.1 同步采集手部与肩、肘、腕

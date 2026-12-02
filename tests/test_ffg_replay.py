@@ -13,8 +13,11 @@ from ffg_capture.api import FFGSample
 from ffg_capture.frames import CHANNEL_NAMES, LEGACY_CHANNEL_NAMES, canonical_channel_names
 from ffg_capture.recorder import CaptureRecorder
 from ffg_capture.replay import load_ffg_session
-from teleoperation.applications.ffg_replay import L21ScenePoses, ROBOT_ID, replay, timed_samples
+from teleoperation.applications.ffg_native_replay import TARGETS, replay as replay_native
+from teleoperation.applications.ffg_replay import L21ScenePoses, ROBOT_ID, make_mapper, replay, timed_samples
+from teleoperation.retargeting.hand.ffg_mapping import FFGCalibration
 from teleoperation.robots.control_spec import load_robot_control_spec
+from teleoperation.robots.hand_spec import load_hand_spec
 from teleoperation.simulation.robot_backends import SimulationGroup
 from teleoperation.simulation.robot_part_scene import RobotPartSceneBuilder
 
@@ -40,6 +43,50 @@ def device(side):
 
 
 class FFGReplayTests(unittest.TestCase):
+    def test_native_profiles_map_the_same_fraction_to_model_and_side_specific_joints(self):
+        expected_index = {
+            "h1_2": ("{prefix}index_proximal_joint", 0.625, 0.625),
+            "gr1_t2": ("{prefix}index_proximal_joint", -0.625, -0.625),
+            "g1": ("{prefix}index_0_joint", -0.625, 0.625),
+        }
+        for side, native_prefix in (("left", "L_"), ("right", "R_")):
+            normalizer = FFGCalibration(side, calibration(side))
+            midpoint = sample(side, 1, 0, 0.5)
+            fractions = normalizer.normalize(midpoint)
+            for model, (template, left, right) in expected_index.items():
+                with self.subTest(model=model, side=side):
+                    spec = load_hand_spec(model, side)
+                    mapper = make_mapper(spec, normalizer)
+                    result, _ = mapper.map_normalized(midpoint, fractions)
+                    prefix = f"{side}_hand_" if model == "g1" else native_prefix
+                    name = template.format(prefix=prefix)
+                    self.assertEqual(result.key, (model, side))
+                    self.assertEqual(result.spec_hash, spec.spec_hash)
+                    self.assertEqual(set(mapper.joints), set(spec.independent_joint_names))
+                    self.assertAlmostEqual(result.named_positions()[name], left if side == "left" else right)
+
+    @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
+    def test_native_scene_drives_three_left_hands_and_holds_missing_samples(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "left.h5"
+            with CaptureRecorder(path, stream_id="ffg_left", device_info=device("left"),
+                                 calibration=calibration("left")) as writer:
+                writer.append(sample("left", 100_000_000, 1, 0.4))
+                writer.append(sample("left", 200_000_000, 2, 0.8))
+                writer.append(sample("left", 300_000_000, 3, 0.9, valid=False))
+            report = replay_native(path)
+            self.assertTrue(report["passed"], report["failures"])
+            self.assertEqual(report["frames"], 3)
+            self.assertEqual(report["recorded_sides"]["left"]["invalid"], 1)
+            self.assertEqual(tuple(report["robots"]), TARGETS)
+            for model, parts in report["robots"].items():
+                with self.subTest(model=model):
+                    self.assertEqual(parts["left"]["tracking"], 2)
+                    self.assertEqual(parts["left"]["holding"], 1)
+                    self.assertGreater(parts["left"]["max_measured_excursion_rad"], 0.001)
+                    self.assertEqual(parts["right"]["initialized"], 3)
+                    self.assertEqual(parts["right"]["max_command_excursion_rad"], 0.0)
+
     def test_legacy_names_require_full_order(self):
         layout = "ffg_raw21_5_4_4_4_4_v1"
         self.assertEqual(canonical_channel_names(LEGACY_CHANNEL_NAMES, layout), CHANNEL_NAMES)

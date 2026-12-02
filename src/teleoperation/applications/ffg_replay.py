@@ -30,7 +30,7 @@ def make_mapper(spec, calibration, profile=None):
     if calibration is None:
         raise ValueError(f"No calibration for {spec.side} FFG")
     return FFGJointMapper(
-        spec, calibration, profile or MAP_DIR / f"ffg_l21_{spec.side}_mapping.example.json",
+        spec, calibration, profile or MAP_DIR / f"ffg_{spec.hand_model}_{spec.side}_mapping.example.json",
     )
 
 
