@@ -2071,17 +2071,17 @@ class TaskScene:
         side = "right" if side == "both" else side
         prefix = "R_" if side == "right" else "L_"
         wanted = {
-            prefix + "hand_base_link",
-            prefix + "thumb_distal",
-            prefix + "index_intermediate",
-            prefix + "middle_intermediate",
+            (prefix + "hand_base_link").lower(),
+            (prefix + "thumb_distal").lower(),
+            (prefix + "index_intermediate").lower(),
+            (prefix + "middle_intermediate").lower(),
         }
         positions = {}
         orientations = {}
         for index in range(p.getNumJoints(self.robot_id, physicsClientId=self.client)):
             info = p.getJointInfo(self.robot_id, index,
                                   physicsClientId=self.client)
-            link_name = info[12].decode("utf-8", errors="ignore")
+            link_name = info[12].decode("utf-8", errors="ignore").lower()
             link = int(index)
             if link < 0 or link_name not in wanted:
                 continue
@@ -2092,11 +2092,11 @@ class TaskScene:
             orientations[link_name] = np.asarray(state[5], dtype=np.float64)
         if len(positions) != len(wanted):
             return {}
-        palm = positions[prefix + "hand_base_link"]
+        palm = positions[(prefix + "hand_base_link").lower()]
         fingertip_center = (
-            positions[prefix + "thumb_distal"]
-            + positions[prefix + "index_intermediate"]
-            + positions[prefix + "middle_intermediate"]) / 3.0
+            positions[(prefix + "thumb_distal").lower()]
+            + positions[(prefix + "index_intermediate").lower()]
+            + positions[(prefix + "middle_intermediate").lower()]) / 3.0
         target = np.array([
             palm[0] + 0.90 * (fingertip_center[0] - palm[0]),
             0.5 * (palm[1] + fingertip_center[1]),
@@ -4462,7 +4462,8 @@ class CameraPolicy:
             hand_frame, orientation)
         arm_state_before = {
             int(index): float(p.getJointState(
-                env.robot_id, int(index), physicsClientId=env.client)[0])
+                self.env.robot_id, int(index),
+                physicsClientId=self.env.client)[0])
             for index, _name in self.adapter.arm[self.side]}
         arm_action_before = {
             name: float(self.action[self.names[name]])
@@ -4485,7 +4486,8 @@ class CameraPolicy:
             self.solution_rejected_frames += 1
             for index, value in arm_state_before.items():
                 p.resetJointState(
-                    env.robot_id, index, value, physicsClientId=env.client)
+                    self.env.robot_id, index, value,
+                    physicsClientId=self.env.client)
             if actual_before is not None:
                 self.last_commanded_target = np.asarray(
                     self.adapter.to_base(actual_before),

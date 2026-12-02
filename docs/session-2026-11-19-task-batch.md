@@ -5127,3 +5127,78 @@ kept 12 expected 12 missing [] extra []
 
 尚未做摄像头现场重测，因此本次只证明代码路径和回归测试通过，不能据此声明
 GR1-T2 Task 05 已成功。
+
+### 2026-12-02 GR1-T2 Task 05 首帧退出与地面球
+
+修改前检查点：
+`checkpoint-20261202-2122-before-task05-startup-fix`，
+提交 `43616bb`。
+
+用户现场日志
+`C:\Users\王宪雨\.codex\attachments\1cccc5a0-9310-4e9f-be0c-3406a6624583\已粘贴的文本.txt`
+显示两个独立根因：
+
+1. 上一版新增的 IK 残差护栏在 `_read_frame()` 中引用了不存在的 `env`，
+   摄像头第一帧触发
+   `NameError: name 'env' is not defined`，GUI 随即关闭。
+2. Task 05 的 `_place_balltrashcan_camera()` 用大写 `R_hand_base_link`
+   查找 GR1-T2 的 link，但 PyBullet 实际返回小写 `r_hand_base_link`。
+   函数在未找到 4 个目标 link 时静默返回，导致球停留在初始地面
+   `z=0.03 m`，而垃圾桶在桌面 `z=1.091 m`。机器人启动后的正常姿态调整
+   会碰走地面的球。
+
+修改：
+
+- IK 残差护栏改用 `self.env`。
+- Task 05 预抓取摆球改为大小写无关的 link 匹配；H1-2 和 GR1-T2
+  都使用同一逻辑。
+- 新增 GR1-T2 SceneLayer 测试，要求
+  `camera_balltrashcan_setup` 存在、球位于桌面预抓取点。
+
+失败试次没有正式报告，只生成 1 帧遥测和开始图，已分别归档到：
+
+```text
+outputs\paper_eval\camera30_20261128_gr1_t2\legacy\
+  telemetry_05_balltrashcan_right.invalid_startup_crash_20261202_211725.jsonl
+paper_figures\gr1_t2\task_05_balltrashcan\legacy\
+  balltrashcan_gr1_t2_right_start.invalid_startup_crash_20261202_211725.png
+```
+
+验证：
+
+```text
+E:\python3.11.7\python.exe -m py_compile devtools\task_eval.py tests\test_task_audit.py
+exit=0
+
+定向 Task 05 / GR1 测试: Ran 3 tests / OK
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+Ran 130 tests / OK
+```
+
+GR1-T2 场景测试实际输出：
+
+```text
+[scene] camera balltrashcan: ball pre-grasp [0.431, -0.182, 1.006];
+trashcan fixed
+```
+
+无摄像头 `_read_frame()` 回放测试已纳入
+`CameraHandPolicyTests.test_camera_frame_read_uses_the_policy_environment`：
+35 帧全部执行完成，不再出现 `NameError`。
+
+启动保持 240 个物理步：
+
+```text
+ball_start=[0.4182, -0.1833, 1.0459]
+ball_end  =[0.4182, -0.1833, 1.0459]
+drift_mm = 0.0
+table_top_m = 1.0159
+on_table = True
+```
+
+项目混合运行环境的全套测试当前仍受依赖 ABI 问题影响：`teleop-pin`
+中的 `nlopt` 按 NumPy 1.x 编译，而当前 NumPy 为 2.4.6；同时该环境缺
+`h5py`。因此全套不能作为本次干净通过证据。与本次改动直接相关的
+`tests.test_task_audit` 为 `130/130 OK`。
+
+尚未重新启动摄像头现场测试，因此不能据此声明任务完成。

@@ -22,6 +22,7 @@
 import importlib.util
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -1716,6 +1717,46 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.arm_solution_acceptable(
             EVAL.ARM_SOLUTION_REJECT_MM + 0.01))
 
+    def test_camera_frame_read_uses_the_policy_environment(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        frames = 35
+        shoulder = np.array([-0.17, -0.35, 0.0])
+        elbow = shoulder + [0.0, 0.30, 0.0]
+        wrist = elbow + [0.0, 0.30, 0.0]
+        right_arm = np.stack(
+            [np.stack((shoulder, elbow, wrist))] * frames)
+        empty_hands = np.full((frames, 21, 3), np.nan)
+        payload = {
+            "timestamps": np.arange(frames) / 30.0,
+            "left_hand": empty_hands,
+            "right_hand": empty_hands,
+            "world_left_hand": empty_hands,
+            "world_right_hand": empty_hands,
+            "left_arm": np.full((frames, 3, 3), np.nan),
+            "right_arm": right_arm,
+        }
+        env = SimulationEnv(
+            robot_type="gr1_t2", task_name="balltrashcan", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        policy = None
+        try:
+            env.reset(randomize=False)
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "frames.npz"
+                np.savez_compressed(path, **payload)
+                policy = EVAL.CameraPolicy(
+                    env, side="right", input_npz=str(path),
+                    hand_enabled=False, preview=False, grasp_assist=True)
+                for _ in range(frames):
+                    policy._read_frame()
+            self.assertEqual(frames, policy.frames)
+            self.assertTrue(policy.last_info["valid"])
+        finally:
+            if policy is not None:
+                policy.close()
+            env.close()
+
     def test_gr1_ball_task_keeps_every_hand_link_colliding(self):
         for name in (
                 "r_hand_base_link",
@@ -2792,6 +2833,49 @@ class SceneLayerTests(unittest.TestCase):
                     env.client, env.task.objects["ball"])[0][2]),
                 float(can_position[2]) + 0.08)
         finally:
+            env.close()
+
+    def test_camera_balltrashcan_places_the_ball_for_gr1(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="gr1_t2", task_name="balltrashcan", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        policy = None
+        try:
+            env.reset(randomize=False)
+            arm = EVAL.measure_arm("gr1_t2")
+            scene = EVAL.TaskScene(
+                env.client, env.task, robot="gr1_t2",
+                shoulder=arm["shoulder_m"], reach=arm["reach_m"],
+                name="balltrashcan", robot_id=env.robot_id)
+            report = scene.prepare(
+                120, ik_workspace=True, side="right", hold_robot=True,
+                camera_balltrashcan_setup=True)
+            setup = report["camera_balltrashcan_setup"]
+            ball = EVAL.body_pose(env.client, env.task.objects["ball"])[0]
+            np.testing.assert_allclose(
+                ball, setup["target_center_m"], atol=0.01)
+            self.assertGreater(
+                float(ball[2]), float(report["bench_top_m"]) + 0.02)
+
+            EVAL.disable_robot_table_collision(
+                env, extra_bodies=scene.extra_bodies)
+            EVAL.reinforce_hand_object_contacts(env, side="right")
+            policy = EVAL.CameraPolicy(
+                env, side="right", source=object(), hand_enabled=False,
+                preview=False, grasp_assist=True)
+            for _ in range(240):
+                policy.apply_action(env)
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            after_hold = EVAL.body_pose(
+                env.client, env.task.objects["ball"])[0]
+            self.assertLess(
+                float(np.linalg.norm(after_hold - ball)), 0.01,
+                "startup hold must not knock the ball off the table")
+        finally:
+            if policy is not None:
+                policy.close()
             env.close()
 
     def test_camera_pottomato_fixes_pot_at_balltrashcan_position(self):
