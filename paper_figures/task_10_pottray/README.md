@@ -2,17 +2,17 @@
 
 - 机械臂/手别：`both`
 - 抓取策略：`generic_contact`
-- 正式结果：`pending`
-- 报告：`尚未生成`
-- 遥测：`尚未生成`
+- 正式结果：`success`
+- 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\vision_10_pottray.json`
+- 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\telemetry_10_pottray.jsonl`
 
 
 ## 图片分类
 
-- `process/start/`：任务初始布置，0 张；
-- `process/grasp/`：真实接触建立抓取约束，0 张；
-- `process/release/`：明确张手并释放物体，0 张；
-- `final/`：trial 结束状态，0 张；
+- `process/start/`：任务初始布置，1 张；
+- `process/grasp/`：真实接触建立抓取约束，3 张；
+- `process/release/`：明确张手并释放物体，3 张；
+- `final/`：trial 结束状态，1 张；
 - `legacy/`：不能作为本次正式证据的旧测试图，0 张。
 
 ## 论文图注模板

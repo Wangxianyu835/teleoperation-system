@@ -20,7 +20,7 @@ paper_figures/
 
 图片是过程证据，不替代正式判据。成功与否只以对应 JSON 报告为准。
 
-更新时间：2026-11-29 16:19:07
+更新时间：2026-12-02 20:42:55
 
 | # | 任务 | 手别 | 策略 | 状态 | start | grasp | release | final | legacy |
 |--:|---|---|---|---|--:|--:|--:|--:|--:|
@@ -28,13 +28,13 @@ paper_figures/
 | 02 | [pickcube](task_02_pickcube/README.md) | right | `cube_two_finger` | success | 0 | 0 | 0 | 1 | 0 |
 | 03 | [pickplacecube](task_03_pickplacecube/README.md) | right | `cube_two_finger` | success | 0 | 0 | 0 | 1 | 0 |
 | 04 | [uprearcup](task_04_uprearcup/README.md) | right | `generic_contact` | failed | 0 | 0 | 0 | 1 | 0 |
-| 05 | [balltrashcan](task_05_balltrashcan/README.md) | right | `ball_three_finger` | success | 0 | 0 | 0 | 1 | 0 |
+| 05 | [balltrashcan](task_05_balltrashcan/README.md) | right | `ball_three_finger` | failed | 1 | 0 | 0 | 1 | 0 |
 | 06 | [ballmug](task_06_ballmug/README.md) | right | `ball_three_finger` | success | 1 | 1 | 1 | 1 | 3 |
 | 07 | [ballbimanual](task_07_ballbimanual/README.md) | both | `ball_three_finger` | success | 1 | 2 | 1 | 1 | 1 |
 | 08 | [potbimanual](task_08_potbimanual/README.md) | both | `generic_contact` | failed | 0 | 0 | 0 | 0 | 37 |
-| 09 | [pottomato](task_09_pottomato/README.md) | right | `generic_contact` | failed | 0 | 0 | 0 | 0 | 8 |
-| 10 | [pottray](task_10_pottray/README.md) | both | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 |
-| 11 | [stackboxes](task_11_stackboxes/README.md) | right | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 |
+| 09 | [pottomato](task_09_pottomato/README.md) | right | `generic_contact` | failed | 1 | 5 | 5 | 0 | 8 |
+| 10 | [pottray](task_10_pottray/README.md) | both | `generic_contact` | success | 1 | 3 | 3 | 1 | 0 |
+| 11 | [stackboxes](task_11_stackboxes/README.md) | right | `generic_contact` | failed | 1 | 0 | 0 | 0 | 0 |
 | 12 | [panhearth](task_12_panhearth/README.md) | right | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 |
 | 13 | [tidyuptable](task_13_tidyuptable/README.md) | right | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 |
 | 14 | [pottomatoout](task_14_pottomatoout/README.md) | right | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 |

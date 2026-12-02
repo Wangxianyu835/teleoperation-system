@@ -3,16 +3,15 @@
 - 机械臂/手别：`right`
 - 抓取策略：`generic_contact`
 - 正式结果：`failed`
-- 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\vision_09_pottomato.invalid_startup_hold_20261129_1619.json`
-- 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\telemetry_09_pottomato_right.invalid_startup_hold_20261129_1619.jsonl`
-- 当前错误：`最新试次在 startup hold 阶段中断，手部有效帧为 0，尚无可用抓取结果。`
-
+- 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\vision_09_pottomato.json`
+- 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128\telemetry_09_pottomato.jsonl`
+- 错误：`RuntimeError: Task did not produce a complete report (exit=1)`
 
 ## 图片分类
 
-- `process/start/`：任务初始布置，0 张；
-- `process/grasp/`：真实接触建立抓取约束，0 张；
-- `process/release/`：明确张手并释放物体，0 张；
+- `process/start/`：任务初始布置，1 张；
+- `process/grasp/`：真实接触建立抓取约束，5 张；
+- `process/release/`：明确张手并释放物体，5 张；
 - `final/`：trial 结束状态，0 张；
 - `legacy/`：不能作为本次正式证据的旧测试图，8 张。
 
