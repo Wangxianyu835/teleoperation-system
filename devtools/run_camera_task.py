@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import subprocess
@@ -48,6 +49,54 @@ def _entry(number: int) -> dict:
 def _marker(entry: dict, state_dir: Path) -> Path:
     return Path(state_dir) / (
         f"task_{int(entry['id']):02d}_{entry['task']}.done")
+
+
+def _lock_pid(lock_path: Path):
+    try:
+        for part in Path(lock_path).read_text(encoding="utf-8").split():
+            if part.startswith("pid="):
+                return int(part[4:])
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _pid_running(pid) -> bool:
+    if not pid:
+        return False
+    if os.name == "nt":
+        process = ctypes.windll.kernel32.OpenProcess(
+            0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not process:
+            return False
+        try:
+            exit_code = ctypes.c_ulong()
+            if not ctypes.windll.kernel32.GetExitCodeProcess(
+                    process, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == 259  # STILL_ACTIVE
+        finally:
+            ctypes.windll.kernel32.CloseHandle(process)
+    try:
+        os.kill(int(pid), 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _open_run_lock(lock_path: Path):
+    """Open the runner lock, archiving a lock whose owner process has exited."""
+    lock_path = Path(lock_path)
+    if lock_path.exists() and not _pid_running(_lock_pid(lock_path)):
+        stale = lock_path.with_name(
+            f"{lock_path.name}.stale-{datetime.now():%Y%m%d-%H%M%S}")
+        try:
+            lock_path.replace(stale)
+        except FileNotFoundError:
+            pass
+    return lock_path.open("x", encoding="utf-8")
 
 
 def _worker_python() -> str:
@@ -137,7 +186,7 @@ def _run(number: int, force: bool = False, robot: str = DEFAULT_ROBOT) -> int:
     ]
 
     lock_path = state_dir / "camera30.lock"
-    lock = lock_path.open("x", encoding="utf-8")
+    lock = _open_run_lock(lock_path)
     try:
         lock.write(f"pid={os.getpid()} task={entry['id']}\n")
         lock.flush()

@@ -5202,3 +5202,40 @@ on_table = True
 `tests.test_task_audit` 为 `130/130 OK`。
 
 尚未重新启动摄像头现场测试，因此不能据此声明任务完成。
+
+### 2026-12-02 GR1-T2 Task 02 遗留运行锁
+
+Task 02 启动时报：
+
+```text
+[Errno 17] File exists:
+...camera30_20261128_gr1_t2\_state\camera30.lock
+```
+
+锁内容为 `pid=13632 task=2`。检查确认 PID `13632` 已退出，Task 02
+报告已正常生成且 `success=true`、完成时间 `13.008 s`，
+`task_02_pickcube.done` 也已存在，因此不是并发运行，而是进程退出前未清锁。
+
+修改：
+
+- 启动前解析锁文件 PID；Windows 使用
+  `OpenProcess + GetExitCodeProcess` 判断进程是否仍存活。
+- 锁主已退出时，将旧锁改名为
+  `camera30.lock.stale-YYYYMMDD-HHMMSS`，再创建新锁。
+- 锁主仍存活时仍抛出 `FileExistsError`，保持单任务顺序执行。
+
+本次遗留锁已归档为
+`outputs\paper_eval\camera30_20261128_gr1_t2\_state\camera30.lock.stale-20261202-2142`，
+当前 `camera30.lock` 已清除。
+
+验证：
+
+```text
+RunnerLockTests: Ran 3 tests / OK
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+Ran 133 tests / OK
+```
+
+Task 02 正式报告为 `success=true`、完成时间 `13.008 s`，且
+`task_02_pickcube.done` 存在；其图库状态已按正式证据从 `running`
+回填为 `success`。

@@ -21,6 +21,7 @@
 
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -33,6 +34,8 @@ import numpy as np
 AUDIT_PATH = Path(__file__).resolve().parents[1] / "devtools" / "audit_tasks.py"
 EVAL_PATH = Path(__file__).resolve().parents[1] / "devtools" / "task_eval.py"
 FIGURES_PATH = Path(__file__).resolve().parents[1] / "devtools" / "paper_figures.py"
+RUNNER_PATH = (Path(__file__).resolve().parents[1]
+               / "devtools" / "run_camera_task.py")
 
 #: op 名 -> 这条 op 应有的字段数（见 ORACLE 表上面的注释）
 OP_ARITY = {"copy_pose": 3, "align": 3, "above": 4, "set_pos": 3,
@@ -63,9 +66,47 @@ def load_figures():
     return module
 
 
+def load_runner():
+    spec = importlib.util.spec_from_file_location(
+        "run_camera_task_under_test", RUNNER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 AUDIT = load_audit()
 EVAL = load_eval()
 FIGURES = load_figures()
+RUNNER = load_runner()
+
+
+class RunnerLockTests(unittest.TestCase):
+    def test_pid_liveness_distinguishes_current_and_missing_processes(self):
+        self.assertTrue(RUNNER._pid_running(os.getpid()))
+        self.assertFalse(RUNNER._pid_running(2_000_000_000))
+
+    def test_stale_run_lock_is_archived_before_a_new_task_starts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock_path = Path(folder) / "camera30.lock"
+            lock_path.write_text(
+                "pid=2000000000 task=2\n", encoding="utf-8")
+            lock = RUNNER._open_run_lock(lock_path)
+            try:
+                self.assertTrue(lock_path.exists())
+                stale = list(Path(folder).glob("camera30.lock.stale-*"))
+                self.assertEqual(1, len(stale))
+                self.assertIn("pid=2000000000", stale[0].read_text(
+                    encoding="utf-8"))
+            finally:
+                lock.close()
+
+    def test_live_run_lock_still_blocks_a_second_runner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock_path = Path(folder) / "camera30.lock"
+            lock_path.write_text(
+                f"pid={os.getpid()} task=2\n", encoding="utf-8")
+            with self.assertRaises(FileExistsError):
+                RUNNER._open_run_lock(lock_path)
 
 
 class PolicyOptionTests(unittest.TestCase):
