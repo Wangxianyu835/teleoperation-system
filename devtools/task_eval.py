@@ -85,6 +85,7 @@ TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
 ARM_TRACKING_RECOVERY_FRAMES = 8
 ARM_TRACKING_RECOVERY_STEP_M = 0.01
+ARM_SOLUTION_REJECT_MM = 100.0
 BALL_COLLISION_PADDING_M = 0.003
 BALL_TABLE_EDGE_MARGIN_M = 0.12
 POTTOMATO_POT_CAMERA_XY_M = (0.5013, 0.1891)
@@ -555,6 +556,16 @@ def ball_tip_collision_link(link_name) -> bool:
         (primary or thumb)
         and ("distal" in lower or "intermediate" in lower)
         and "proximal" not in lower)
+
+
+def ball_hand_collision_link(robot_type, link_name) -> bool:
+    """Keep every GR1-T2 hand link physical; other hands use fingertip-only contact."""
+    return str(robot_type) == "gr1_t2" or ball_tip_collision_link(link_name)
+
+
+def arm_solution_acceptable(residual_mm) -> bool:
+    """Reject an IK solution that cannot reach the requested wrist position."""
+    return float(residual_mm) <= ARM_SOLUTION_REJECT_MM
 
 
 def cube_two_finger_tip_link(link_name) -> bool:
@@ -3043,6 +3054,7 @@ class CameraPolicy:
         self.last_commanded_target = None
         self.target_slew_limited = 0
         self._tracking_recovery_frames = 0
+        self.solution_rejected_frames = 0
         self.table_guard_count = 0
         self.last_table_guard = {}
         self._window = "task_eval camera (q/Esc quits)"
@@ -3326,7 +3338,8 @@ class CameraPolicy:
                         continue
                     enabled = (cube_two_finger_tip_link(name)
                                if proxy_key == "cube"
-                               else ball_tip_collision_link(name))
+                               else ball_hand_collision_link(
+                                   env.robot_type, name))
                     if enabled:
                         self.ball_tip_collision_indices.add(int(index))
                     else:
@@ -3335,12 +3348,16 @@ class CameraPolicy:
                             physicsClientId=env.client)
                         disabled += 1
                 if self.grasp_link is not None:
-                    p.setCollisionFilterPair(
-                        env.robot_id, proxy_object, int(self.grasp_link), -1, 0,
-                        physicsClientId=env.client)
-                    disabled += 1
+                    if proxy_key == "ball" and env.robot_type == "gr1_t2":
+                        self.ball_tip_collision_indices.add(
+                            int(self.grasp_link))
+                    else:
+                        p.setCollisionFilterPair(
+                            env.robot_id, proxy_object, int(self.grasp_link),
+                            -1, 0, physicsClientId=env.client)
+                        disabled += 1
                 print(
-                    "[contact] %s %s collisions: %d finger pads kept, "
+                    "[contact] %s %s collisions: %d hand links kept, "
                     "%d palm/proximal/side-finger links disabled"
                     % (proxy_key,
                        "two-finger" if proxy_key == "cube" else "three-finger",
@@ -4443,6 +4460,14 @@ class CameraPolicy:
         # branch chatter.
         solve_orientation = camera_first_pass_orientation(
             hand_frame, orientation)
+        arm_state_before = {
+            int(index): float(p.getJointState(
+                env.robot_id, int(index), physicsClientId=env.client)[0])
+            for index, _name in self.adapter.arm[self.side]}
+        arm_action_before = {
+            name: float(self.action[self.names[name]])
+            for _index, name in self.adapter.arm[self.side]
+            if name in self.names}
         values = self.adapter.solve(
             self.side, wanted, source="base", elbow=elbow,
             orientation=solve_orientation, orientation_frame=orientation_frame,
@@ -4455,6 +4480,18 @@ class CameraPolicy:
                 self.adapter.last_hand_frame_base[self.side] = np.asarray(
                     hand_frame, dtype=np.float64).copy()
         solution_residual_mm = float(self.adapter.residual_mm(self.side))
+        solution_rejected = not arm_solution_acceptable(solution_residual_mm)
+        if solution_rejected:
+            self.solution_rejected_frames += 1
+            for index, value in arm_state_before.items():
+                p.resetJointState(
+                    env.robot_id, index, value, physicsClientId=env.client)
+            if actual_before is not None:
+                self.last_commanded_target = np.asarray(
+                    self.adapter.to_base(actual_before),
+                    dtype=np.float64).copy()
+            self._tracking_recovery_frames = ARM_TRACKING_RECOVERY_FRAMES
+            values = arm_action_before
         if actual_before is not None and self.last_arm_target_world is not None:
             self.last_arm_error_mm = round(1000.0 * float(np.linalg.norm(
                 actual_before - np.asarray(self.last_arm_target_world))), 2)
@@ -4504,6 +4541,9 @@ class CameraPolicy:
             "target_slew_limited": target_slew_limited,
             "target_slew_limited_frames": self.target_slew_limited,
             "tracking_recovery_frames": self._tracking_recovery_frames,
+            "solution_rejected": bool(solution_rejected),
+            "solution_rejected_frames": self.solution_rejected_frames,
+            "solution_residual_limit_mm": ARM_SOLUTION_REJECT_MM,
             "arm_solve_order": (
                 "position_then_orientation"
                 if hand_frame is not None else "combined"),
@@ -6053,6 +6093,7 @@ class CameraPolicy:
                     self.delayed_physics_object is not None),
                 "delayed_physics_object": self.delayed_physics_object,
                 "target_slew_limited_frames": self.target_slew_limited,
+                "solution_rejected_frames": self.solution_rejected_frames,
                 "arm_solve_order": "position_then_orientation",
                 "last_arm_target_world": (None if self.last_arm_target_world is None else
                                           [round(float(v), 4)

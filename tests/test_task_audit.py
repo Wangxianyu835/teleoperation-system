@@ -1710,6 +1710,25 @@ class CameraHandPolicyTests(unittest.TestCase):
             commanded, (EVAL.ARM_TRACKING_RECOVERY_STEP_M, 0.0, 0.0))
         self.assertTrue(limited)
 
+    def test_unreachable_ik_is_rejected_before_commands(self):
+        self.assertTrue(EVAL.arm_solution_acceptable(
+            EVAL.ARM_SOLUTION_REJECT_MM - 0.01))
+        self.assertFalse(EVAL.arm_solution_acceptable(
+            EVAL.ARM_SOLUTION_REJECT_MM + 0.01))
+
+    def test_gr1_ball_task_keeps_every_hand_link_colliding(self):
+        for name in (
+                "r_hand_base_link",
+                "R_thumb_proximal_yaw_joint",
+                "R_index_proximal_joint",
+                "R_index_intermediate_joint",
+                "R_thumb_distal_joint"):
+            self.assertTrue(EVAL.ball_hand_collision_link("gr1_t2", name))
+        self.assertFalse(EVAL.ball_hand_collision_link(
+            "h1_2", "R_index_proximal_joint"))
+        self.assertTrue(EVAL.ball_hand_collision_link(
+            "h1_2", "R_index_intermediate_joint"))
+
     def test_startup_gate_requires_confirmed_motion_from_calibrated_target(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.startup_target_position = None

@@ -5073,3 +5073,57 @@ angularDamping=1.00
 
 随后固定任务物体和桌面也统一改为强侧摩擦 `2.0`，移除固定容器
 `lateralFriction=1.2` 的例外。完整测试仍为 `126/126 OK`。
+
+### 2026-12-02 GR1-T2 穿模与右臂不可达目标
+
+修改前检查点：
+`checkpoint-20261202-2115-before-gr1-collision-arm-residual`，
+提交 `749e0b3`。
+
+最新 GR1-T2 Task 05 遥测
+`outputs/paper_eval/camera30_20261128_gr1_t2/telemetry_05_balltrashcan_right.jsonl`
+共 `966` 帧。根因有两处，不是 Dex/手臂映射被改：
+
+1. 球任务碰撞过滤原本只适用于 H1-2 的轻量指腹策略，却同时套到了
+   GR1-T2。GR1-T2 右手的 11 个手关节中只保留 `thumb_distal` 和四根
+   `*_intermediate`，`r_hand_base_link`、拇指近端和四根手指近端都被关闭。
+   因此手掌和近端指节可以穿过球。43 个真实接触帧也确实只落在保留的
+   5 个 link 上。
+2. 最后四分之一 `724-966` 帧中，相机手臂输入 `238/242` 帧仍有效，
+   但腕目标与实际位置 p95 误差为 `236.7 mm`，IK
+   `solution_residual_mm` p95 为 `234.5 mm`。旧逻辑只处理“输入丢失”，
+   没有处理“输入有效但目标解不出来”。
+
+修改：
+
+- 球任务中，GR1-T2 的 12 个手部 link（11 个关节 link 加
+  `r_hand_base_link`）全部保留碰撞；H1-2 仍使用原指腹过滤。
+- IK 残差超过 `100 mm` 时拒绝该帧解，恢复求解前实测关节姿态，保留上一帧
+  手臂指令，并把命令基准拉回实测腕点；随后按现有 `10 mm/相机帧`
+  软恢复。遥测新增 `solution_rejected` 和 `solution_rejected_frames`。
+- 不修改 MediaPipe、Dex、腕部或手指映射。
+
+验证：
+
+```text
+E:\python3.11.7\python.exe -m py_compile devtools\task_eval.py tests\test_task_audit.py
+exit=0
+
+定向 CameraHandPolicyTests: Ran 4 tests / OK
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
+Ran 128 tests / OK
+
+$env:PYTHONPATH='F:\simulation_platform\src;F:\simulation_platform\devtools'
+E:\python3.11.7\python.exe -m unittest discover -s tests -q
+Ran 742 tests: 741 passed, 1 error, 15 skipped
+
+GR1-T2 Task 05 无摄像头初始化检查：
+kept 12 expected 12 missing [] extra []
+```
+
+全套唯一错误是原有
+`test_native_control_alignment.test_camera_both_sides_use_paper_solver_and_replay_accepted_commands`
+导入可选依赖 `pinocchio` 失败；当前 Python 环境未安装该包，与本次改动文件无关。
+
+尚未做摄像头现场重测，因此本次只证明代码路径和回归测试通过，不能据此声明
+GR1-T2 Task 05 已成功。
