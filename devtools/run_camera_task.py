@@ -21,8 +21,20 @@ from paper_figures import (
 ROOT = Path(__file__).resolve().parents[1]
 DEVTOOLS = ROOT / "devtools"
 MANIFEST_PATH = DEVTOOLS / "camera30_manifest.json"
-OUT_ROOT = ROOT / "outputs" / "paper_eval" / "camera30_20261128"
-STATE_DIR = OUT_ROOT / "_state"
+DEFAULT_ROBOT = "gr1_t2"
+
+
+def _output_root(robot: str) -> Path:
+    name = (
+        "camera30_20261128"
+        if robot == "h1_2"
+        else f"camera30_20261128_{robot}")
+    return ROOT / "outputs" / "paper_eval" / name
+
+
+def _figure_root(robot: str) -> Path:
+    root = ROOT / "paper_figures"
+    return root if robot == "h1_2" else root / robot
 
 
 def _entry(number: int) -> dict:
@@ -33,8 +45,9 @@ def _entry(number: int) -> dict:
     raise ValueError(f"Task {number} is missing from {MANIFEST_PATH}")
 
 
-def _marker(entry: dict) -> Path:
-    return STATE_DIR / f"task_{int(entry['id']):02d}_{entry['task']}.done"
+def _marker(entry: dict, state_dir: Path) -> Path:
+    return Path(state_dir) / (
+        f"task_{int(entry['id']):02d}_{entry['task']}.done")
 
 
 def _worker_python() -> str:
@@ -69,36 +82,40 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def _run(number: int, force: bool = False) -> int:
+def _run(number: int, force: bool = False, robot: str = DEFAULT_ROBOT) -> int:
     entry = _entry(number)
-    OUT_ROOT.mkdir(parents=True, exist_ok=True)
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    figure_paths = prepare_task(entry)
+    out_root = _output_root(robot)
+    state_dir = out_root / "_state"
+    figure_root = _figure_root(robot)
+    out_root.mkdir(parents=True, exist_ok=True)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    figure_paths = prepare_task(entry, figure_root)
 
     if not force:
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         for previous in manifest["tasks"]:
             if int(previous["id"]) >= int(entry["id"]):
                 continue
-            marker = _marker(previous)
+            marker = _marker(previous, state_dir)
             if not marker.exists():
                 raise RuntimeError(
                     f"Task {previous['id']} ({previous['task']}) must be "
                     f"completed first. Missing: {marker}"
                 )
 
-    report = OUT_ROOT / (
+    report = out_root / (
         f"vision_{int(entry['id']):02d}_{entry['task']}.json")
-    telemetry = OUT_ROOT / (
+    telemetry = out_root / (
         f"telemetry_{int(entry['id']):02d}_{entry['task']}.jsonl")
     write_task_note(
-        entry, "running", report=report, telemetry=telemetry)
-    update_index(load_manifest())
+        entry, "running", report=report, telemetry=telemetry,
+        figure_root=figure_root, robot=robot)
+    update_index(load_manifest(), figure_root=figure_root, robot=robot)
     command = [
         _worker_python(),
         str(DEVTOOLS / "task_eval.py"),
         "--task", entry["task"],
-        "--robot", "h1_2",
+        "--robot", robot,
         "--policy", "camera",
         "--side", entry["side"],
         "--trials", "1",
@@ -119,14 +136,15 @@ def _run(number: int, force: bool = False) -> int:
         "--json", str(report),
     ]
 
-    lock_path = STATE_DIR / "camera30.lock"
+    lock_path = state_dir / "camera30.lock"
     lock = lock_path.open("x", encoding="utf-8")
     try:
         lock.write(f"pid={os.getpid()} task={entry['id']}\n")
         lock.flush()
         print(
             f"=== TASK {int(entry['id']):02d}/30: {entry['task']} | "
-            f"side={entry['side']} | strategy={entry['strategy']} ===",
+            f"robot={robot} | side={entry['side']} | "
+            f"strategy={entry['strategy']} ===",
             flush=True,
         )
         print(f"report: {report}", flush=True)
@@ -142,23 +160,25 @@ def _run(number: int, force: bool = False) -> int:
             payload = json.loads(report.read_text(encoding="utf-8"))
             summary = payload["reports"][0]["summary"]
             status = "success" if summary["successes"] > 0 else "failed"
-            marker = _marker(entry)
+            marker = _marker(entry, state_dir)
             marker.write_text(
                 f"{datetime.now():%Y-%m-%d %H:%M:%S}\n"
-                f"status={status}\nreport={report}\n",
+                f"status={status}\nrobot={robot}\nreport={report}\n",
                 encoding="utf-8",
             )
             write_task_note(
-                entry, status, report=report, telemetry=telemetry)
-            update_index(load_manifest())
+                entry, status, report=report, telemetry=telemetry,
+                figure_root=figure_root, robot=robot)
+            update_index(load_manifest(), figure_root=figure_root, robot=robot)
             print(f"=== TASK {int(entry['id']):02d} COMPLETE: {status} ===",
                   flush=True)
             return 0
         except Exception as error:
             write_task_note(
                 entry, "failed", report=report, telemetry=telemetry,
-                error=f"{type(error).__name__}: {error}")
-            update_index(load_manifest())
+                error=f"{type(error).__name__}: {error}",
+                figure_root=figure_root, robot=robot)
+            update_index(load_manifest(), figure_root=figure_root, robot=robot)
             raise
     finally:
         lock.close()
@@ -174,11 +194,14 @@ def main(argv=None) -> int:
     parser.add_argument("--task-number", type=int, required=True,
                         choices=range(1, 31))
     parser.add_argument(
+        "--robot", choices=("h1_2", "gr1_t2", "g1"),
+        default=DEFAULT_ROBOT)
+    parser.add_argument(
         "--force", action="store_true",
         help="debug only: ignore completed previous-task markers")
     args = parser.parse_args(argv)
     try:
-        return _run(args.task_number, force=args.force)
+        return _run(args.task_number, force=args.force, robot=args.robot)
     except (FileExistsError, RuntimeError, ValueError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         return 2

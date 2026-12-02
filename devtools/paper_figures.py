@@ -66,7 +66,8 @@ def _stage_counts(base: Path) -> dict[str, int]:
 def write_task_note(
         entry: dict, status: str, report: Path | None = None,
         telemetry: Path | None = None, error: str | None = None,
-        figure_root: Path = DEFAULT_FIGURE_ROOT) -> Path:
+        figure_root: Path = DEFAULT_FIGURE_ROOT,
+        robot: str = "h1_2") -> Path:
     paths = prepare_task(entry, figure_root)
     counts = _stage_counts(paths["root"])
     status = str(status or "pending")
@@ -91,10 +92,10 @@ def write_task_note(
 
 ## 论文图注模板
 
-**任务开始。** H1-2 在 Task {int(entry['id']):02d}
+**任务开始。** {robot} 在 Task {int(entry['id']):02d}
 （`{entry['task']}`）中的初始场景与操作姿态。
 
-**抓取过程。** 操作员通过 MediaPipe 和 Dex 重定向控制 H1-2；手指与物体
+**抓取过程。** 操作员通过 MediaPipe 和 Dex 重定向控制 {robot}；手指与物体
 形成真实接触后建立局部抓取约束。该图只证明抓取过程，不单独证明任务成功。
 
 **释放过程。** 操作员明确张手，持续确认后删除抓取约束，物体恢复独立物理
@@ -112,6 +113,7 @@ def write_task_note(
         json.dumps({
             "task_id": int(entry["id"]),
             "task": entry["task"],
+            "robot": robot,
             "status": status,
             "report": None if report is None else str(report),
             "telemetry": None if telemetry is None else str(telemetry),
@@ -126,7 +128,8 @@ def write_task_note(
 
 def update_index(
         entries: list[dict],
-        figure_root: Path = DEFAULT_FIGURE_ROOT) -> tuple[Path, Path]:
+        figure_root: Path = DEFAULT_FIGURE_ROOT,
+        robot: str = "h1_2") -> tuple[Path, Path]:
     figure_root = Path(figure_root)
     figure_root.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -163,11 +166,15 @@ def update_index(
         for row in rows)
 
     readme = figure_root / "README.md"
+    output_dir = (
+        "outputs/paper_eval/camera30_20261128"
+        if robot == "h1_2"
+        else f"outputs/paper_eval/camera30_20261128_{robot}")
     readme.write_text(
         f"""# 30 任务实验图库
 
 本目录专门保存写入实验报告和论文的仿真截图。运行产物继续保存在
-`outputs/paper_eval/camera30_20261128/`，这里是与代码分离、目录稳定的
+`{output_dir}/`，这里是与代码分离、目录稳定的
 论文图库。
 
 目录规则：
