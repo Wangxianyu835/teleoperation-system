@@ -11,7 +11,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "gloves" / "src")]
 
 from ffg_capture.api import FFGSample
 from ffg_capture.frames import CHANNEL_NAMES, FFGChannelLayout
-from teleoperation.retargeting.hand.ffg_mapping import FFGJointMapper
+from teleoperation.retargeting.hand.ffg_mapping import FFGJointMapper, make_mapper
 from teleoperation.robots.hand_spec import load_hand_spec
 
 
@@ -100,6 +100,51 @@ class FFGMappingTests(unittest.TestCase):
                 self.assertAlmostEqual(result.named_positions()["thumb_cmc_yaw"], expected_yaw)
             commands[side] = result.named_positions()
         self.assertEqual(commands["left"], commands["right"])
+
+    def test_native_thumb_opposition_reduces_travel_as_either_finger_bends(self):
+        endpoints = {
+            "h1_2": ((1.0, 0.4), (1.0, 0.4)),
+            "gr1_t2": ((-1.0, -0.4), (-1.0, -0.4)),
+            "g1": ((-0.8, -0.4), (0.8, 0.4)),
+        }
+        yaw_channel = CHANNEL_NAMES.index("thumb_rotation_side_1")
+        for model, targets in endpoints.items():
+            for side, input_direction, (full_yaw, flexed_yaw) in zip(("left", "right"), (-1, 1), targets):
+                with self.subTest(model=model, side=side):
+                    open_angles = np.ones(len(CHANNEL_NAMES))
+                    fist_angles = open_angles + input_direction * 0.5
+                    calibration = {
+                        "schema_version": "ffg_raw_calibration_v2",
+                        "device": {"side": side},
+                        "unit": "rad",
+                        "channel_names": list(CHANNEL_NAMES),
+                        "anchors": {
+                            "open": {"stable": True, "positions_rad": open_angles},
+                            "fist": {"stable": True, "positions_rad": fist_angles},
+                        },
+                    }
+                    spec = load_hand_spec(model, side)
+                    mapper = make_mapper(spec, calibration)
+                    yaw = mapper.joints[mapper.channels.index("thumb_rotation_side_1")]
+                    opposed = open_angles.copy()
+                    opposed[yaw_channel] = fist_angles[yaw_channel]
+
+                    def yaw_at(angles):
+                        result, _ = mapper.map(FFGSample(0, 0, side, angles))
+                        return result.named_positions()[yaw]
+
+                    self.assertAlmostEqual(yaw_at(open_angles), 0.0)
+                    self.assertAlmostEqual(yaw_at(opposed), full_yaw)
+                    self.assertAlmostEqual(yaw_at(fist_angles), flexed_yaw)
+                    segment = "tip" if model == "g1" else "root"
+                    for finger in ("index", "middle"):
+                        channel = CHANNEL_NAMES.index(f"{finger}_{segment}_flex")
+                        bending = opposed.copy()
+                        bending[channel] += input_direction * 0.5 * 0.25
+                        self.assertLess(abs(flexed_yaw), abs(yaw_at(bending)))
+                        self.assertLess(abs(yaw_at(bending)), abs(full_yaw))
+                        bending[channel] = fist_angles[channel]
+                        self.assertAlmostEqual(yaw_at(bending), flexed_yaw)
 
     def test_invalid_status_and_wrong_side_cannot_produce_joint_targets(self):
         mapper = self.make_mapper()
