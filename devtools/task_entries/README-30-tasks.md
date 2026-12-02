@@ -95,3 +95,7 @@ devtools/task_entries/task_01_pushcube.py
 ```
 
 `-Force` 只用于调试时跳过“前面任务已完成”的检查。正式 30 任务采集不要使用。
+
+`task_NN_<task>.py` 用于 PyCharm 单场景调试，可独立运行，不要求前序任务
+完成。`run_NN_<task>.cmd` 和 `run_camera_task.ps1` 仍执行正式顺序检查；
+需要完整采集 30 项时使用 CMD 或 PowerShell 入口。

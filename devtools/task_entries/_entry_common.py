@@ -9,4 +9,4 @@ from run_camera_task import main  # noqa: E402
 
 
 def run(number: int) -> None:
-    raise SystemExit(main(["--task-number", str(number)]))
+    raise SystemExit(main(["--task-number", str(number), "--force"]))
