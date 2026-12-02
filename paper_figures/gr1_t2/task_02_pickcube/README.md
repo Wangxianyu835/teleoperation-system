@@ -10,7 +10,7 @@
 ## 图片分类
 
 - `process/start/`：任务初始布置，1 张；
-- `process/grasp/`：真实接触建立抓取约束，0 张；
+- `process/grasp/`：真实接触建立抓取约束，1 张；
 - `process/release/`：明确张手并释放物体，0 张；
 - `final/`：trial 结束状态，1 张；
 - `legacy/`：不能作为本次正式证据的旧测试图，0 张。

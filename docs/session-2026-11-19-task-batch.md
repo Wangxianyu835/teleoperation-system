@@ -5239,3 +5239,60 @@ Ran 133 tests / OK
 Task 02 正式报告为 `success=true`、完成时间 `13.008 s`，且
 `task_02_pickcube.done` 存在；其图库状态已按正式证据从 `running`
 回填为 `success`。
+
+### 2026-12-02 GR1-T2 Task 03 初始方块落在盘内
+
+Task 03 是 `pickplacecube`：右手用拇指/食指夹起方块，再放到目标盘上。
+
+首轮正式报告显示 `success=true`、用时 `7.087 s`，但检查场景后发现
+初始方块中心与盘心只有 `53.7 mm`，视觉上已经在盘内；142 帧遥测中
+`contacts=0`、`grasp_constraint_active=false`。因此该试次是初始重叠导致的
+假成功，已作废并移入 `legacy`：
+
+```text
+outputs\paper_eval\camera30_20261128_gr1_t2\legacy\
+  vision_03_pickplacecube.invalid_initial_overlap_20261202_214755.json
+  telemetry_03_pickplacecube_right.invalid_initial_overlap_20261202_214755.jsonl
+paper_figures\gr1_t2\task_03_pickplacecube\legacy\
+  pickplacecube_gr1_t2_right_start.invalid_initial_overlap_20261202_214755.png
+  pickplacecube_gr1_t2_final.invalid_initial_overlap_20261202_214755.png
+```
+
+对应 `.done` marker 也已改名为
+`task_03_pickplacecube.invalid_initial_overlap_20261202_214755.done`。
+
+根因：目标间距先被正确设置为 `152 mm`，随后 IK 可达性重排把方块和盘子
+当成两个独立物体分别向机器人方向移动：
+
+```text
+cube moved 40 mm
+plate moved 70 mm
+final center spacing 53.7 mm
+```
+
+修改：
+
+- Task 03 在 IK 重排后检查方块与盘心间距，最小要求 `100 mm`。
+- 若间距不足，在真实 IK 可达域内重新搜索盘子位置；GR1-T2 当前解为：
+
+```text
+cube=[0.3781, -0.0738, 1.0359]
+plate=[0.3405, 0.0295, 1.0210]
+spacing=110 mm
+cube IK residual=17.2 mm
+plate IK residual=17.5 mm
+criteria_at_reset=False
+```
+
+- 该重定位只用于 `camera_pickplace_spacing`，并记录
+  `camera_pickplace_final_spacing`，不影响其他任务。
+
+验证：
+
+```text
+定向 pickplace 测试: Ran 2 tests / OK
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+Ran 134 tests / OK
+```
+
+Task 03 当前状态为 `failed`，等待使用修复后的场景重新进行摄像头正式测试。

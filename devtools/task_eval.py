@@ -1864,6 +1864,109 @@ class TaskScene:
         return {"cube": cube_wanted.tolist(), "plate": plate_wanted.tolist(),
                 "spacing_m": spacing}
 
+    def _separate_pickplace_targets_after_ik(
+            self, side: str = None, min_spacing_m: float = 0.10,
+            tolerance_mm: float = 20.0) -> dict:
+        """Keep the destination plate clear after per-object IK relocation."""
+        cube = self.task.objects.get("cube")
+        plate = self.task.objects.get("plate")
+        if cube is None or plate is None or self.robot_id is None:
+            return {}
+        cube_position = np.asarray(body_pose(self.client, cube)[0], dtype=float)
+        plate_position = np.asarray(body_pose(self.client, plate)[0], dtype=float)
+        spacing = float(np.linalg.norm(
+            cube_position[:2] - plate_position[:2]))
+        details = {
+            "min_spacing_m": float(min_spacing_m),
+            "tolerance_mm": float(tolerance_mm),
+        }
+        if spacing >= min_spacing_m:
+            details.update({
+                "spacing_m": round(spacing, 4),
+                "plate_ik_residual_mm": (
+                    self.report.get("ik_reach", {})
+                    .get("objects", {}).get("plate", {})
+                    .get("residual_mm")),
+                "moved_m": 0.0,
+            })
+            self.report["camera_pickplace_final_spacing"] = details
+            self.report["camera_pickplace_spacing_m"] = round(spacing, 4)
+            return details
+
+        table = self.task.objects.get(TABLE_KEY)
+        if table is None:
+            return {}
+        low, high = aabb(self.client, table)
+        comfort = (
+            None if self.reach is None or self.shoulder is None
+            else 0.98 * float(self.reach))
+        ik = self._ik_solver()
+        state = self._joint_state()
+        chosen = None
+        try:
+            for radius in (0.16, 0.15, 0.14, 0.13, 0.12, 0.11, 0.10):
+                candidates = []
+                for angle in np.linspace(0.0, 2.0 * np.pi, 36, endpoint=False):
+                    probe = np.array([
+                        cube_position[0] + radius * np.cos(angle),
+                        cube_position[1] + radius * np.sin(angle),
+                        plate_position[2],
+                    ])
+                    if not (low[0] + 0.05 <= probe[0] <= high[0] - 0.05
+                            and low[1] + 0.05 <= probe[1] <= high[1] - 0.05):
+                        continue
+                    residual, _ = self._ik_residual_mm(
+                        ik, probe, side=side)
+                    near = (
+                        comfort is None
+                        or float(np.linalg.norm(probe - self.shoulder))
+                        <= comfort)
+                    if residual <= tolerance_mm and near:
+                        candidates.append((float(residual), probe))
+                if candidates:
+                    chosen = min(candidates, key=lambda item: item[0])
+                    break
+        finally:
+            for index, value in state.items():
+                p.resetJointState(
+                    self.robot_id, index, value,
+                    physicsClientId=self.client)
+        if chosen is None:
+            details["feasible"] = False
+            self.report["camera_pickplace_final_spacing"] = details
+            self.report["notes"].append(
+                "camera pickplace: no reachable plate point at least "
+                "%.2f m from cube" % float(min_spacing_m))
+            return details
+
+        residual, target = chosen
+        move_body(self.client, plate, target - plate_position)
+        final_spacing = float(np.linalg.norm(
+            cube_position[:2] - target[:2]))
+        details.update({
+            "feasible": True,
+            "spacing_m": round(final_spacing, 4),
+            "plate_ik_residual_mm": round(residual, 2),
+            "moved_m": round(float(np.linalg.norm(
+                target - plate_position)), 4),
+            "plate_position_m": [round(float(value), 4) for value in target],
+        })
+        self.report["camera_pickplace_final_spacing"] = details
+        self.report["camera_pickplace_spacing_m"] = round(final_spacing, 4)
+        ik_reach = self.report.get("ik_reach")
+        if isinstance(ik_reach, dict):
+            objects = ik_reach.setdefault("objects", {})
+            objects.setdefault("plate", {}).update({
+                "residual_mm": round(residual, 1),
+                "side": side,
+            })
+            ik_reach["camera_pickplace_tolerance_mm"] = float(tolerance_mm)
+            ik_reach["ok"] = all(
+                float(item.get("residual_mm", float("inf")))
+                <= float(tolerance_mm)
+                for item in objects.values())
+        return details
+
     def _stabilize_uprearcup_camera(self) -> dict:
         """Replace the smooth cylinder with one rigid, subtly lobed cup body."""
         cup = self.task.objects.get("cup")
@@ -2678,6 +2781,8 @@ class TaskScene:
                 side=side, comfort_fraction=float(ik_comfort_fraction),
                 group_touch=(0.0 if (camera_pickplace_spacing
                                      or camera_cube_pre_grasp) else 0.08))
+            if camera_pickplace_spacing:
+                self._separate_pickplace_targets_after_ik(side=side)
         if camera_pushcube_target:
             self._place_pushcube_target_camera()
         self._cover_objects_with_table()

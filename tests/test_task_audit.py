@@ -2781,6 +2781,11 @@ class SceneLayerTests(unittest.TestCase):
                 scene.report["camera_pickplace_spacing_m"], 0.13,
                 "抓取起点和放置目标必须留出足够的搬运距离")
             self.assertGreaterEqual(
+                float(np.linalg.norm(
+                    np.asarray(cube[:2]) - np.asarray(plate[:2]))),
+                0.10,
+                "方块初始位置必须在盘子外")
+            self.assertGreaterEqual(
                 float(cube[0]), float(low[0]) + 0.054,
                 "方块必须深入桌面，不能贴着机器人侧桌沿")
             self.assertGreaterEqual(
@@ -2801,6 +2806,40 @@ class SceneLayerTests(unittest.TestCase):
                 # The camera cube is moved to the native-hand pinch centre
                 # after the generic IK pass; 2 cm covers that final shift.
                 self.assertLessEqual(residual, 20.0, (key, residual))
+        finally:
+            env.close()
+
+    def test_camera_pickplace_gr1_starts_clear_of_the_destination(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="gr1_t2", task_name="pickplacecube", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            arm = EVAL.measure_arm("gr1_t2")
+            scene = EVAL.TaskScene(
+                env.client, env.task, robot="gr1_t2",
+                shoulder=arm["shoulder_m"], reach=arm["reach_m"],
+                name="pickplacecube", robot_id=env.robot_id)
+            report = scene.prepare(
+                120, ik_workspace=True, side="right", hold_robot=True,
+                layout_forward=0.38, layout_drop=0.18,
+                layout_lateral=0.15, layout_side_bias=-0.06,
+                layout_table_min_x=0.29, camera_pickplace_spacing=True,
+                ik_comfort_fraction=0.98)
+            cube = EVAL.body_pose(env.client, env.task.objects["cube"])[0]
+            plate = EVAL.body_pose(env.client, env.task.objects["plate"])[0]
+            spacing = float(np.linalg.norm(
+                np.asarray(cube[:2]) - np.asarray(plate[:2])))
+            self.assertGreaterEqual(spacing, 0.10)
+            self.assertFalse(env.task.check_success(), report)
+            self.assertTrue(
+                report["camera_pickplace_final_spacing"]["feasible"])
+            self.assertLessEqual(
+                report["camera_pickplace_final_spacing"][
+                    "plate_ik_residual_mm"],
+                20.0)
         finally:
             env.close()
 
