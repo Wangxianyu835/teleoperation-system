@@ -82,8 +82,23 @@ def check_hand_transitions(poses, previous, updates):
     if len(proposed) > len(accepted):
         staged, _ = poses.check(previous, proposed, sweep=True)
         if len(staged) > len(accepted) and accepted.keys() <= staged.keys():
-            return staged, {key: reason for key, reason in rejected.items() if key not in staged}
-    return accepted, rejected
+            accepted = staged
+    for key, update in updates.items():
+        if key in accepted or key not in rejected or not key.endswith("_hand"):
+            continue
+        old_positions = previous.parts[key].positions
+        thumb = np.array([name.startswith("thumb_") for name in update.joint_names])
+        # A grasp changes several thumb joints together. Try each group on its own.
+        for group in (~thumb, thumb):
+            positions = np.where(group, update.positions, old_positions)
+            if np.array_equal(positions, old_positions):
+                continue
+            candidate = {**accepted, key: replace(update, positions=positions)}
+            staged, _ = poses.check(previous, candidate, sweep=True)
+            if staged.keys() == candidate.keys():
+                accepted = staged
+                break
+    return accepted, {key: reason for key, reason in rejected.items() if key not in accepted}
 
 
 def drive(backend, poses, output, assembler, ffg, mappers, ta, arm_mapper, *,

@@ -95,10 +95,13 @@ class FFGMappingTests(unittest.TestCase):
             opposed[yaw_channel] = fist_angles[yaw_channel]
             bending = opposed.copy()
             bending[index_tip_channel] += direction * 0.5 * 0.33 / 1.25
-            for angles, expected_yaw in ((open_angles, 0.0), (opposed, 1.6), (bending, 1.0), (fist_angles, 0.4)):
+            for angles, expected_yaw in ((open_angles, 0.0), (opposed, 1.6), (bending, 1.0), (fist_angles, 0.75)):
                 result, _ = mapper.map(FFGSample(0, 0, side, angles))
                 self.assertAlmostEqual(result.named_positions()["thumb_cmc_yaw"], expected_yaw)
             commands[side] = result.named_positions()
+            self.assertAlmostEqual(commands[side]["thumb_cmc_pitch"], 0.45)
+            self.assertAlmostEqual(commands[side]["thumb_mcp"], 0.75)
+            self.assertAlmostEqual(commands[side]["thumb_ip"], 0.87)
         self.assertEqual(commands["left"], commands["right"])
 
     def test_native_thumb_opposition_reduces_travel_as_either_finger_bends(self):

@@ -37,8 +37,10 @@ O 型的 5.6027 rad，握拳时又回到 5.3484 rad。同一个读数可以出�
 通道在跨度低于 0.05 rad 时回到参考位并记录警告。
 
 左右手均将通道 1 `thumb_rotation_side_1` 映射到 `thumb_cmc_yaw`。食指和中指伸直时，
-满行程目标为 1.60 rad。随着这两指屈曲，目标逐步过渡到 `flexed_fingers_target_rad`
-设定的 0.40 rad，以给弯曲的手指留出空间。两侧模型的 yaw 轴方向相反，均以正角度
+满行程目标为 1.60 rad。随着这两指屈曲，基础映射会向 `flexed_fingers_target_rad`
+设定的 0.40 rad 过渡。当手套同时给出拇指屈曲和对掌信号时，映射逐步采用
+`thumb_grasp_targets_rad` 的半闭合与全闭合目标，协调拇指根部和指节以缩小抓握间距。
+两侧模型的 yaw 轴方向相反，均以正角度
 表示向掌心旋转。输入分别使用对应手套的张手和握拳标定。通道 1 的标定跨度低于
 0.05 rad 时，yaw 保持参考位。通道 0 的侧摆需要采集独立动作，以确认输入幅度和方向。
 [映射配置](../gloves/configs/ffg_l21_left_mapping.example.json) ·

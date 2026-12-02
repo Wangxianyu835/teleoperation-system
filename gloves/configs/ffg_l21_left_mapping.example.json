@@ -4,6 +4,12 @@
   "hand_model": "l21",
   "side": "left",
   "description": "Left L21 flexion mapping for live control and replay",
+  "thumb_grasp_targets_rad": {
+    "thumb_cmc_yaw": [0.86, 0.75],
+    "thumb_cmc_pitch": [0.67, 0.45],
+    "thumb_mcp": [0.30, 0.75],
+    "thumb_ip": [0.65, 0.87]
+  },
   "bindings": [
     {"channel": "index_root_flex", "joint": "index_mcp_pitch", "fist_target_rad": 1.25},
     {"channel": "index_tip_flex", "joint": "index_pip", "fist_target_rad": 1.25},

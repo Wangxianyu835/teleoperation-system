@@ -18,6 +18,7 @@ from teleoperation.robots.hand_spec import HandSpec
 LOGGER = logging.getLogger(__name__)
 MIN_CALIBRATION_SPAN_RAD = 0.05
 OPPOSITION_FINGERS = ("index_pip", "middle_pip", "index_mcp_pitch", "middle_mcp_pitch")
+L21_THUMB_GRASP_JOINTS = ("thumb_cmc_yaw", "thumb_cmc_pitch", "thumb_mcp", "thumb_ip")
 MAP_DIR = Path(__file__).resolve().parents[4] / "gloves" / "configs"
 
 
@@ -170,6 +171,23 @@ class FFGJointMapper:
         self.joint_indices = np.asarray(joint_indices, dtype=np.intp)
         self._open_targets = np.asarray(open_angles)
         self._travel = np.asarray(travel)
+        self._thumb_grasp_targets = None
+        if "thumb_grasp_targets_rad" in profile:
+            targets = profile["thumb_grasp_targets_rad"]
+            if spec.hand_model != "l21" or not isinstance(targets, dict):
+                raise ValueError("Thumb grasp targets require an L21 mapping")
+            indices = [spec.independent_joint_names.index(name) for name in L21_THUMB_GRASP_JOINTS]
+            angles = np.asarray([targets.get(name) for name in L21_THUMB_GRASP_JOINTS], dtype=float)
+            if (angles.shape != (4, 2) or not np.isfinite(angles).all()
+                    or np.any(angles < self.lower[indices, None])
+                    or np.any(angles > self.upper[indices, None])):
+                raise ValueError("Each thumb grasp joint needs two targets within its URDF limits")
+            if self._thumb_yaw_flexion is not None and "thumb_cmc_pitch" in self.joints:
+                active = np.isin(indices, self.joint_indices)
+                self._thumb_grasp_indices = np.asarray(indices)[active]
+                self._thumb_grasp_targets = angles[active]
+                self._thumb_pitch_binding = self.joints.index("thumb_cmc_pitch")
+                self._thumb_yaw_binding = self.joints.index("thumb_cmc_yaw")
         if self._thumb_yaw_flexion is not None:
             # L21 measures flexion from its zero pose. Native hands may use
             # nonzero opening angles and offsets on coupled joints.
@@ -210,6 +228,21 @@ class FFGJointMapper:
             finger_flexion = max(index_pip, middle_pip, 0.4 * index_mcp, 0.4 * middle_mcp)
             yaw_scale = np.interp(finger_flexion, (0.16, 0.50), (1.0, flexed_scale))
             positions[yaw_index] = open_yaw + yaw_scale * (positions[yaw_index] - open_yaw)
+            if self._thumb_grasp_targets is not None:
+                thumb_flexion = np.clip(fraction[self._thumb_pitch_binding], 0.0, 1.0)
+                thumb_opposition = fraction[self._thumb_yaw_binding]
+                # Blend only when the glove commands both thumb flexion and opposition.
+                grasp = (np.interp(finger_flexion, (0.16, 0.50), (0.0, 1.0))
+                         * np.interp(thumb_opposition, (0.4, 0.9), (0.0, 1.0))
+                         * np.interp(thumb_flexion, (0.25, 0.45), (0.0, 1.0)))
+                indices = self._thumb_grasp_indices
+                targets = self._thumb_grasp_targets
+                if thumb_flexion < 0.49:
+                    grasp_pose = targets[:, 0] * (thumb_flexion / 0.49)
+                else:
+                    grasp_pose = targets[:, 0] + (targets[:, 1] - targets[:, 0]) * (
+                        (thumb_flexion - 0.49) / 0.51)
+                positions[indices] += grasp * (grasp_pose - positions[indices])
         positions = np.clip(positions, self.lower, self.upper)
         return HandJointResult(
             *self.spec.key, self.spec.spec_hash, self.spec.independent_joint_names,
