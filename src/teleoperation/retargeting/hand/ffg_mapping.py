@@ -17,6 +17,7 @@ from teleoperation.robots.hand_spec import HandSpec
 
 LOGGER = logging.getLogger(__name__)
 MIN_CALIBRATION_SPAN_RAD = 0.05
+L21_OPPOSITION_FINGERS = ("index_pip", "middle_pip", "index_mcp_pitch", "middle_mcp_pitch")
 
 
 def _wrap_radians(angle):
@@ -92,6 +93,7 @@ class FFGJointMapper:
         channels, joints, channel_indices, joint_indices = [], [], [], []
         open_angles, travel = [], []
         seen_channels, seen_joints = set(), set()
+        self._thumb_yaw_flexion = None
         for binding in bindings:
             if not isinstance(binding, dict):
                 raise ValueError("Each FFG mapping binding must be an object")
@@ -122,6 +124,15 @@ class FFGJointMapper:
                 LOGGER.warning("FFG calibration span for %s is below %.2f rad; holding %s at reference",
                                channel, MIN_CALIBRATION_SPAN_RAD, joint)
                 continue
+            if "flexed_fingers_target_rad" in binding:
+                flexed_target = binding["flexed_fingers_target_rad"]
+                if (spec.hand_model != "l21" or joint != "thumb_cmc_yaw"
+                        or type(flexed_target) not in (int, float) or not np.isfinite(flexed_target)
+                        or not start <= flexed_target < target):
+                    raise ValueError("Flexed-fingers target requires L21 thumb yaw and an angle between its targets")
+                self._thumb_yaw_flexion = (joint_index, start, (flexed_target - start) / (target - start))
+                self._opposition_finger_indices = [spec.independent_joint_names.index(name)
+                                                   for name in L21_OPPOSITION_FINGERS]
             channels.append(channel)
             joints.append(joint)
             channel_indices.append(channel_index)
@@ -158,6 +169,13 @@ class FFGJointMapper:
         fraction = fractions[self.channel_indices]
         positions = self.reference.copy()
         positions[self.joint_indices] = self._open_targets + np.clip(fraction, 0.0, 1.0) * self._travel
+        if self._thumb_yaw_flexion is not None:
+            yaw_index, open_yaw, flexed_scale = self._thumb_yaw_flexion
+            index_pip, middle_pip, index_mcp, middle_mcp = positions[self._opposition_finger_indices]
+            # The proximal bends contribute less to clearance around the thumb.
+            finger_flexion = max(index_pip, middle_pip, 0.4 * index_mcp, 0.4 * middle_mcp)
+            yaw_scale = np.interp(finger_flexion, (0.16, 0.50), (1.0, flexed_scale))
+            positions[yaw_index] = open_yaw + yaw_scale * (positions[yaw_index] - open_yaw)
         positions = np.clip(positions, self.lower, self.upper)
         return HandJointResult(
             *self.spec.key, self.spec.spec_hash, self.spec.independent_joint_names,

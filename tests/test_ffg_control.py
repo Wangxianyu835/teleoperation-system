@@ -72,6 +72,35 @@ class FFGMappingTests(unittest.TestCase):
         np.testing.assert_allclose(result.positions, list(expected.values()), rtol=0, atol=1e-12)
         np.testing.assert_allclose(fraction, [0.5, 1.1], rtol=0, atol=1e-12)
 
+    def test_default_l21_thumb_opposition_matches_on_both_sides(self):
+        yaw_channel = CHANNEL_NAMES.index("thumb_rotation_side_1")
+        index_tip_channel = CHANNEL_NAMES.index("index_tip_flex")
+        open_angles = np.ones(len(CHANNEL_NAMES))
+        commands = {}
+        for side, direction in (("left", -1), ("right", 1)):
+            fist_angles = open_angles + direction * 0.5
+            calibration = {
+                "schema_version": "ffg_raw_calibration_v2",
+                "device": {"side": side},
+                "unit": "rad",
+                "channel_names": list(CHANNEL_NAMES),
+                "anchors": {
+                    "open": {"stable": True, "positions_rad": open_angles},
+                    "fist": {"stable": True, "positions_rad": fist_angles},
+                },
+            }
+            profile = ROOT / "gloves" / "configs" / f"ffg_l21_{side}_mapping.example.json"
+            mapper = FFGJointMapper(load_hand_spec("l21", side), calibration, profile)
+            opposed = open_angles.copy()
+            opposed[yaw_channel] = fist_angles[yaw_channel]
+            bending = opposed.copy()
+            bending[index_tip_channel] += direction * 0.5 * 0.33 / 1.25
+            for angles, expected_yaw in ((open_angles, 0.0), (opposed, 1.6), (bending, 1.0), (fist_angles, 0.4)):
+                result, _ = mapper.map(FFGSample(0, 0, side, angles))
+                self.assertAlmostEqual(result.named_positions()["thumb_cmc_yaw"], expected_yaw)
+            commands[side] = result.named_positions()
+        self.assertEqual(commands["left"], commands["right"])
+
     def test_invalid_status_and_wrong_side_cannot_produce_joint_targets(self):
         mapper = self.make_mapper()
         result, fraction = mapper.map(

@@ -58,6 +58,34 @@ def joint_speeds(backend):
     return speeds
 
 
+def check_hand_transitions(poses, previous, updates):
+    accepted, rejected = poses.check(previous, updates, sweep=True)
+    proposed = dict(accepted)
+    for key in rejected:
+        if not key.endswith("_hand"):
+            continue
+        update = updates[key]
+        old_positions = previous.parts[key].positions
+        yaw = update.joint_names.index("thumb_cmc_yaw")
+        if update.positions[yaw] < old_positions[yaw]:
+            # Retract the thumb before continuing a blocked closing motion.
+            positions = old_positions.copy()
+            positions[yaw] = update.positions[yaw]
+        elif update.positions[yaw] > old_positions[yaw]:
+            # Give the fingers room to open before moving the thumb across.
+            positions = update.positions.copy()
+            positions[yaw] = old_positions[yaw]
+        else:
+            continue
+        if not np.array_equal(positions, old_positions):
+            proposed[key] = replace(update, positions=positions)
+    if len(proposed) > len(accepted):
+        staged, _ = poses.check(previous, proposed, sweep=True)
+        if len(staged) > len(accepted) and accepted.keys() <= staged.keys():
+            return staged, {key: reason for key, reason in rejected.items() if key not in staged}
+    return accepted, rejected
+
+
 def drive(backend, poses, output, assembler, ffg, mappers, ta, arm_mapper, *,
           hz, ttl_ns, recorder=None, seconds=None):
     step = 1 / hz
@@ -114,7 +142,7 @@ def drive(backend, poses, output, assembler, ffg, mappers, ta, arm_mapper, *,
         if all(f"{side}_hand" in updates for side in SIDES):
             skew_ms = abs(metadata["left_hand"][0] - metadata["right_hand"][0]) / 1e6
             counts["hands_max_skew_ms"] = max(counts["hands_max_skew_ms"], skew_ms)
-        updates, rejected = poses.check(previous, updates, sweep=True)
+        updates, rejected = check_hand_transitions(poses, previous, updates)
         for key in rejected:
             counts[f"{key}_collision_holds"] += 1
         frame_id += 1
