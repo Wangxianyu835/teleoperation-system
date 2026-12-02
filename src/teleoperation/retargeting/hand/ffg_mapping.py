@@ -18,6 +18,15 @@ from teleoperation.robots.hand_spec import HandSpec
 LOGGER = logging.getLogger(__name__)
 MIN_CALIBRATION_SPAN_RAD = 0.05
 L21_OPPOSITION_FINGERS = ("index_pip", "middle_pip", "index_mcp_pitch", "middle_mcp_pitch")
+MAP_DIR = Path(__file__).resolve().parents[4] / "gloves" / "configs"
+
+
+def make_mapper(spec, calibration, profile=None):
+    if calibration is None:
+        raise ValueError(f"No calibration for {spec.side} FFG")
+    return FFGJointMapper(
+        spec, calibration, profile or MAP_DIR / f"ffg_{spec.hand_model}_{spec.side}_mapping.example.json",
+    )
 
 
 def _wrap_radians(angle):

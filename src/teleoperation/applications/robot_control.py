@@ -4,6 +4,11 @@ import numpy as np
 from teleoperation.robots.control_spec import resolve_robot_targets
 
 
+def _ffg_side_values(args, suffix):
+    return {side: value for side in ('left', 'right')
+            if (value := getattr(args, f'{side}_{suffix}', None)) is not None}
+
+
 def preflight(args):
     targets=resolve_robot_targets(args.robot,args.robots)
     if getattr(args, 'preview', False) and (args.source != 'camera' or args.headless):
@@ -22,6 +27,24 @@ def preflight(args):
             raise ValueError('TRON2A VR arm mapping is not supported; choose hands only')
     elif args.ip is not None or args.input_h5 is not None:
         raise ValueError('VR options require --source visionpro')
+    ports = _ffg_side_values(args, 'port')
+    ffg_calibrations = _ffg_side_values(args, 'calibration')
+    ffg_age = getattr(args, 'ffg_age_ms', None)
+    if args.source == 'ffg':
+        if args.parts != 'hands' or 'tron2a_l21' in targets:
+            raise ValueError('FFG robot control requires --parts hands with h1_2, gr1_t2 or g1')
+        selected_sides = {'left', 'right'} if args.side == 'both' else {args.side}
+        if ports.keys() != selected_sides or ffg_calibrations.keys() != selected_sides:
+            raise ValueError('Provide an FFG port and calibration for each selected side')
+        port_names = [port.strip().casefold() for port in ports.values()]
+        if any(port in ('', 'auto') for port in port_names) or len(set(port_names)) != len(port_names):
+            raise ValueError('Each FFG side requires an explicit, distinct serial port')
+        if ffg_age is not None and (not np.isfinite(ffg_age * 1_000_000) or ffg_age < 0.000001):
+            raise ValueError('--ffg-age-ms must be positive and finite')
+        if args.backend == 'nn' or args.hand_checkpoint:
+            raise ValueError('FFG uses the calibrated joint mapping; NN and checkpoints require camera or Vision Pro')
+    elif ports or ffg_calibrations or ffg_age is not None:
+        raise ValueError('FFG serial and calibration options require --source ffg')
     arms=args.parts!='hands'
     if args.source == 'camera' and arms and 'tron2a_l21' in targets:
         if args.tron2a_calibration is None:
@@ -34,12 +57,13 @@ def preflight(args):
     models={('l21' if n=='tron2a_l21' else n) for n in targets} if args.parts!='arms' else set()
     if (args.backend=='dex' or not models) and checkpoints: raise ValueError('No NN weights apply to this configuration')
     if args.backend=='nn' and models!=set(checkpoints): raise ValueError('Provide one shared checkpoint per selected hand model')
-    for path in [*checkpoints.values(),args.input_h5,args.tron2a_calibration]:
+    input_paths = [*checkpoints.values(), *ffg_calibrations.values(), args.input_h5, args.tron2a_calibration]
+    for path in input_paths:
         if path is not None and not path.is_file(): raise FileNotFoundError(path)
     for path in (args.record_results,args.report):
         if path is not None and path.exists(): raise FileExistsError(path)
     destinations=[p.resolve() for p in (args.record_results,args.report) if p is not None]
-    inputs=[p.resolve() for p in (*checkpoints.values(),args.input_h5,args.tron2a_calibration) if p is not None]
+    inputs=[p.resolve() for p in input_paths if p is not None]
     if len(destinations)!=len(set(destinations)) or set(destinations).intersection(inputs):
         raise ValueError('Outputs must differ from inputs and each other')
     if args.tron2a_urdf is not None and ('tron2a_l21' not in targets or not arms):
@@ -74,9 +98,17 @@ def run(args):
         validate_camera_resources(args)
     specs={n:load_robot_control_spec(n,resource_overrides={'parts':args.parts,'side':args.side,
              **({'urdf_path':args.tron2a_urdf} if n=='tron2a_l21' and args.tron2a_urdf else {})}) for n in targets}
-    # Load/check weights before devices or GUI. The session reuses this selection.
-    from .hand_backend import build_target_hand_retargeters
-    hand_selection=build_target_hand_retargeters(specs.values(),args.backend,checkpoints,args.device)
+    # Validate the selected hand mapping or weights before opening the device or GUI.
+    ffg_hand = hand_selection = None
+    if args.source == 'ffg':
+        from .ffg_hand_control import FFGHandRetargeter
+        hands = {hand.key: hand for spec in specs.values() for hand in spec.hand_specs.values()}
+        ffg_hand = FFGHandRetargeter(
+            hands, _ffg_side_values(args, 'calibration'), args.ffg_age_ms or 100,
+        )
+    else:
+        from .hand_backend import build_target_hand_retargeters
+        hand_selection=build_target_hand_retargeters(specs.values(),args.backend,checkpoints,args.device)
     calibration = tron_controller = None
     if 'tron2a_l21' in specs and args.parts != 'hands':
         from teleoperation.retargeting.arm.calibration import ArmCalibration
@@ -115,6 +147,7 @@ def run(args):
             camera_arms = CameraArmControllers(backends, args, tron_controller)
         session=RobotControlSession(backends,camera_arms=camera_arms,backend=args.backend,checkpoints=checkpoints,device=args.device,
                     arm_calibrate_frames=args.arm_calibrate_frames,source_kind=args.source,hand_selection=hand_selection,
+                    ffg_hand=ffg_hand,
                     grasp_intent=getattr(args,'grasp_intent','off'),
                     command_options={'filter_mode':args.joint_filter,'alpha':args.filter_alpha,
                         'max_velocity':args.joint_max_velocity,'kalman_q':args.kalman_q,'kalman_r':args.kalman_r})
@@ -123,7 +156,8 @@ def run(args):
         if args.record_results is not None:
             from teleoperation.data.robot_command_recording import RobotCommandWriter
             metadata={'source':args.source,'parts':args.parts,'side':args.side,'geometry':args.geometry,
-                      'backend':args.backend,'execution_config':{name:dict(getattr(b,'execution_config',{})) for name,b in backends.items()},
+                      'backend':'ffg' if ffg_hand is not None else args.backend,
+                      'execution_config':{name:dict(getattr(b,'execution_config',{})) for name,b in backends.items()},
                       'hand_checkpoint_sha256':{name:hashlib.sha256(path.read_bytes()).hexdigest() for name,path in checkpoints.items()}}
             from teleoperation.runtime_metadata import runtime_metadata
             metadata['runtime']=runtime_metadata()
@@ -132,6 +166,8 @@ def run(args):
                 metadata['calibration_sha256']=hashlib.sha256(args.tron2a_calibration.read_bytes()).hexdigest()
             writer=resources.enter_context(RobotCommandWriter(args.record_results,specs,metadata))
         source=_open_source(args); resources.callback(source.close if hasattr(source,'close') else source.release)
+        if ffg_hand is not None:
+            source.start()
         from .camera_preview import open_control_preview
         preview = open_control_preview(args, resources, source,
                                        status=None if camera_arms is None else camera_arms.preview_status)
@@ -139,13 +175,17 @@ def run(args):
         try:
             while group.scene.alive() and (not args.frames or count<args.frames):
                 tick=time.perf_counter()
-                try:raw=source.next_teleop_observation() if hasattr(source,'next_teleop_observation') else source.next_observation()
+                try:
+                    if ffg_hand is not None:
+                        raw = source.latest()
+                    else:
+                        raw=source.next_teleop_observation() if hasattr(source,'next_teleop_observation') else source.next_observation()
                 except StopIteration:break
                 if preview is not None and preview():
                     break
                 from teleoperation.contracts.observations import RawHandFrame,RawTeleopObservation
                 if raw is None and args.source=='visionpro':raw=RawHandFrame({'left':None,'right':None},time.time(),'visionpro')
-                hands=raw.hands if isinstance(raw,RawTeleopObservation) else raw
+                hands=None if ffg_hand is not None else (raw.hands if isinstance(raw,RawTeleopObservation) else raw)
                 stamp=time.time() if hands is None else float(hands.timestamp)
                 if replaying:
                     if previous is not None and stamp<=previous:raise ValueError('Recorded source time must strictly increase')
@@ -172,10 +212,13 @@ def run(args):
                 'grasp_intent':session.grasp_intent_summary()}
         if camera_arms is not None:
             report['arms'] = camera_arms.summary()
+        if ffg_hand is not None:
+            report['ffg'] = ffg_hand.summary()
         if writer is not None:
             writer.set_metadata('grasp_intent', report['grasp_intent'])
             writer.set_metadata('arm_mode', report['arm_mode'])
             writer.set_metadata('hands', report['hands'])
+            if ffg_hand is not None:writer.set_metadata('ffg', report['ffg'])
             if camera_arms is not None:writer.set_metadata('arms',report['arms'])
         if args.report:
             args.report.parent.mkdir(parents=True,exist_ok=True)
@@ -185,6 +228,11 @@ def run(args):
 
 
 def _open_source(args):
+    if args.source == 'ffg':
+        import logging
+        from teleoperation.inputs.ffg import LiveFFG
+        ports = {side: port.strip() for side, port in _ffg_side_values(args, 'port').items()}
+        return LiveFFG(ports, logging.getLogger(__name__))
     if args.source == 'visionpro':
         from teleoperation.inputs.visionpro import VisionProInput, VisionProReplayInput
         return VisionProReplayInput(args.input_h5, args.side) if args.input_h5 else VisionProInput(args.ip, args.side)

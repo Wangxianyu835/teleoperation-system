@@ -15,7 +15,7 @@ from teleoperation.simulation.robot_output import RobotOutput
 class RobotControlSession:
     def __init__(self,backends,*,backend='dex',checkpoints=None,device='cpu',
                  arm_calibrate_frames=15,source_kind='camera',command_options=None,hand_selection=None,
-                 grasp_intent='off',camera_arms=None):
+                 grasp_intent='off',camera_arms=None,ffg_hand=None):
         if grasp_intent not in ('off', 'pinch-fist'):
             raise ValueError('Unknown grasp-intent mode')
         if grasp_intent != 'off' and (source_kind != 'camera' or not any(
@@ -33,9 +33,15 @@ class RobotControlSession:
             base=b.spec.reference_frame(0,0.); values=b.read_state()
             initial[name]=replace(base,parts={k:replace(p,positions=values[k]) for k,p in base.parts.items()})
         self.assembler=RobotCommandAssembler(self.specs,initial)
-        self.pipeline=UnifiedHandPipeline()
-        self.hand_specs,self.retargeter=(hand_selection if hand_selection is not None else
-            build_target_hand_retargeters(self.specs.values(),backend,checkpoints or {},device))
+        if (source_kind == 'ffg') != (ffg_hand is not None):
+            raise ValueError('FFG control requires its calibrated hand retargeter')
+        self.ffg_hand = ffg_hand
+        if self.ffg_hand is None:
+            self.pipeline = UnifiedHandPipeline()
+            self.hand_specs,self.retargeter=(hand_selection if hand_selection is not None else
+                build_target_hand_retargeters(self.specs.values(),backend,checkpoints or {},device))
+        else:
+            self.hand_specs = ffg_hand.specs
         hand_initial={}
         for name,spec in self.specs.items():
             for side,hand in spec.hand_specs.items():
@@ -107,24 +113,34 @@ class RobotControlSession:
         if integration_dt is not None:dt=integration_dt
         if not np.isfinite(dt) or dt<=0:raise ValueError('Session integration time must be finite and positive')
         updates={n:{} for n in self.specs}
-        window=self.pipeline.process_window(hands) if self.hand_specs and new_observation and hands is not None else None
-        results={} if window is None else self.retargeter.retarget(window)
+        if self.ffg_hand is not None:
+            results = self.ffg_hand.retarget(raw or {}) if motion_allowed else {}
+        else:
+            window=self.pipeline.process_window(hands) if self.hand_specs and new_observation and hands is not None else None
+            results={} if window is None else self.retargeter.retarget(window)
         if (self._grasp_counts is not None and new_observation and hands is not None
                 and hands.source != 'visionpro'):
             self._update_grasp_intents(hands)
         for name,spec in self.specs.items():
             for side,hand in spec.hand_specs.items():
-                # The assembler holds the accepted command between camera
-                # arrivals. Waiting must not reset filters or input timing.
-                if not new_observation:
+                # The assembler holds the accepted command between arrivals.
+                # Waiting must not reset filters or input timing.
+                if self.ffg_hand is not None:
+                    if hand.key not in results:
+                        continue
+                elif not new_observation:
                     continue
                 result=results.get(hand.key)
                 command=self.commands.missing(hand.key,control_seconds) if result is None else self.commands.update(result,control_seconds)
                 valid=result is not None and result.valid
                 if valid:
+                    if self.ffg_hand is not None:
+                        source_time, timebase = result.timestamp, 'ffg_host_monotonic_s'
+                    else:
+                        source_time, timebase = hands.timestamp, hands.metadata.get('timestamp_unit','sensor_seconds')
                     updates[name][side+'_hand']=RobotPartCommand(command.joint_names,command.positions,
-                        hands.timestamp,hands.metadata.get('timestamp_unit','sensor_seconds'),True,'tracking')
-            if self.source_kind=='camera':
+                        source_time,timebase,True,'tracking')
+            if self.source_kind!='visionpro':
                 continue
             b=self.backends[name]
             if b.driver is None:continue

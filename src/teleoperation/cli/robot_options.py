@@ -18,7 +18,7 @@ def configure(parser, *, replay=False):
         return
     parser.add_argument('--parts', choices=('both','arms','hands'), default='both')
     parser.add_argument('--side', choices=('both','left','right'), default='both')
-    parser.add_argument('--source', choices=('camera','visionpro'), default='camera')
+    parser.add_argument('--source', choices=('camera','visionpro','ffg'), default='camera')
     parser.add_argument('--backend', choices=('nn','dex'), default='dex')
     parser.add_argument('--preview', action='store_true')
     parser.add_argument('--grasp-intent', choices=('off','pinch-fist'), default='off')
@@ -27,6 +27,10 @@ def configure(parser, *, replay=False):
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--ip')
     source.add_argument('--input-h5', type=Path)
+    for side in ('left', 'right'):
+        parser.add_argument(f'--{side}-port', help=f'FFG serial port for the {side} hand')
+        parser.add_argument(f'--{side}-calibration', type=Path, help=f'FFG calibration JSON for the {side} hand')
+    parser.add_argument('--ffg-age-ms', type=float, help='Maximum FFG sample age in ms (default: 100)')
     parser.add_argument('--tron2a-calibration', type=Path)
     parser.add_argument('--tron2a-urdf', type=Path)
     parser.add_argument('--tron2a-orientation-mode', choices=('fixed','forearm'), default='fixed')

@@ -5,7 +5,6 @@ from dataclasses import replace
 from heapq import merge
 from itertools import groupby
 import logging
-from pathlib import Path
 import time
 from types import SimpleNamespace
 
@@ -13,7 +12,7 @@ import numpy as np
 
 from ffg_capture.replay import iter_samples, load_ffg_session
 from teleoperation.applications.robot_commands import RobotCommandAssembler
-from teleoperation.retargeting.hand.ffg_mapping import FFGJointMapper
+from teleoperation.retargeting.hand.ffg_mapping import make_mapper
 from teleoperation.robots.control_spec import load_robot_control_spec
 from teleoperation.simulation.hand_commands import L21CollisionGuard, L21PairCollisionGuard
 from teleoperation.simulation.robot_backends import SimulationGroup
@@ -23,15 +22,6 @@ from teleoperation.simulation.robot_part_scene import RobotPartSceneBuilder
 SIDES = ("left", "right")
 ROBOT_ID = "tron2a_l21"
 LOGGER = logging.getLogger(__name__)
-MAP_DIR = Path(__file__).resolve().parents[3] / "gloves" / "configs"
-
-
-def make_mapper(spec, calibration, profile=None):
-    if calibration is None:
-        raise ValueError(f"No calibration for {spec.side} FFG")
-    return FFGJointMapper(
-        spec, calibration, profile or MAP_DIR / f"ffg_{spec.hand_model}_{spec.side}_mapping.example.json",
-    )
 
 
 def initial_frame(spec, calibration):

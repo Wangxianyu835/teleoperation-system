@@ -463,6 +463,29 @@ python -B -m teleoperation.applications.ffg_native_replay $ffgH5 --preview
 各手的开合端点见 [映射配置目录](gloves/configs/)。H1-2 和 GR1-T2 的从动关节按各自
 URDF 联动。G1 的食指和中指分别控制两节。端点是仿真初值，拇指旋转的方向和幅度需用隔离动作确认。
 
+### 3.6 FFG 实时驱动原装手
+
+把手套接到电脑，从仓库根目录运行统一的 `robot control`。将串口和标定路径换成当前手套的实际值。
+PyBullet 窗口会显示三台原装手的动作。
+
+```powershell
+$env:PYTHONPATH = "$PWD/src;$PWD/gloves/src"
+$ffgPort = Read-Host '左手套串口'
+$ffgCalibration = 'gloves/outputs/calibration/ffg_left_calibration_20261126_165224.json'
+python -B -m teleoperation robot control `
+  --source ffg --robots h1_2 gr1_t2 g1 --parts hands --side left `
+  --left-port $ffgPort --left-calibration $ffgCalibration
+```
+
+单台机器人使用 `--robot g1`、`--robot h1_2` 或 `--robot gr1_t2`。双手使用
+`--side both`，再提供 `--right-port` 和 `--right-calibration`。关闭 PyBullet 窗口或
+按 `Ctrl+C` 停止。窗口由统一入口自动打开。
+
+使用 `--headless --frames 300 --report outputs/ffg-live.json` 可执行有帧数限制的无窗口验收。
+报告按侧记录有效样本、重复、失效和超时计数以及已接收样本的最大年龄。默认样本超时为
+100 ms，可用 `--ffg-age-ms` 调整。失联侧保持最后一次接受的关节目标。
+`--record-results outputs/ffg-live.h5` 保存已下发的命令，可交给 `robot replay`。
+
 ## 4. 扩展：身体采集、双臂和任务仿真
 
 ### 4.1 同步采集手部与肩、肘、腕
