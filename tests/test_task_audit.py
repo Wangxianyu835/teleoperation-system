@@ -1697,6 +1697,19 @@ class CameraHandPolicyTests(unittest.TestCase):
         np.testing.assert_allclose(commanded, (0.20, 0.00, 1.00))
         self.assertFalse(limited)
 
+    def test_tracking_recovery_uses_a_soft_cartesian_ramp(self):
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.last_commanded_target = np.zeros(3)
+        policy.target_speed_m_s = 0.6
+        policy.last_frame_dt = 0.20
+        policy.target_deadband_m = 0.002
+        policy.target_slew_limited = 0
+        commanded, limited = policy._slew_target(
+            (0.20, 0.0, 0.0), recovering=True)
+        np.testing.assert_allclose(
+            commanded, (EVAL.ARM_TRACKING_RECOVERY_STEP_M, 0.0, 0.0))
+        self.assertTrue(limited)
+
     def test_startup_gate_requires_confirmed_motion_from_calibrated_target(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.startup_target_position = None

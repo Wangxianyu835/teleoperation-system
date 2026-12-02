@@ -83,6 +83,8 @@ import audit_tasks as audit  # noqa: E402  量具复用：fresh / poses / set_po
 ROBOTS = audit.ROBOTS
 TABLE_KEY = audit.TABLE_KEY
 DT = 1.0 / 240.0
+ARM_TRACKING_RECOVERY_FRAMES = 8
+ARM_TRACKING_RECOVERY_STEP_M = 0.01
 BALL_COLLISION_PADDING_M = 0.003
 BALL_TABLE_EDGE_MARGIN_M = 0.12
 POTTOMATO_POT_CAMERA_XY_M = (0.5013, 0.1891)
@@ -3040,6 +3042,7 @@ class CameraPolicy:
         self.last_frame_dt = 1.0 / float(CAMERA_NOMINAL_FPS)
         self.last_commanded_target = None
         self.target_slew_limited = 0
+        self._tracking_recovery_frames = 0
         self.table_guard_count = 0
         self.last_table_guard = {}
         self._window = "task_eval camera (q/Esc quits)"
@@ -3890,7 +3893,7 @@ class CameraPolicy:
         }
         return tuple(float(value) for value in self.adapter.to_base(guarded)), True
 
-    def _slew_target(self, position, start_position=None):
+    def _slew_target(self, position, start_position=None, recovering=False):
         """Limit one camera-frame wrist move to the configured Cartesian speed."""
         wanted = np.asarray(position, dtype=np.float64)
         if self.last_commanded_target is None:
@@ -3911,6 +3914,8 @@ class CameraPolicy:
         if distance <= self.target_deadband_m:
             return tuple(float(value) for value in previous), False
         limit = min(0.04, self.target_speed_m_s * self.last_frame_dt)
+        if recovering:
+            limit = min(limit, ARM_TRACKING_RECOVERY_STEP_M)
         changed = distance > limit and limit > 0.0
         if changed:
             wanted = previous + offset * (limit / distance)
@@ -4200,6 +4205,18 @@ class CameraPolicy:
             self.stopped = True
         if target.position is None:
             self.bad_sides += 1
+            self._tracking_recovery_frames = ARM_TRACKING_RECOVERY_FRAMES
+            if actual_before is not None:
+                self.last_commanded_target = np.asarray(
+                    self.adapter.to_base(actual_before),
+                    dtype=np.float64).copy()
+            self.last_info = {
+                "valid": bool(target.valid),
+                "held": bool(target.held),
+                "reason": target.reason,
+                "source": target.source,
+                "tracking_recovery_frames": self._tracking_recovery_frames,
+            }
             return
         arm_world = getattr(upper, "world_arms", {}) or {}
         arm_gate = getattr(self, "_arm_motion_gate", None)
@@ -4293,8 +4310,12 @@ class CameraPolicy:
             wanted = tuple(float(value) for value in self.last_commanded_target)
             target_slew_limited = False
         else:
+            recovering = self._tracking_recovery_frames > 0
             wanted, target_slew_limited = self._slew_target(
-                target.position, start_position=start_base)
+                target.position, start_position=start_base,
+                recovering=recovering)
+            if self._tracking_recovery_frames > 0:
+                self._tracking_recovery_frames -= 1
         wanted, table_guarded = self._guard_target_above_table(wanted)
         if table_guarded:
             self.last_commanded_target = np.asarray(wanted, dtype=np.float64)
@@ -4482,6 +4503,7 @@ class CameraPolicy:
             "ball_capture_hold": bool(ball_capture_hold),
             "target_slew_limited": target_slew_limited,
             "target_slew_limited_frames": self.target_slew_limited,
+            "tracking_recovery_frames": self._tracking_recovery_frames,
             "arm_solve_order": (
                 "position_then_orientation"
                 if hand_frame is not None else "combined"),
