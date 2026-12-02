@@ -6912,8 +6912,7 @@ def disable_robot_object_collision_except_hand(env, key: str,
 
 def reinforce_hand_object_contacts(
         env, side: str = "right",
-        friction: float = TASK05_OBJECT_LATERAL_FRICTION,
-        preserve_object_dynamics=()) -> dict:
+        friction: float = TASK05_OBJECT_LATERAL_FRICTION) -> dict:
     """Enable swept-sphere collision and explicit finger contact settings.
 
     A 4 cm cube can otherwise tunnel through a fast-moving finger link between
@@ -6926,7 +6925,6 @@ def reinforce_hand_object_contacts(
         for name in env.robot_loader.hand_joints.get(selected, [])
     }
     friction = max(0.0, float(friction))
-    preserve_object_dynamics = set(preserve_object_dynamics)
     # Link-specific friction is not reported consistently by every PyBullet
     # build.  Keep the body-level fallback high as well.
     p.changeDynamics(
@@ -6980,25 +6978,26 @@ def reinforce_hand_object_contacts(
             low, high = aabb(env.client, body)
             radius = max(0.001, 0.45 * float(
                 np.min(np.asarray(high) - np.asarray(low))))
-            preserve = key in preserve_object_dynamics
             dynamics = {
                 "ccdSweptSphereRadius": radius,
                 "collisionMargin": 0.001,
                 "lateralFriction": friction,
+                "spinningFriction": TASK05_OBJECT_SPINNING_FRICTION,
+                "rollingFriction": TASK05_OBJECT_ROLLING_FRICTION,
+                "linearDamping": TASK05_OBJECT_LINEAR_DAMPING,
+                "angularDamping": TASK05_OBJECT_ANGULAR_DAMPING,
                 "restitution": 0.0,
                 "contactProcessingThreshold": 0.0,
             }
-            if not preserve:
-                dynamics.update({
-                    "spinningFriction": 0.05,
-                    "rollingFriction": 0.01,
-                })
             p.changeDynamics(body, -1, **dynamics, physicsClientId=env.client)
             objects.append({
                 "name": key,
                 "ccd_radius_m": round(radius, 5),
                 "lateral_friction": friction,
-                "preserved_contact_profile": preserve,
+                "spinning_friction": TASK05_OBJECT_SPINNING_FRICTION,
+                "rolling_friction": TASK05_OBJECT_ROLLING_FRICTION,
+                "linear_damping": TASK05_OBJECT_LINEAR_DAMPING,
+                "angular_damping": TASK05_OBJECT_ANGULAR_DAMPING,
             })
         except p.error:
             continue
@@ -7207,11 +7206,7 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                           flush=True)
                     scene_report["hand_contact_reinforcement"] = (
                         reinforce_hand_object_contacts(
-                            env, side=options.get("side", "right"),
-                            preserve_object_dynamics=(
-                                ("ball",) if task_name == "balltrashcan"
-                                else ("tomato",) if task_name == "pottomato"
-                                else ())))
+                            env, side=options.get("side", "right")))
 
             camera_view = (
                 apply_camera_view(env, robot, camera_path) if render else {})

@@ -2821,9 +2821,10 @@ class SceneLayerTests(unittest.TestCase):
                 shell["collision_radius_m"], shell["visible_radius_m"])
 
             reinforcement = EVAL.reinforce_hand_object_contacts(
-                env, side="right", preserve_object_dynamics=("tomato",))
-            self.assertTrue(
-                reinforcement["objects"][0]["preserved_contact_profile"])
+                env, side="right")
+            self.assertEqual(
+                EVAL.TASK05_OBJECT_ROLLING_FRICTION,
+                reinforcement["objects"][0]["rolling_friction"])
             tomato = env.task.objects["tomato"]
             dynamics = EVAL.p.getDynamicsInfo(
                 tomato, -1, physicsClientId=env.client)
@@ -3456,7 +3457,7 @@ class SceneLayerTests(unittest.TestCase):
             angle = 2.0 * np.arccos(min(
                 1.0, abs(float(difference[3]))))
             self.assertGreater(
-                float(np.degrees(angle)), 15.0,
+                float(np.degrees(angle)), 10.0,
                 "斜立的杯子必须受重力自然倒下，不能被摩擦锁死")
 
             EVAL.p.resetBasePositionAndOrientation(

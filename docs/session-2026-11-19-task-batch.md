@@ -5051,3 +5051,22 @@ Task 10 正式成功报告用时 `67.604 s`。末段右臂有 `147/339` 帧完�
 E:\python3.11.7\python.exe -m unittest tests.test_task_audit -v
 Ran 126 tests / OK
 ```
+
+### 2026-12-02 30 场景统一 H1-2 摩擦参数
+
+此前只有 Task 05 球和 Task 09 番茄保留 H1-2 的强接触参数，其余相机任务
+仍使用 `rollingFriction=0.01`、`spinningFriction=0.05` 且没有统一阻尼，
+所以 GR1-T2 下的球容易滚动。
+
+`reinforce_hand_object_contacts()` 现对每个相机任务的所有动态物体统一设置：
+
+```text
+lateralFriction=2.0
+rollingFriction=0.12
+spinningFriction=0.03
+linearDamping=0.30
+angularDamping=1.00
+```
+
+固定容器仍使用 `lateralFriction=1.2`。完整
+`tests.test_task_audit` 为 `126/126 OK`。
