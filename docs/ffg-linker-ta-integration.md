@@ -1,5 +1,46 @@
 # Linker FFG 与 Linker TA 实时遥操作接入设计
 
+## H1-2、GR1-T2 和 G1 的 FFG + LTA CAN 实时控制
+
+在包含 PyBullet 和 FFG 采集包的环境里，从仓库根目录安装可选的 CAN 依赖。
+
+```powershell
+python -m pip install -e ".[lta-can]"
+$env:PYTHONPATH = "$PWD/src;$PWD/gloves/src"
+$canInterface = Read-Host 'python-can 后端名称'
+$canChannel = Read-Host '适配器通道'
+```
+
+把后端和通道换成实际适配器所用的配置。设备用经典 CAN 1 Mbps。SocketCAN 的接口速率须由系统配置。每个控制会话只由一个客户端查询位置。 [python-can 适配器列表](https://python-can.readthedocs.io/en/stable/interfaces.html)
+
+先做一段静止、左肘慢弯、伸回的录制。下面的命令采集约十秒，同一文件里有原始报文、主机时间和解码后的角度。
+
+```powershell
+python -m teleoperation robot control --source ffg --robot h1_2 --parts arms --headless --frames 300 `
+  --ta-can $canInterface $canChannel --ta-record outputs/lta-calibration.jsonl
+```
+
+复制 `configs/lta` 对应的映射示例。在静止帧的 `positions_rad` 里读出源中位，填入 `source_zero_rad`，先只把左肘一行的 `enabled` 改为 `true`。核对实录里主要变化的轴，再填写 `gain`。同向为正，反向为负，绝对值可从 1 开始。`target_zero_rad` 为 `null` 时取这台仿真机器人加载后的关节读回角。单轴验收通过后再启用其余轴。H1-2 的前臂旋转候选是 `elbow_roll`，GR1-T2 是 `wrist_yaw`，G1 是 `wrist_roll`。示例的源通道和腕部对应关系需用左右两侧的隔离动作确认。
+
+```powershell
+python -m teleoperation robot control --source ffg --robot h1_2 --parts arms --side left `
+  --ta-replay outputs/lta-calibration.jsonl --ta-map h1_2 outputs/h1_2-map.json
+```
+
+补齐三份映射和两只手套的现有标定后，从同一个入口启动实时双臂双手控制。
+
+```powershell
+python -m teleoperation robot control --source ffg --robots h1_2 gr1_t2 g1 --parts both --side both `
+  --left-port $leftPort --left-calibration $leftCalibration `
+  --right-port $rightPort --right-calibration $rightCalibration `
+  --ta-can $canInterface $canChannel `
+  --ta-map h1_2 outputs/h1_2-map.json --ta-map gr1_t2 outputs/gr1_t2-map.json `
+  --ta-map g1 outputs/g1-map.json --report outputs/lta-live.json `
+  --record-results outputs/lta-commands.h5
+```
+
+运行中的态势按左右臂分别判断。缺包、已知故障和数据过期会让该侧保持。数据恢复后按速度限制接续，FFG 手指在同一控制帧中继续更新。CAN 初始查询设为 60 Hz、超时 15 ms、样本最大年龄 100 ms，可用 `--ta-rate-hz`、`--ta-timeout-ms`、`--ta-age-ms` 调整。查询协议没有设备周期号，接收窗口作为组包依据。报告记录每台每侧的控制状态、样本年龄、超限次数和仿真读回误差。
+
 ## 双手回放和 SDK 仿真入口
 
 在仓库根目录运行。Windows PowerShell 示例使用本机已有的 `teleoperation` Conda 环境。

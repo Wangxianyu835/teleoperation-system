@@ -15,7 +15,7 @@ from teleoperation.simulation.robot_output import RobotOutput
 class RobotControlSession:
     def __init__(self,backends,*,backend='dex',checkpoints=None,device='cpu',
                  arm_calibrate_frames=15,source_kind='camera',command_options=None,hand_selection=None,
-                 grasp_intent='off',camera_arms=None,ffg_hand=None):
+                 grasp_intent='off',camera_arms=None,ffg_hand=None,ta_mappers=None,ta_age_ms=100.):
         if grasp_intent not in ('off', 'pinch-fist'):
             raise ValueError('Unknown grasp-intent mode')
         if grasp_intent != 'off' and (source_kind != 'camera' or not any(
@@ -33,6 +33,10 @@ class RobotControlSession:
             base=b.spec.reference_frame(0,0.); values=b.read_state()
             initial[name]=replace(base,parts={k:replace(p,positions=values[k]) for k,p in base.parts.items()})
         self.assembler=RobotCommandAssembler(self.specs,initial)
+        self.ta_arms = None
+        if ta_mappers:
+            from .linker_ta_arm_control import LinkerTAArmControl
+            self.ta_arms = LinkerTAArmControl(backends, ta_mappers, initial, max_age_ms=ta_age_ms)
         if (source_kind == 'ffg') != (ffg_hand is not None):
             raise ValueError('FFG control requires its calibrated hand retargeter')
         self.ffg_hand = ffg_hand
@@ -93,7 +97,8 @@ class RobotControlSession:
         self._grasp_source_time = stamp
 
     def next_batch(self,raw,frame_id,control_seconds,*,new_observation=True,source_now_s=None,
-                   integration_dt=None, motion_allowed=True):
+                   integration_dt=None, motion_allowed=True, ta_samples=None, ta_now_ns=None,
+                   ta_origin_ns=None):
         if not motion_allowed:
             raw, new_observation = None, False
         if (not np.isfinite(control_seconds) or control_seconds < 0
@@ -166,6 +171,11 @@ class RobotControlSession:
             for name, parts in self.camera_arms.solve(raw, dt, control_seconds=control_seconds,
                                                       new_observation=new_observation).items():
                 updates[name].update(parts)
+        if self.ta_arms is not None and motion_allowed:
+            for name, parts in self.ta_arms.updates(
+                    ta_samples or {}, self.assembler.previous, now_ns=ta_now_ns,
+                    origin_ns=ta_origin_ns, dt=dt).items():
+                updates[name].update(parts)
         batch=MappingProxyType({n:self.assembler.prepare(n,frame_id,control_seconds,updates[n]) for n in self.specs})
         self._pending_batch=batch
         self._pending_time=control_seconds
@@ -186,6 +196,8 @@ class RobotControlSession:
         self.previous_frame=next(iter(batch.values())).frame_id
         if self.camera_arms is not None:
             self.camera_arms.capture_actual()
+        if self.ta_arms is not None:
+            self.ta_arms.capture_actual(batch, self.output.read_state())
         self._pending_batch=None
         return receipt
 

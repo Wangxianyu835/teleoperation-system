@@ -1,4 +1,4 @@
-"""Convert calibrated Linker TA master axes to named TRON2A joints."""
+"""Convert calibrated Linker TA master axes to named robot joints."""
 
 import json
 from pathlib import Path
@@ -43,3 +43,64 @@ class LinkerTAArmMapper:
         if not np.isfinite(target).all():
             raise ValueError(f"Nonfinite Linker TA target for {side}")
         return np.clip(target, lower, upper)
+
+
+class NativeLinkerTAArmMapper:
+    """Calibrated CAN device angles, with optional bindings during commissioning."""
+
+    def __init__(self, spec, path):
+        profile = json.loads(Path(path).read_text(encoding="utf-8"))
+        if (not isinstance(profile, dict) or profile.get("schema") != "linker_ta_native_v1"
+                or profile.get("source") != "linker_ta_can_device_rad"
+                or profile.get("robot") != spec.robot_id):
+            raise ValueError(f"{path}: expected a CAN mapping for {spec.robot_id}")
+        self.axes = {}
+        for side, source_names in TA_NAMES.items():
+            part = spec.parts.get(f"{side}_arm")
+            rows = profile.get(side, [])
+            if part is None:
+                continue
+            if not isinstance(rows, list):
+                raise ValueError(f"{path}: {side} bindings must be a list")
+            targets = set()
+            sources = set()
+            axes = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError(f"{path}: expected a named {side} axis binding")
+                source, target = row.get("source"), row.get("target")
+                if (source not in source_names or target not in part.joint_names
+                        or source in sources or target in targets):
+                    raise ValueError(f"{path}: invalid or repeated {side} binding {source} -> {target}")
+                sources.add(source)
+                targets.add(target)
+                enabled = row.get("enabled", True)
+                if not isinstance(enabled, bool):
+                    raise ValueError(f"{path}: enabled must be true or false for {source} -> {target}")
+                if not enabled:
+                    continue
+                index = part.joint_names.index(target)
+                lower, upper = part.limits[index]
+                zero, gain = row.get("source_zero_rad"), row.get("gain")
+                target_zero = row.get("target_zero_rad")
+                values = (zero, gain) if target_zero is None else (zero, gain, target_zero)
+                if (any(type(value) not in (int, float) or not np.isfinite(value) for value in values)
+                        or not -np.pi <= zero <= np.pi or gain == 0
+                        or (target_zero is not None and not lower <= target_zero <= upper)):
+                    raise ValueError(f"{path}: invalid calibration for {source} -> {target}")
+                axes.append((index, source, zero, gain, target_zero, lower, upper))
+            if axes:
+                self.axes[side] = tuple(axes)
+        if not self.axes:
+            raise ValueError(f"{path}: enable and calibrate at least one selected LTA binding")
+
+    def map(self, sample, side, reference):
+        target = reference.copy()
+        saturated = 0
+        for index, source, zero, gain, target_zero, lower, upper in self.axes[side]:
+            delta = (sample.positions_rad[source] - zero + np.pi) % (2 * np.pi) - np.pi
+            start = reference[index] if target_zero is None else target_zero
+            requested = start + gain * delta
+            saturated += int(not lower <= requested <= upper)
+            target[index] = np.clip(requested, lower, upper)
+        return target, saturated

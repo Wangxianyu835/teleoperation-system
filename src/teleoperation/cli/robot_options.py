@@ -31,6 +31,16 @@ def configure(parser, *, replay=False):
         parser.add_argument(f'--{side}-port', help=f'FFG serial port for the {side} hand')
         parser.add_argument(f'--{side}-calibration', type=Path, help=f'FFG calibration JSON for the {side} hand')
     parser.add_argument('--ffg-age-ms', type=float, help='Maximum FFG sample age in ms (default: 100)')
+    ta = parser.add_mutually_exclusive_group()
+    ta.add_argument('--ta-can', nargs=2, metavar=('INTERFACE', 'CHANNEL'),
+                    help='LTA classic CAN backend and channel, for example socketcan can0')
+    ta.add_argument('--ta-replay', type=Path, help='Timed LTA CAN poll recording in JSONL format')
+    parser.add_argument('--ta-map', nargs=2, action='append', metavar=('ROBOT', 'PATH'),
+                        help='Calibrated LTA axis bindings, one file per selected robot')
+    parser.add_argument('--ta-record', type=Path, help='Record raw LTA CAN polls and decoded angles to JSONL')
+    parser.add_argument('--ta-age-ms', type=float, default=100.)
+    parser.add_argument('--ta-rate-hz', type=float, default=60.)
+    parser.add_argument('--ta-timeout-ms', type=float, default=15.)
     parser.add_argument('--tron2a-calibration', type=Path)
     parser.add_argument('--tron2a-urdf', type=Path)
     parser.add_argument('--tron2a-orientation-mode', choices=('fixed','forearm'), default='fixed')

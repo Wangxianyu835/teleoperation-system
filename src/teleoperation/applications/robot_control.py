@@ -9,6 +9,14 @@ def _ffg_side_values(args, suffix):
             if (value := getattr(args, f'{side}_{suffix}', None)) is not None}
 
 
+def _ta_paths(args):
+    pairs = getattr(args, 'ta_map', None) or ()
+    paths = {robot: Path(path) for robot, path in pairs}
+    if len(paths) != len(pairs):
+        raise ValueError('Provide only one LTA mapping per robot')
+    return paths
+
+
 def preflight(args):
     targets=resolve_robot_targets(args.robot,args.robots)
     if getattr(args, 'preview', False) and (args.source != 'camera' or args.headless):
@@ -30,10 +38,17 @@ def preflight(args):
     ports = _ffg_side_values(args, 'port')
     ffg_calibrations = _ffg_side_values(args, 'calibration')
     ffg_age = getattr(args, 'ffg_age_ms', None)
+    ta_can, ta_replay = getattr(args, 'ta_can', None), getattr(args, 'ta_replay', None)
+    ta_record = getattr(args, 'ta_record', None)
+    ta_paths = _ta_paths(args)
+    ta_enabled = bool(ta_can or ta_replay)
     if args.source == 'ffg':
-        if args.parts != 'hands' or 'tron2a_l21' in targets:
-            raise ValueError('FFG robot control requires --parts hands with h1_2, gr1_t2 or g1')
-        selected_sides = {'left', 'right'} if args.side == 'both' else {args.side}
+        if 'tron2a_l21' in targets:
+            raise ValueError('FFG robot control requires h1_2, gr1_t2 or g1')
+        if args.parts != 'hands' and not ta_enabled:
+            raise ValueError('Choose --parts hands or supply --ta-can or --ta-replay for the arms')
+        selected_sides = set() if args.parts == 'arms' else (
+            {'left', 'right'} if args.side == 'both' else {args.side})
         if ports.keys() != selected_sides or ffg_calibrations.keys() != selected_sides:
             raise ValueError('Provide an FFG port and calibration for each selected side')
         port_names = [port.strip().casefold() for port in ports.values()]
@@ -45,6 +60,19 @@ def preflight(args):
             raise ValueError('FFG uses the calibrated joint mapping; NN and checkpoints require camera or Vision Pro')
     elif ports or ffg_calibrations or ffg_age is not None:
         raise ValueError('FFG serial and calibration options require --source ffg')
+    if ta_enabled:
+        if args.source != 'ffg' or args.parts == 'hands':
+            raise ValueError('LTA inputs require --source ffg and --parts arms or both')
+        if ta_can and ta_replay or ta_record and not ta_can:
+            raise ValueError('Choose one LTA input. --ta-record requires a live CAN adapter')
+        if set(ta_paths) != set(targets) and (ta_paths or not (ta_record and args.parts == 'arms')):
+            raise ValueError('Provide one --ta-map per selected robot, or record CAN with --parts arms to calibrate')
+        age, rate, timeout = args.ta_age_ms, args.ta_rate_hz, args.ta_timeout_ms
+        if not np.isfinite((age, rate, timeout)).all() or not (
+                1 <= rate <= 200 and 0.1 <= timeout <= min(1000 / rate, age) and age <= 1000):
+            raise ValueError('LTA requires 1–200 Hz and a positive timeout within the poll period and sample age')
+    elif ta_paths or ta_record:
+        raise ValueError('LTA mapping and recording require a CAN input')
     arms=args.parts!='hands'
     if args.source == 'camera' and arms and 'tron2a_l21' in targets:
         if args.tron2a_calibration is None:
@@ -57,12 +85,13 @@ def preflight(args):
     models={('l21' if n=='tron2a_l21' else n) for n in targets} if args.parts!='arms' else set()
     if (args.backend=='dex' or not models) and checkpoints: raise ValueError('No NN weights apply to this configuration')
     if args.backend=='nn' and models!=set(checkpoints): raise ValueError('Provide one shared checkpoint per selected hand model')
-    input_paths = [*checkpoints.values(), *ffg_calibrations.values(), args.input_h5, args.tron2a_calibration]
+    input_paths = [*checkpoints.values(), *ffg_calibrations.values(), *ta_paths.values(),
+                   args.input_h5, args.tron2a_calibration, ta_replay]
     for path in input_paths:
         if path is not None and not path.is_file(): raise FileNotFoundError(path)
-    for path in (args.record_results,args.report):
+    for path in (args.record_results,args.report,ta_record):
         if path is not None and path.exists(): raise FileExistsError(path)
-    destinations=[p.resolve() for p in (args.record_results,args.report) if p is not None]
+    destinations=[p.resolve() for p in (args.record_results,args.report,ta_record) if p is not None]
     inputs=[p.resolve() for p in input_paths if p is not None]
     if len(destinations)!=len(set(destinations)) or set(destinations).intersection(inputs):
         raise ValueError('Outputs must differ from inputs and each other')
@@ -98,6 +127,12 @@ def run(args):
         validate_camera_resources(args)
     specs={n:load_robot_control_spec(n,resource_overrides={'parts':args.parts,'side':args.side,
              **({'urdf_path':args.tron2a_urdf} if n=='tron2a_l21' and args.tron2a_urdf else {})}) for n in targets}
+    ta_paths = _ta_paths(args)
+    ta_mappers = {}
+    if ta_paths:
+        from teleoperation.retargeting.arm.linker_ta_mapping import NativeLinkerTAArmMapper
+        ta_mappers = {name: NativeLinkerTAArmMapper(specs[name], path) for name, path in ta_paths.items()}
+    use_ta = bool(args.ta_can or args.ta_replay)
     # Validate the selected hand mapping or weights before opening the device or GUI.
     ffg_hand = hand_selection = None
     if args.source == 'ffg':
@@ -133,13 +168,14 @@ def run(args):
         raise ValueError('Pose visibility must be within [0,1]')
     asset_paths={s.urdf_path.resolve() for s in specs.values() if s.urdf_path is not None}
     asset_paths.update(p.resolve() for p in (args.model_asset_path,args.pose_model_asset_path) if p is not None)
-    if any(p is not None and p.resolve() in asset_paths for p in (args.report,args.record_results)):
+    if any(p is not None and p.resolve() in asset_paths for p in (args.report,args.record_results,args.ta_record)):
         raise ValueError('Output must not overwrite robot or detector assets')
     with ExitStack() as resources:
         group=SimulationGroup(gui=not args.headless); resources.callback(group.close)
         backends={n:RobotPartSceneBuilder().build(s,group=group,
                      base_pose=(i*2.2,0.,.8) if len(specs)>1 else None,
-                     calibration=calibration if n=='tron2a_l21' else None,geometry=args.geometry)
+                     calibration=calibration if n=='tron2a_l21' else None,geometry=args.geometry,
+                     solve_arms=not use_ta)
                   for i,(n,s) in enumerate(specs.items())}
         camera_arms = None
         if args.source == 'camera' and args.parts != 'hands':
@@ -147,12 +183,13 @@ def run(args):
             camera_arms = CameraArmControllers(backends, args, tron_controller)
         session=RobotControlSession(backends,camera_arms=camera_arms,backend=args.backend,checkpoints=checkpoints,device=args.device,
                     arm_calibrate_frames=args.arm_calibrate_frames,source_kind=args.source,hand_selection=hand_selection,
-                    ffg_hand=ffg_hand,
+                    ffg_hand=ffg_hand, ta_mappers=ta_mappers, ta_age_ms=args.ta_age_ms,
                     grasp_intent=getattr(args,'grasp_intent','off'),
                     command_options={'filter_mode':args.joint_filter,'alpha':args.filter_alpha,
                         'max_velocity':args.joint_max_velocity,'kalman_q':args.kalman_q,'kalman_r':args.kalman_r})
         resources.callback(session.close)
         writer=None
+        ta_metadata = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in ta_paths.items()}
         if args.record_results is not None:
             from teleoperation.data.robot_command_recording import RobotCommandWriter
             metadata={'source':args.source,'parts':args.parts,'side':args.side,'geometry':args.geometry,
@@ -161,6 +198,8 @@ def run(args):
                       'hand_checkpoint_sha256':{name:hashlib.sha256(path.read_bytes()).hexdigest() for name,path in checkpoints.items()}}
             from teleoperation.runtime_metadata import runtime_metadata
             metadata['runtime']=runtime_metadata()
+            if use_ta:
+                metadata['ta_map_sha256'] = ta_metadata
             if calibration is not None:
                 metadata['calibration']=calibration.to_dict()
                 metadata['calibration_sha256']=hashlib.sha256(args.tron2a_calibration.read_bytes()).hexdigest()
@@ -168,6 +207,23 @@ def run(args):
         source=_open_source(args); resources.callback(source.close if hasattr(source,'close') else source.release)
         if ffg_hand is not None:
             source.start()
+        ta_source = None
+        if use_ta:
+            from teleoperation.inputs.linker_ta_can import LinkerTACANReplay, LinkerTACANSource
+            if args.ta_replay:
+                ta_source = LinkerTACANReplay(resources.enter_context(args.ta_replay.open(encoding='utf-8')))
+            else:
+                recording = None
+                if args.ta_record:
+                    args.ta_record.parent.mkdir(parents=True, exist_ok=True)
+                    recording = resources.enter_context(args.ta_record.open('x', encoding='utf-8'))
+                ta_source = LinkerTACANSource.from_adapter(
+                    *args.ta_can, rate_hz=args.ta_rate_hz, timeout_ms=args.ta_timeout_ms, recording=recording,
+                )
+                resources.callback(ta_source.close)
+            ta_origin_ns = time.monotonic_ns()
+            if args.ta_can:
+                ta_source.start()
         from .camera_preview import open_control_preview
         preview = open_control_preview(args, resources, source,
                                        status=None if camera_arms is None else camera_arms.preview_status)
@@ -192,7 +248,13 @@ def run(args):
                     if origin is None:origin=stamp
                     seconds=stamp-origin
                 else:seconds=time.perf_counter()-started
-                batch=session.next_batch(raw,count,seconds,new_observation=raw is not None)
+                ta_options = {}
+                if ta_source is not None:
+                    now_ns = time.monotonic_ns()
+                    seconds = (now_ns - ta_origin_ns) / 1e9
+                    ta_options = dict(ta_samples=ta_source.latest(now_ns), ta_now_ns=now_ns,
+                                      ta_origin_ns=ta_origin_ns)
+                batch=session.next_batch(raw,count,seconds,new_observation=raw is not None,**ta_options)
                 dt=1/30 if previous is None else (stamp-previous if replaying else seconds-last_seconds)
                 try:receipt=session.submit(batch,steps=max(1,min(24,round(min(dt,.1)*240))))
                 except BaseException:
@@ -214,12 +276,23 @@ def run(args):
             report['arms'] = camera_arms.summary()
         if ffg_hand is not None:
             report['ffg'] = ffg_hand.summary()
+        if ta_source is not None:
+            if args.ta_can:
+                ta_source.close()
+            report['arm_mode'] = 'lta-can-joints' if ta_mappers else 'lta-can-recording'
+            report['ta'] = {**ta_source.summary(), 'map_sha256': ta_metadata}
+            if session.ta_arms is not None:
+                report['arms'] = session.ta_arms.summary()
         if writer is not None:
             writer.set_metadata('grasp_intent', report['grasp_intent'])
             writer.set_metadata('arm_mode', report['arm_mode'])
             writer.set_metadata('hands', report['hands'])
             if ffg_hand is not None:writer.set_metadata('ffg', report['ffg'])
             if camera_arms is not None:writer.set_metadata('arms',report['arms'])
+            if ta_source is not None:
+                writer.set_metadata('ta', report['ta'])
+                if 'arms' in report:
+                    writer.set_metadata('arms', report['arms'])
         if args.report:
             args.report.parent.mkdir(parents=True,exist_ok=True)
             with args.report.open('x',encoding='utf-8') as f:json.dump(report,f,indent=2)
