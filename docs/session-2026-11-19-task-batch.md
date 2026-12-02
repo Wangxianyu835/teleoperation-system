@@ -5070,3 +5070,6 @@ angularDamping=1.00
 
 固定容器仍使用 `lateralFriction=1.2`。完整
 `tests.test_task_audit` 为 `126/126 OK`。
+
+随后固定任务物体和桌面也统一改为强侧摩擦 `2.0`，移除固定容器
+`lateralFriction=1.2` 的例外。完整测试仍为 `126/126 OK`。

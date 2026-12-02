@@ -6967,6 +6967,7 @@ def reinforce_hand_object_contacts(
             continue
 
     objects = []
+    static_objects = []
     for key, body in env.task.objects.items():
         if key == TABLE_KEY:
             continue
@@ -6974,6 +6975,16 @@ def reinforce_hand_object_contacts(
             mass = float(p.getDynamicsInfo(
                 body, -1, physicsClientId=env.client)[0])
             if mass <= 0.0:
+                p.changeDynamics(
+                    body, -1,
+                    lateralFriction=friction,
+                    spinningFriction=TASK05_OBJECT_SPINNING_FRICTION,
+                    rollingFriction=TASK05_OBJECT_ROLLING_FRICTION,
+                    linearDamping=TASK05_OBJECT_LINEAR_DAMPING,
+                    angularDamping=TASK05_OBJECT_ANGULAR_DAMPING,
+                    restitution=0.0,
+                    physicsClientId=env.client)
+                static_objects.append(key)
                 continue
             low, high = aabb(env.client, body)
             radius = max(0.001, 0.45 * float(
@@ -7001,6 +7012,17 @@ def reinforce_hand_object_contacts(
             })
         except p.error:
             continue
+    table = env.task.objects.get(TABLE_KEY)
+    if table is not None:
+        p.changeDynamics(
+            table, -1,
+            lateralFriction=friction,
+            spinningFriction=TASK05_OBJECT_SPINNING_FRICTION,
+            rollingFriction=TASK05_OBJECT_ROLLING_FRICTION,
+            linearDamping=TASK05_OBJECT_LINEAR_DAMPING,
+            angularDamping=TASK05_OBJECT_ANGULAR_DAMPING,
+            restitution=0.0,
+            physicsClientId=env.client)
     details = {"side": side, "hand_links": len(hand_links),
                "hand_link_indices": [int(link) for link in hand_links],
                "hand_collision_margin_m": HAND_COLLISION_MARGIN_M,
@@ -7009,7 +7031,9 @@ def reinforce_hand_object_contacts(
                    HAND_LINK_PHYSICAL_MASS_KG
                    if lighten_h1_hand else None),
                "lateral_friction": friction,
-               "objects": objects}
+               "objects": objects,
+               "static_objects": static_objects,
+               "table_lateral_friction": friction}
     if hand_links or objects:
         print("[contact] hand collision reinforced: %d finger links, %s"
               % (len(hand_links), ", ".join(

@@ -2841,6 +2841,12 @@ class SceneLayerTests(unittest.TestCase):
             self.assertEqual(
                 EVAL.TASK05_OBJECT_ANGULAR_DAMPING,
                 setup["object_dynamics"]["angular_damping"])
+            for name in ("pot", "table"):
+                self.assertEqual(
+                    EVAL.TASK05_OBJECT_LATERAL_FRICTION,
+                    float(EVAL.p.getDynamicsInfo(
+                        env.task.objects[name], -1,
+                        physicsClientId=env.client)[1]))
 
             before = np.asarray(pot, dtype=np.float64)
             for _ in range(240):
