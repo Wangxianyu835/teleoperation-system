@@ -2,6 +2,8 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateRange(1, 30)]
     [int]$TaskNumber,
+    [ValidateSet("h1_2", "gr1_t2", "g1")]
+    [string]$Robot = "gr1_t2",
     [switch]$Force
 )
 
@@ -14,7 +16,9 @@ if ($null -eq $entry) {
     throw "Task $TaskNumber is missing from camera30_manifest.json"
 }
 
-$outRoot = Join-Path $root "outputs\paper_eval\camera30_20261128"
+$outRoot = Join-Path $root (
+    "outputs\paper_eval\camera30_20261128" `
+    + $(if ($Robot -eq "h1_2") { "" } else { "_$Robot" }))
 $stateDir = Join-Path $outRoot "_state"
 $snapshotDir = Join-Path $outRoot "snapshots"
 $reportPath = Join-Path $outRoot ("vision_{0:D2}_{1}.json" -f $entry.id, $entry.task)
@@ -47,8 +51,8 @@ try {
     $lock.Write($lockText, 0, $lockText.Length)
     $lock.Flush()
 
-    Write-Host ("=== TASK {0:D2}/30: {1} | side={2} | strategy={3} ===" -f `
-        $entry.id, $entry.task, $entry.side, $entry.strategy) -ForegroundColor Cyan
+    Write-Host ("=== TASK {0:D2}/30: {1} | robot={2} | side={3} | strategy={4} ===" -f `
+        $entry.id, $entry.task, $Robot, $entry.side, $entry.strategy) -ForegroundColor Cyan
     Write-Host ("report: {0}" -f $reportPath)
     Write-Host ("telemetry: {0}" -f $telemetryPath)
 
@@ -61,7 +65,7 @@ try {
     $taskArgs = @(
         $taskEval,
         "--task", $entry.task,
-        "--robot", "h1_2",
+        "--robot", $Robot,
         "--policy", "camera",
         "--side", $entry.side,
         "--trials", "1",
@@ -92,7 +96,8 @@ try {
     $marker = Join-Path $stateDir ("task_{0:D2}_{1}.done" -f $entry.id, $entry.task)
     $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
     Set-Content -LiteralPath $marker -Encoding UTF8 `
-        -Value ("{0}`nstatus={1}`nreport={2}" -f $stamp, $status, $reportPath)
+        -Value ("{0}`nstatus={1}`nrobot={2}`nreport={3}" -f `
+            $stamp, $status, $Robot, $reportPath)
     Write-Host ("=== TASK {0:D2} COMPLETE: {1} ===" -f $entry.id, $status) `
         -ForegroundColor $(if ($status -eq "success") { "Green" } else { "Yellow" })
 } finally {

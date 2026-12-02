@@ -83,6 +83,11 @@ powershell -NoProfile -ExecutionPolicy Bypass `
   -File F:\simulation_platform\devtools\run_camera_task.ps1 -TaskNumber 1
 ```
 
+统一入口当前默认机器人是 `gr1_t2`，结果写入
+`outputs\paper_eval\camera30_20261128_gr1_t2`。H1-2 历史结果仍保留在
+`outputs\paper_eval\camera30_20261128`；需要切回时显式传
+`-Robot h1_2`。
+
 PyCharm 对应入口：
 
 ```text
