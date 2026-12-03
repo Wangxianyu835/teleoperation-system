@@ -240,6 +240,37 @@ class Tron2AUnifiedControlTests(unittest.TestCase):
         for batch,_ in rows:
             self.assertEqual(batch['g1'].timestamp,batch['tron2a_l21'].timestamp)
 
+    def test_right_l21_thumb_tracks_and_holds_after_reopening(self):
+        from teleoperation.robots.control_spec import load_robot_control_spec
+        from teleoperation.simulation.robot_backends import SimulationGroup
+        from teleoperation.simulation.robot_part_scene import RobotPartSceneBuilder
+        from teleoperation.simulation.robot_output import RobotOutput
+
+        spec = load_robot_control_spec('tron2a_l21', resource_overrides={'parts': 'hands', 'side': 'right'})
+        group = SimulationGroup()
+        self.addCleanup(group.close)
+        backend = RobotPartSceneBuilder().build(spec, group=group, geometry='simplified', solve_arms=False)
+        output = RobotOutput({'tron2a_l21': backend})
+        reference = spec.reference_frame(0, 0.)
+        hand = reference.parts['right_hand']
+        thumb = [hand.joint_names.index(name) for name in
+                 ('thumb_cmc_yaw', 'thumb_cmc_pitch', 'thumb_mcp', 'thumb_ip')]
+        closed = hand.positions.copy()
+        closed[thumb] = [1.6, .45, .76, .87]
+        settled = []
+        for index in range(210):
+            fraction = np.clip(min(index / 60, (150 - index) / 60), 0., 1.)
+            target = hand.positions + fraction * (closed - hand.positions)
+            frame = replace(reference, frame_id=index, timestamp=index / 30,
+                            parts={'right_hand': replace(hand, positions=target)})
+            output.submit({'tron2a_l21': frame}, steps=8)
+            actual = output.read_state()['tron2a_l21']['right_hand']
+            if index in (89, 209):
+                np.testing.assert_allclose(actual[thumb], target[thumb], atol=.08)
+            if index >= 180:
+                settled.append(actual[thumb])
+        self.assertLess(np.ptp(settled, axis=0).max(), .01)
+
     def test_all_parts_and_sides_share_one_group_and_preserve_disabled_joints(self):
         from teleoperation.robots.control_spec import load_robot_control_spec
         from teleoperation.simulation.robot_backends import SimulationGroup

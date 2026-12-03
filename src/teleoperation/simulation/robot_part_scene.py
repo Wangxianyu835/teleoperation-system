@@ -9,6 +9,20 @@ from teleoperation.robots.specification import ROBOT_SPECS,arm_neutral_positions
 from teleoperation.contracts.hand_control import HandJointCommand
 
 
+def correct_right_l21_thumb_dynamics(p, client, body, joint_indices):
+    """Replace the duplicated masses in the shipped right L21 thumb."""
+    # Use the corresponding left L21 link masses in kg as simulation estimates.
+    reference_masses = {"thumb_cmc_yaw": 0.00061230158, "thumb_ip": 0.00310189618}
+    for name, mass in reference_masses.items():
+        index = joint_indices[name]
+        original_mass, _, inertia = p.getDynamicsInfo(body, index, physicsClientId=client)[:3]
+        if not np.isclose(original_mass, 0.083709650865222, rtol=0., atol=1e-9):
+            continue
+        scaled_inertia = tuple(moment * mass / original_mass for moment in inertia)
+        p.changeDynamics(body, index, mass=mass, localInertiaDiagonal=scaled_inertia,
+                         physicsClientId=client)
+
+
 def visible_part_links(root,spec):
     if spec.display=='both':return {n.get('name') for n in root.findall('link')}
     joints={j.get('name'):j for j in root.findall('joint')}
@@ -250,6 +264,8 @@ class RobotPartSceneBuilder:
             part_bodies[side+'_hand']=body
             names[body]={p.getJointInfo(body,i,physicsClientId=scene.cid)[1].decode():i
                          for i in range(p.getNumJoints(body,physicsClientId=scene.cid))}
+            if side == 'right':
+                correct_right_l21_thumb_dynamics(p, scene.cid, body, names[body])
             for name,q in zip(spec.parts[side+'_hand'].joint_names,spec.parts[side+'_hand'].reference):
                 p.resetJointState(body,names[body][name],q,physicsClientId=scene.cid)
                 p.setJointMotorControl2(body,names[body][name],p.POSITION_CONTROL,
