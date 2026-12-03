@@ -1,0 +1,17 @@
+{
+  "task_id": 9,
+  "task": "pottomato",
+  "robot": "gr1_t2",
+  "status": "failed",
+  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\vision_09_pottomato.json",
+  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\telemetry_09_pottomato.jsonl",
+  "error": null,
+  "image_counts": {
+    "start": 1,
+    "grasp": 0,
+    "release": 0,
+    "final": 0,
+    "legacy": 10
+  },
+  "updated": "2026-12-03 19:36:16"
+}
