@@ -5295,4 +5295,44 @@ E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
 Ran 134 tests / OK
 ```
 
-Task 03 当前状态为 `failed`，等待使用修复后的场景重新进行摄像头正式测试。
+修复后重测已生成正式 JSON：`success=true`、完成时间 `97.142 s`，
+方块初始与盘心间距 `110 mm`，最终进入盘子范围；Task 03 正式状态为
+`success`。
+
+### 2026-12-03 GR1-T2 Task 04 圆柱轴倾角判据
+
+用户现场确认杯子当前姿态可以认为已经立起。检查遥测末帧：
+
+```text
+cup position = [0.343689, 0.219864, 1.180635]
+quaternion   = [0.196779, -0.141646, 0.733872, 0.634544]
+cylinder local +Z in world = [0.109060, -0.457630, 0.882429]
+tilt from vertical = 28.06 deg
+```
+
+旧判据使用欧拉角 `roll/pitch < 0.2 rad`，把 yaw 变化混进了“是否立起”的
+定义。现改为直接计算圆柱局部 `+Z` 轴与世界 `+Z` 的夹角，阈值取用户确认的
+`30 deg`；同时要求杯子中心高于当前桌面 `20 mm`，不再使用场景抬升前的
+绝对高度 `z > 0.42 m`。
+
+当前试次只有 842 帧遥测，没有正式 JSON，因此不能直接改成成功。遥测中
+`28.06 deg` 已连续保持 77 个相机帧，但该试次已按中断试次归档：
+
+```text
+outputs\paper_eval\camera30_20261128_gr1_t2\legacy\
+  telemetry_04_uprearcup_right.incomplete_no_report_20261203_134703.jsonl
+paper_figures\gr1_t2\task_04_uprearcup\legacy\
+  uprearcup_gr1_t2_right_start.incomplete_no_report_20261203_134703.png
+```
+
+验证：
+
+```text
+TaskChecksTests.test_uprearcup_accepts_a_bounded_cylinder_tilt
+Ran 1 test / OK
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+Ran 135 tests / OK
+```
+
+Task 04 仍等待使用新判据重跑并生成完整正式 JSON。

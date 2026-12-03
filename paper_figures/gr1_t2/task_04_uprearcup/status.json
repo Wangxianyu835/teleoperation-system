@@ -3,15 +3,15 @@
   "task": "uprearcup",
   "robot": "gr1_t2",
   "status": "failed",
-  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\vision_04_uprearcup.json",
-  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\telemetry_04_uprearcup.jsonl",
-  "error": "RuntimeError: Task did not produce a complete report (exit=1)",
+  "report": null,
+  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\legacy\\telemetry_04_uprearcup_right.incomplete_no_report_20261203_134703.jsonl",
+  "error": "试次未生成正式 JSON，已移入 legacy；杯子末帧轴倾角 28.06°，判据已改为 30°",
   "image_counts": {
-    "start": 1,
+    "start": 0,
     "grasp": 0,
     "release": 0,
     "final": 0,
-    "legacy": 0
+    "legacy": 1
   },
-  "updated": "2026-12-03 13:47:04"
+  "updated": "2026-12-03 13:49:16"
 }

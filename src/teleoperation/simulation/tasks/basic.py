@@ -2,6 +2,19 @@ import numpy as np
 import pybullet as p
 from .base import BaseTask
 from .registry import register_task
+
+
+UPREARCUP_MAX_TILT_DEG = 30.0
+
+
+def cylinder_tilt_from_vertical_deg(orientation) -> float:
+    """Angle between the cylinder's local +Z axis and world +Z."""
+    rotation = np.asarray(
+        p.getMatrixFromQuaternion(orientation), dtype=float).reshape(3, 3)
+    return float(np.degrees(np.arccos(
+        np.clip(abs(float(rotation[2, 2])), -1.0, 1.0))))
+
+
 @register_task('pushcube')
 class PushCube(BaseTask):
     """将方块推到蓝色目标区域"""
@@ -95,9 +108,12 @@ class UpRearCup(BaseTask):
 
     def check_success(self) -> bool:
         _, orn = self.get_object_pose('cup')
-        euler = np.array(p.getEulerFromQuaternion(orn))
-        # 杯子应该直立（roll和pitch接近0）
-        return abs(euler[0]) < 0.2 and abs(euler[1]) < 0.2 and self.get_object_position('cup')[2] > 0.42
+        table_high = p.getAABB(
+            self.objects['table'], physicsClientId=self.client)[1]
+        return (
+            cylinder_tilt_from_vertical_deg(orn)
+            <= UPREARCUP_MAX_TILT_DEG
+            and self.get_object_position('cup')[2] > table_high[2] + 0.02)
 
 
 @register_task('balltrashcan')

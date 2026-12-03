@@ -2376,6 +2376,30 @@ class TaskChecksTests(unittest.TestCase):
         if cls.client >= 0:
             p.disconnect(cls.client)
 
+    def test_uprearcup_accepts_a_bounded_cylinder_tilt(self):
+        import pybullet as p
+        from teleoperation.simulation.tasks import get_task
+
+        task = get_task("uprearcup")(self.client)
+        try:
+            task.reset()
+            cup = task.objects["cup"]
+            table_high = p.getAABB(
+                task.objects["table"], physicsClientId=self.client)[1]
+            position = [0.3, 0.0, float(table_high[2]) + 0.06]
+            p.resetBasePositionAndOrientation(
+                cup, position,
+                p.getQuaternionFromEuler([0.0, np.radians(28.0), 0.0]),
+                physicsClientId=self.client)
+            self.assertTrue(task.check_success())
+            p.resetBasePositionAndOrientation(
+                cup, position,
+                p.getQuaternionFromEuler([0.0, np.radians(31.0), 0.0]),
+                physicsClientId=self.client)
+            self.assertFalse(task.check_success())
+        finally:
+            task._clear_objects()
+
     def test_pushcube_passes_all_four_checks(self):
         row = AUDIT.check_task(self.client, "pushcube", 120)
         self.assertEqual([], row["flags"], f"pushcube is supposed to be evaluable: {row}")
