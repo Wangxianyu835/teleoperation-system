@@ -5383,3 +5383,31 @@ Ran 137 tests / OK
 
 Task 06 的状态按用户确认的“最好一次”记为 `success`；状态文件中的报告
 指向恢复摘要而不是原始正式 JSON，避免把恢复摘要冒充完整原始报告。
+
+### 2026-12-03 GR1 单侧任务未使用左臂停放
+
+用户重新打开 Task 06 时，机器人左手伸进绿色杯子。FK 对比确认不是摄像头
+映射问题，而是 GR1 的加载中性姿势：
+
+```text
+loaded left wrist = [0.3207, 0.1972, 1.0530]  # 在杯子上方
+zero   left wrist = [0.0235, 0.2267, 0.7604]  # 垂在身体侧边
+```
+
+加载姿势的左肘为 `-1.218 rad`，使未使用左臂前伸到任务区域。现在
+`--side left/right` 的 GR1 摄像头单侧任务会把另一侧 7 个手臂关节归零；
+`--side both` 的双臂任务不调用该逻辑。右手控制、手部映射和双臂抓取均未改。
+
+新增测试验证：左臂 7 关节归零、右臂关节逐位不变。离屏复核图：
+
+```text
+outputs\tmp_task_eval\task06_gr1_left_arm_parked.png
+```
+
+验证：
+
+```text
+GR1 left-arm park + ballmug scene tests: Ran 2 tests / OK
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+Ran 138 tests / OK
+```

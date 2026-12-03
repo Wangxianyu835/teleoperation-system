@@ -6897,6 +6897,27 @@ def annotate_task_objects(env) -> list:
     return ids
 
 
+def park_unused_camera_arm(env, active_side: str) -> dict:
+    """Park GR1's unused arm at its downward zero pose during one-hand tasks."""
+    if (str(getattr(env, "robot_type", "")) != "gr1_t2"
+            or active_side not in ("left", "right")):
+        return {}
+    inactive_side = "left" if active_side == "right" else "right"
+    parked = []
+    for name in env.robot_loader.arm_joints.get(inactive_side, []):
+        index = env.robot_loader.all_joints.get(name)
+        if index is None:
+            continue
+        p.resetJointState(
+            env.robot_id, int(index), 0.0, physicsClientId=env.client)
+        parked.append(name)
+    details = {"side": inactive_side, "joints": parked, "pose": "zero"}
+    if parked:
+        print("[scene] unused %s arm parked at zero pose" % inactive_side,
+              flush=True)
+    return details
+
+
 def robot_contact_summary(env) -> dict:
     """Robot link <-> task-object contacts at the end of a trial.
 
@@ -7379,6 +7400,8 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                     scene_report["hand_contact_reinforcement"] = (
                         reinforce_hand_object_contacts(
                             env, side=options.get("side", "right")))
+                    scene_report["unused_arm_park"] = park_unused_camera_arm(
+                        env, options.get("side", "right"))
 
             camera_view = (
                 apply_camera_view(env, robot, camera_path) if render else {})

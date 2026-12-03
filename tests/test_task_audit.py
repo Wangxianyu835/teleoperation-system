@@ -3237,6 +3237,35 @@ class SceneLayerTests(unittest.TestCase):
                 policy.close()
             env.close()
 
+    def test_gr1_single_side_camera_parks_unused_left_arm(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="gr1_t2", task_name="ballmug", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            right_before = {
+                name: EVAL.p.getJointState(
+                    env.robot_id, int(env.robot_loader.all_joints[name]),
+                    physicsClientId=env.client)[0]
+                for name in env.robot_loader.arm_joints["right"]}
+            details = EVAL.park_unused_camera_arm(env, "right")
+            self.assertEqual("left", details["side"])
+            self.assertTrue(details["joints"])
+            for name in env.robot_loader.arm_joints["left"]:
+                angle = EVAL.p.getJointState(
+                    env.robot_id, int(env.robot_loader.all_joints[name]),
+                    physicsClientId=env.client)[0]
+                self.assertAlmostEqual(0.0, float(angle), places=8)
+            for name, before in right_before.items():
+                after = EVAL.p.getJointState(
+                    env.robot_id, int(env.robot_loader.all_joints[name]),
+                    physicsClientId=env.client)[0]
+                self.assertAlmostEqual(before, after, places=8)
+        finally:
+            env.close()
+
     def test_sphere_cage_pose_forms_multiple_physical_contacts(self):
         from teleoperation.simulation.environment import SimulationEnv
         from teleoperation.robots.hand_spec import load_hand_spec
