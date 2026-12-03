@@ -158,7 +158,7 @@ class FFGDevice:
             excludelist=[],
             baudrates=[baudrate],
             isdebug=self.config.serial_debug,
-            logger=self._callback_logger,
+            logger=self._callback_logger.log,
             log_position_packets=False,
             query_interval=query_loops,
         )

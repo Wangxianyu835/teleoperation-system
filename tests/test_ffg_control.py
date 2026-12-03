@@ -1,8 +1,11 @@
+import importlib.util
 import json
+import logging
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -10,9 +13,27 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "gloves" / "src")]
 
 from ffg_capture.api import FFGSample
+from ffg_capture.config import DeviceConfig
+from ffg_capture.device import FFGConnectionError, FFGSource
 from ffg_capture.frames import CHANNEL_NAMES, FFGChannelLayout
 from teleoperation.retargeting.hand.ffg_mapping import FFGJointMapper, make_mapper
 from teleoperation.robots.hand_spec import load_hand_spec
+
+
+class FFGSerialTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("serial"), "pyserial is required")
+    def test_open_error_is_reported_through_the_vendor_log_callback(self):
+        import serial
+
+        logger = logging.getLogger(__name__)
+        source = FFGSource(DeviceConfig(port="COM10", baudrates=(2_000_000,)), logger)
+        self.addCleanup(source.stop)
+        with (patch.object(serial, "Serial", side_effect=serial.SerialException("port unavailable")),
+              self.assertLogs(logger, level="ERROR") as logs,
+              self.assertRaises(FFGConnectionError) as raised):
+            source.start()
+        self.assertIn("port unavailable", logs.output[0])
+        self.assertNotIn("CallbackLogger", str(raised.exception))
 
 
 class FFGMappingTests(unittest.TestCase):
