@@ -78,6 +78,23 @@ class FFGCalibration:
         self._open = anchors["open"]
         self._span = _wrap_radians(anchors["fist"] - self._open)
         self.usable = np.abs(self._span) >= MIN_CALIBRATION_SPAN_RAD
+        self._opose = saved_anchors.get("opose")
+
+    def opose_fraction(self, channel_index: int) -> float | None:
+        anchor = self._opose
+        if not self.usable[channel_index] or not isinstance(anchor, dict) or anchor.get("stable") is not True:
+            return None
+        try:
+            angles = np.asarray(anchor.get("positions_rad"), dtype=np.float64)
+        except (TypeError, ValueError):
+            return None
+        if angles.shape != self._open.shape or not np.isfinite(angles[channel_index]):
+            return None
+        delta = _wrap_radians(angles[channel_index] - self._open[channel_index])
+        progress = delta / self._span[channel_index]
+        if abs(delta) < MIN_CALIBRATION_SPAN_RAD or not 0 < progress <= 1:
+            return None
+        return float(progress)
 
     def normalize(self, sample: FFGSample) -> np.ndarray | None:
         """Return unclipped fractions, with NaN for channels lacking a usable span."""
@@ -116,6 +133,7 @@ class FFGJointMapper:
         open_angles, travel = [], []
         seen_channels, seen_joints = set(), set()
         self._thumb_yaw_flexion = None
+        self._extended_thumb_yaw = None
         for binding in bindings:
             if not isinstance(binding, dict):
                 raise ValueError("Each FFG mapping binding must be an object")
@@ -155,6 +173,15 @@ class FFGJointMapper:
                     raise ValueError("Flexed-fingers target requires thumb yaw and reduced travel in the same direction")
                 self._thumb_yaw_flexion = (joint_index, start, (flexed_target - start) / (target - start))
                 self._opposition_fingers = fingers
+                use_opose = binding.get("extended_fingers_use_opose", False)
+                if not isinstance(use_opose, bool):
+                    raise ValueError("extended_fingers_use_opose must be boolean")
+                if use_opose:
+                    opose_fraction = self.calibration.opose_fraction(channel_index)
+                    if opose_fraction is None:
+                        LOGGER.warning("No usable O-pose for %s; using the open-to-fist span", channel)
+                    else:
+                        self._extended_thumb_yaw = (len(joints), opose_fraction)
             channels.append(channel)
             joints.append(joint)
             channel_indices.append(channel_index)
@@ -226,13 +253,19 @@ class FFGJointMapper:
             )
             # The proximal bends contribute less to clearance around the thumb.
             finger_flexion = max(index_pip, middle_pip, 0.4 * index_mcp, 0.4 * middle_mcp)
-            yaw_scale = np.interp(finger_flexion, (0.16, 0.50), (1.0, flexed_scale))
-            positions[yaw_index] = open_yaw + yaw_scale * (positions[yaw_index] - open_yaw)
+            finger_curl = np.interp(finger_flexion, (0.16, 0.50), (0.0, 1.0))
+            extended_yaw = positions[yaw_index]
+            flexed_yaw = open_yaw + flexed_scale * (extended_yaw - open_yaw)
+            if self._extended_thumb_yaw is not None:
+                binding_index, opose_fraction = self._extended_thumb_yaw
+                extended_fraction = np.clip(fraction[binding_index] / opose_fraction, 0.0, 1.0)
+                extended_yaw = open_yaw + extended_fraction * self._travel[binding_index]
+            positions[yaw_index] = extended_yaw + finger_curl * (flexed_yaw - extended_yaw)
             if self._thumb_grasp_targets is not None:
                 thumb_flexion = np.clip(fraction[self._thumb_pitch_binding], 0.0, 1.0)
                 thumb_opposition = fraction[self._thumb_yaw_binding]
                 # Blend only when the glove commands both thumb flexion and opposition.
-                grasp = (np.interp(finger_flexion, (0.16, 0.50), (0.0, 1.0))
+                grasp = (finger_curl
                          * np.interp(thumb_opposition, (0.4, 0.9), (0.0, 1.0))
                          * np.interp(thumb_flexion, (0.25, 0.45), (0.0, 1.0)))
                 indices = self._thumb_grasp_indices

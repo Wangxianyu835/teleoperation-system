@@ -125,6 +125,40 @@ class FFGMappingTests(unittest.TestCase):
             self.assertAlmostEqual(commands[side]["thumb_ip"], 0.87)
         self.assertEqual(commands["left"], commands["right"])
 
+    def test_right_opose_span_drives_full_thumb_yaw_only_with_extended_fingers(self):
+        yaw_channel = CHANNEL_NAMES.index("thumb_rotation_side_1")
+        open_angles = np.zeros(len(CHANNEL_NAMES))
+        fist_angles = np.ones(len(CHANNEL_NAMES))
+        opose_angles = fist_angles.copy()
+        opose_angles[yaw_channel] = 0.8
+        calibration = {
+            "schema_version": "ffg_raw_calibration_v2",
+            "device": {"side": "right"},
+            "unit": "rad",
+            "channel_names": list(CHANNEL_NAMES),
+            "anchors": {
+                name: {"stable": True, "positions_rad": angles}
+                for name, angles in (("open", open_angles), ("opose", opose_angles), ("fist", fist_angles))
+            },
+        }
+        profile = ROOT / "gloves" / "configs" / "ffg_l21_right_mapping.example.json"
+        spec = load_hand_spec("l21", "right")
+        mapper = FFGJointMapper(spec, calibration, profile)
+        extended = open_angles.copy()
+        extended[yaw_channel] = 0.8
+        result, fractions = mapper.map(FFGSample(0, 0, "right", extended))
+        self.assertAlmostEqual(result.named_positions()["thumb_cmc_yaw"], 1.6)
+        self.assertAlmostEqual(fractions[mapper.channels.index("thumb_rotation_side_1")], 0.8)
+
+        closed, _ = mapper.map(FFGSample(0, 0, "right", opose_angles))
+        del calibration["anchors"]["opose"]
+        with self.assertLogs("teleoperation.retargeting.hand.ffg_mapping", level="WARNING"):
+            legacy_mapper = FFGJointMapper(spec, calibration, profile)
+        legacy_extended, _ = legacy_mapper.map(FFGSample(0, 0, "right", extended))
+        legacy_closed, _ = legacy_mapper.map(FFGSample(0, 0, "right", opose_angles))
+        self.assertAlmostEqual(legacy_extended.named_positions()["thumb_cmc_yaw"], 1.28)
+        np.testing.assert_allclose(closed.positions, legacy_closed.positions, atol=1e-12, rtol=0)
+
     def test_native_thumb_opposition_reduces_travel_as_either_finger_bends(self):
         endpoints = {
             "h1_2": ((1.0, 0.4), (1.0, 0.4)),
