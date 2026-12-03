@@ -2,16 +2,16 @@
   "task_id": 3,
   "task": "pickplacecube",
   "robot": "gr1_t2",
-  "status": "failed",
-  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\legacy\\vision_03_pickplacecube.invalid_initial_overlap_20261202_214755.json",
-  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\legacy\\telemetry_03_pickplacecube_right.invalid_initial_overlap_20261202_214755.jsonl",
-  "error": "方块初始中心距盘心仅 53.7 mm，已在盘内；试次已移入 legacy",
+  "status": "success",
+  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\vision_03_pickplacecube.json",
+  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\telemetry_03_pickplacecube.jsonl",
+  "error": null,
   "image_counts": {
-    "start": 0,
-    "grasp": 0,
-    "release": 0,
-    "final": 0,
+    "start": 1,
+    "grasp": 3,
+    "release": 3,
+    "final": 1,
     "legacy": 2
   },
-  "updated": "2026-12-02 21:53:56"
+  "updated": "2026-12-02 22:00:26"
 }
