@@ -179,6 +179,8 @@ def run(args):
         from teleoperation.retargeting.arm.linker_ta_mapping import NativeLinkerTAArmMapper
         ta_mappers = {name: NativeLinkerTAArmMapper(specs[name], path) for name, path in ta_paths.items()}
     use_ta = bool(args.ta_can or args.ta_replay)
+    ta_execution = {name: {'arm_rest_pose_rad': mapper.rest_pose_rad} for name, mapper in ta_mappers.items()
+                    if mapper.rest_pose_rad}
     # Validate the selected hand mapping or weights before opening the device or GUI.
     ffg_hand = hand_selection = None
     if args.source == 'ffg':
@@ -221,7 +223,7 @@ def run(args):
         backends={n:RobotPartSceneBuilder().build(s,group=group,
                      base_pose=(i*2.2,0.,.8) if len(specs)>1 else None,
                      calibration=calibration if n=='tron2a_l21' else None,geometry=args.geometry,
-                     solve_arms=not use_ta)
+                     solve_arms=not use_ta,execution_config=ta_execution.get(n))
                   for i,(n,s) in enumerate(specs.items())}
         camera_arms = None
         if args.source == 'camera' and args.parts != 'hands':

@@ -39,11 +39,12 @@ class SimulationGroup:
 
 
 class NativeRobotBackend:
-    def __init__(self,spec,scene,physics_group,driver=None,*,create_driver=True):
+    def __init__(self,spec,scene,physics_group,driver=None,*,create_driver=True,arm_rest_pose=None):
         self.spec,self.scene,self.physics_group=spec,scene,physics_group
         self.robot=next(r for r in scene.robots if r['type']==spec.robot_id)
         self.bullet_binding = (scene.p, scene.cid, self.robot['body'])
         self.robot_id=spec.robot_id
+        self.execution_config = {'arm_rest_pose_rad': arm_rest_pose} if arm_rest_pose else {}
         if create_driver and driver is None and any(k.endswith('_arm') for k in spec.parts):
             from .arm_scene_driver import ArmSceneDriver
             driver=ArmSceneDriver(scene,sides=tuple(k.split('_')[0] for k in spec.parts if k.endswith('_arm')),

@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from teleoperation.inputs.linker_ta import TA_NAMES
+from teleoperation.robots.control_spec import validate_arm_rest_pose
 
 
 class LinkerTAArmMapper:
@@ -54,6 +55,7 @@ class NativeLinkerTAArmMapper:
                 or profile.get("source") != "linker_ta_can_device_rad"
                 or profile.get("robot") != spec.robot_id):
             raise ValueError(f"{path}: expected a CAN mapping for {spec.robot_id}")
+        self.rest_pose_rad = validate_arm_rest_pose(spec, profile.get("rest_pose_rad", {}))
         self.axes = {}
         for side, source_names in TA_NAMES.items():
             part = spec.parts.get(f"{side}_arm")
@@ -88,6 +90,9 @@ class NativeLinkerTAArmMapper:
                         or not -np.pi <= zero <= np.pi or gain == 0
                         or (target_zero is not None and not lower <= target_zero <= upper)):
                     raise ValueError(f"{path}: invalid calibration for {source} -> {target}")
+                rest_angle = self.rest_pose_rad.get(side, {}).get(target)
+                if rest_angle is not None and target_zero is not None and abs(target_zero - rest_angle) > 1e-9:
+                    raise ValueError(f"{path}: target_zero_rad for {target} differs from its rest angle")
                 axes.append((index, source, zero, gain, target_zero, lower, upper))
             if axes:
                 self.axes[side] = tuple(axes)

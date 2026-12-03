@@ -4,6 +4,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import numpy as np
 from teleoperation.paths import ROBOTS_ROOT
+from teleoperation.robots.control_spec import validate_arm_rest_pose
 from teleoperation.robots.specification import ROBOT_SPECS,arm_neutral_positions
 from teleoperation.contracts.hand_control import HandJointCommand
 
@@ -65,7 +66,7 @@ class RobotPartWorld:
         from .urdf_loader import create_ground
         create_ground(p,physicsClientId=self.cid)
 
-    def load_native(self,spec,base_pose=None):
+    def load_native(self,spec,base_pose=None,*,arm_rest_pose=None):
         source=spec.urdf_path or ROBOTS_ROOT/ROBOT_SPECS[spec.robot_id]['urdf']
         root=ET.parse(source).getroot(); visible=visible_part_links(root,spec)
         destination=Path(self._temporary.name)/(spec.robot_id+'.urdf')
@@ -73,7 +74,7 @@ class RobotPartWorld:
         from .urdf_loader import load_urdf
         pos=base_pose or (0.,0.,ROBOT_SPECS[spec.robot_id]['base_z'])
         body=load_urdf(destination,basePosition=pos,useFixedBase=True,physicsClientId=self.cid)
-        self._register(spec,body,visible)
+        self._register(spec,body,visible,arm_rest_pose=arm_rest_pose)
         if spec.display=='both':
             # Match the existing full-body scene's clearance before creating IK.
             p=self.p
@@ -87,9 +88,11 @@ class RobotPartWorld:
         self.frame_scene()
         return body
 
-    def _register(self,spec,body,visible):
+    def _register(self,spec,body,visible,*,arm_rest_pose=None):
         p=self.p; names={}; links={p.getBodyInfo(body,physicsClientId=self.cid)[0].decode():-1}
         neutral = arm_neutral_positions(spec.robot_id, spec.urdf_path)
+        for positions in (arm_rest_pose or {}).values():
+            neutral.update(positions)
         movable={}
         for i in range(p.getNumJoints(body,physicsClientId=self.cid)):
             info=p.getJointInfo(body,i,physicsClientId=self.cid)
@@ -171,9 +174,11 @@ class RobotPartSceneBuilder:
                 from types import SimpleNamespace
                 calibration=SimpleNamespace(safe_q=execution_config['safe_q'],hand_mount_pose=execution_config['hand_mount_pose'])
             return self._tron(spec,group,base_pose,calibration,geometry,execution_only or not solve_arms)
-        group.scene.load_native(spec,base_pose)
+        arm_rest_pose = validate_arm_rest_pose(spec, (execution_config or {}).get('arm_rest_pose_rad', {}))
+        group.scene.load_native(spec,base_pose,arm_rest_pose=arm_rest_pose)
         from .robot_backends import NativeRobotBackend
-        return NativeRobotBackend(spec,group.scene,group,create_driver=solve_arms and not execution_only)
+        return NativeRobotBackend(spec,group.scene,group,create_driver=solve_arms and not execution_only,
+                                  arm_rest_pose=arm_rest_pose)
 
     def _tron(self,spec,group,base_pose,calibration,geometry,execution_only=False):
         """Assemble TRON2A and selected L21 bodies in the group's existing world."""

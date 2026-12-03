@@ -163,6 +163,63 @@ class LinkerTACANTests(unittest.TestCase):
         self.assertEqual(clipped, 0)
 
     @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
+    def test_three_hanging_profiles_start_at_rest_and_use_it_for_first_can_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            capture = root / "can.jsonl"
+            capture.write_text("\n".join((
+                make_poll(0, left=-47, right=-19),
+                make_poll(40_000_000, left=-77, right=11),
+                make_poll(115_000_000),
+            )), encoding="utf-8")
+            recording = root / "commands.h5"
+            args = ["robot", "control", "--source", "ffg", "--robots", *TARGETS,
+                    "--parts", "arms", "--side", "both", "--headless", "--frames", "6",
+                    "--ta-replay", str(capture), "--record-results", str(recording)]
+            profiles = {}
+            for model in TARGETS:
+                path = ROOT / "configs" / "lta" / f"{model}-dual-elbow-hanging.json"
+                profiles[model] = json.loads(path.read_text(encoding="utf-8"))
+                args.extend(["--ta-map", model, str(path)])
+            initial = {}
+            write = RobotOutput.submit
+
+            def capture_initial(output, frames, *, steps):
+                if not initial:
+                    initial.update(output.read_state())
+                return write(output, frames, steps=steps)
+
+            # Drive deterministic 30 ms control ticks without changing the replay adapter.
+            clock = iter(range(0, 210_000_000, 30_000_000))
+            with (patch("teleoperation.applications.robot_control.monotonic_ns",
+                        side_effect=lambda: next(clock)),
+                  patch.object(RobotOutput, "submit", new=capture_initial), redirect_stdout(io.StringIO())):
+                self.assertEqual(main([*args, "--fps", "0"]), 0)
+            accepted = load_robot_recording(recording, TARGETS)
+            frames = [batch for batch, _ in accepted.iter_frames()]
+            self.assertEqual(len(frames), 6)
+            for model, profile in profiles.items():
+                self.assertEqual(accepted.metadata["execution_config"][model]["arm_rest_pose_rad"],
+                                 profile["rest_pose_rad"])
+                for side in ("left", "right"):
+                    with self.subTest(model=model, side=side):
+                        key = f"{side}_arm"
+                        commands = [batch[model].parts[key] for batch in frames]
+                        rest = profile["rest_pose_rad"][side]
+                        for name, angle in rest.items():
+                            self.assertAlmostEqual(initial[model][key][commands[0].joint_names.index(name)], angle)
+                        self.assertEqual([p.status for p in commands[:5]],
+                                         ["initialized", "tracking", "tracking", "tracking", "holding"])
+                        np.testing.assert_allclose(commands[0].positions, initial[model][key])
+                        np.testing.assert_allclose(commands[1].positions, initial[model][key])
+                        elbow = commands[0].joint_names.index(profile[side][0]["target"])
+                        self.assertLess(commands[3].positions[elbow], commands[1].positions[elbow])
+                        np.testing.assert_allclose(commands[4].positions, commands[3].positions)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["robot", "replay", "--robots", *TARGETS, "--headless",
+                                       "--input", str(recording)]), 0)
+
+    @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
     def test_three_robots_replay_arms_while_live_ffg_path_drives_both_hands(self):
         class Gloves:
             def start(self):
