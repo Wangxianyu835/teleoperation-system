@@ -13,10 +13,10 @@ $canChannel = Read-Host '适配器通道'
 
 把后端和通道换成实际适配器所用的配置。设备用经典 CAN 1 Mbps。SocketCAN 的接口速率须由系统配置。每个控制会话只由一个客户端查询位置。 [python-can 适配器列表](https://python-can.readthedocs.io/en/stable/interfaces.html)
 
-先做一段静止、左肘慢弯、伸回的录制。下面的命令采集约十秒，同一文件里有原始报文、主机时间和解码后的角度。
+先做一段左肘录制。终端收到左臂数据后会提示保持起始姿势两秒，再提示缓慢弯肘、伸回各两次，最后请你静止一秒并自动结束。全程约十一秒。录制包含原始报文、主机时间和解码后的角度。
 
 ```powershell
-python -m teleoperation robot control --source ffg --robot h1_2 --parts arms --headless --frames 300 `
+python -m teleoperation robot control --source ffg --robot h1_2 --parts arms --side left --headless `
   --ta-can $canInterface $canChannel --ta-record outputs/lta-calibration.jsonl
 ```
 

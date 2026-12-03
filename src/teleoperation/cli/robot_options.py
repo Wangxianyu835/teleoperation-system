@@ -37,7 +37,8 @@ def configure(parser, *, replay=False):
     ta.add_argument('--ta-replay', type=Path, help='Timed LTA CAN poll recording in JSONL format')
     parser.add_argument('--ta-map', nargs=2, action='append', metavar=('ROBOT', 'PATH'),
                         help='Calibrated LTA axis bindings, one file per selected robot')
-    parser.add_argument('--ta-record', type=Path, help='Record raw LTA CAN polls and decoded angles to JSONL')
+    parser.add_argument('--ta-record', type=Path,
+                        help='Record raw LTA CAN polls to JSONL. Omit axis maps for a guided elbow capture')
     parser.add_argument('--ta-age-ms', type=float, default=100.)
     parser.add_argument('--ta-rate-hz', type=float, default=60.)
     parser.add_argument('--ta-timeout-ms', type=float, default=15.)

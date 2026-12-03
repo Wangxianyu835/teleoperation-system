@@ -1,5 +1,6 @@
 """Unified robot control and replay application boundary."""
 from pathlib import Path
+from time import monotonic_ns
 import numpy as np
 from teleoperation.robots.control_spec import resolve_robot_targets
 
@@ -15,6 +16,51 @@ def _ta_paths(args):
     if len(paths) != len(pairs):
         raise ValueError('Provide only one LTA mapping per robot')
     return paths
+
+
+class _TAElbowCaptureGuide:
+    """Prompt at real-time stage boundaries while the CAN worker records."""
+
+    def __init__(self, side, waiting_since_ns):
+        self.sides = ('left', 'right') if side == 'both' else (side,)
+        elbow = {'left': '左肘', 'right': '右肘', 'both': '双肘'}[side]
+        bend = f'慢慢弯曲{elbow}，肩膀和手腕尽量保持不动。'
+        extend = f'慢慢伸回{elbow}，回到开始时的姿势。'
+        self.stages = (
+            (2, '保持起始姿势，肩、肘、腕都先别动。'),
+            (2, bend),
+            (2, extend),
+            (2, bend),
+            (2, extend),
+            (1, '保持起始姿势，直到终端提示录制完成。'),
+        )
+        self.waiting_since_ns = waiting_since_ns
+        self.stage_starts_ns = []
+        self.deadline_ns = waiting_since_ns
+        self.complete = False
+        self._print(f'准备录制{elbow}。请摆好起始姿势，等待 CAN 数据和动作提示。')
+
+    def advance(self, samples, now_ns):
+        if not self.stage_starts_ns and not all(
+                side in samples and not samples[side].fault_mask for side in self.sides):
+            if now_ns - self.waiting_since_ns >= 15_000_000_000:
+                raise RuntimeError('15 秒内未收到所选侧的有效 LTA CAN 数据。请检查供电和 CAN 连接。')
+            return
+        if now_ns < self.deadline_ns:
+            return
+        index = len(self.stage_starts_ns)
+        if index == len(self.stages):
+            self.complete = True
+            return
+        duration, instruction = self.stages[index]
+        self.stage_starts_ns.append(now_ns)
+        self.deadline_ns = now_ns + duration * 1_000_000_000
+        self._print(f'[{index + 1}/{len(self.stages)}] {instruction}（{duration} 秒）')
+
+    @staticmethod
+    def _print(message):
+        import sys
+        print(f'[LTA] {message}', file=sys.stderr, flush=True)
 
 
 def preflight(args):
@@ -207,7 +253,7 @@ def run(args):
         source=_open_source(args); resources.callback(source.close if hasattr(source,'close') else source.release)
         if ffg_hand is not None:
             source.start()
-        ta_source = None
+        ta_source = ta_guide = None
         if use_ta:
             from teleoperation.inputs.linker_ta_can import LinkerTACANReplay, LinkerTACANSource
             if args.ta_replay:
@@ -221,7 +267,9 @@ def run(args):
                     *args.ta_can, rate_hz=args.ta_rate_hz, timeout_ms=args.ta_timeout_ms, recording=recording,
                 )
                 resources.callback(ta_source.close)
-            ta_origin_ns = time.monotonic_ns()
+            ta_origin_ns = monotonic_ns()
+            if args.ta_record and not ta_mappers:
+                ta_guide = _TAElbowCaptureGuide(args.side, ta_origin_ns)
             if args.ta_can:
                 ta_source.start()
         from .camera_preview import open_control_preview
@@ -250,9 +298,14 @@ def run(args):
                 else:seconds=time.perf_counter()-started
                 ta_options = {}
                 if ta_source is not None:
-                    now_ns = time.monotonic_ns()
+                    now_ns = monotonic_ns()
                     seconds = (now_ns - ta_origin_ns) / 1e9
-                    ta_options = dict(ta_samples=ta_source.latest(now_ns), ta_now_ns=now_ns,
+                    ta_samples = ta_source.latest(now_ns)
+                    if ta_guide is not None:
+                        ta_guide.advance(ta_samples, now_ns)
+                        if ta_guide.complete:
+                            break
+                    ta_options = dict(ta_samples=ta_samples, ta_now_ns=now_ns,
                                       ta_origin_ns=ta_origin_ns)
                 batch=session.next_batch(raw,count,seconds,new_observation=raw is not None,**ta_options)
                 dt=1/30 if previous is None else (stamp-previous if replaying else seconds-last_seconds)
@@ -281,6 +334,12 @@ def run(args):
                 ta_source.close()
             report['arm_mode'] = 'lta-can-joints' if ta_mappers else 'lta-can-recording'
             report['ta'] = {**ta_source.summary(), 'map_sha256': ta_metadata}
+            if ta_guide is not None:
+                report['ta']['capture_guide'] = {
+                    'complete': ta_guide.complete, 'stage_starts_ns': ta_guide.stage_starts_ns,
+                }
+                status = '录制完成' if ta_guide.complete else '已停止录制，动作提示尚未走完'
+                ta_guide._print(f'{status}。文件已保存到 {args.ta_record.resolve()}')
             if session.ta_arms is not None:
                 report['arms'] = session.ta_arms.summary()
         if writer is not None:

@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
@@ -39,6 +39,46 @@ def make_poll(stamp, *, left=None, right=None):
 
 
 class LinkerTACANTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
+    def test_left_elbow_recording_prompts_after_can_arrival_and_stops_automatically(self):
+        class CAN:
+            def start(self):
+                pass
+
+            def latest(self, now_ns):
+                if now_ns < 4_000_000_000:
+                    return {"right": SimpleNamespace(fault_mask=0)}
+                return {"left": SimpleNamespace(fault_mask=None)}
+
+            def close(self):
+                pass
+
+            def summary(self):
+                return {}
+
+        clock = iter(range(0, 20_000_000_000, 1_000_000_000))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "recording.jsonl"
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (patch("teleoperation.applications.robot_control.monotonic_ns",
+                        side_effect=lambda: next(clock)),
+                  patch.object(LinkerTACANSource, "from_adapter", return_value=CAN()),
+                  redirect_stdout(stdout), redirect_stderr(stderr)):
+                self.assertEqual(main([
+                    "robot", "control", "--source", "ffg", "--robot", "h1_2", "--parts", "arms",
+                    "--side", "left", "--headless", "--fps", "0", "--ta-can", "fake", "0",
+                    "--ta-record", str(path),
+                ]), 0)
+            self.assertTrue(path.is_file())
+            report = json.loads(stdout.getvalue())
+        self.assertEqual(report["ta"]["capture_guide"], {
+            "complete": True, "stage_starts_ns": [i * 1_000_000_000 for i in range(4, 15, 2)],
+        })
+        prompts = stderr.getvalue()
+        self.assertEqual(prompts.count("慢慢弯曲左肘"), 2)
+        self.assertEqual(prompts.count("慢慢伸回左肘"), 2)
+        self.assertIn("录制完成。文件已保存", prompts)
+
     def test_live_poll_discards_queued_frames_sends_query_and_records_the_result(self):
         recording = io.StringIO()
 
