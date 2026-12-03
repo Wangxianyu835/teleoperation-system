@@ -5411,3 +5411,51 @@ GR1 left-arm park + ballmug scene tests: Ran 2 tests / OK
 E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
 Ran 138 tests / OK
 ```
+
+### 2026-12-03 GR1 Task 09 右臂失去控制与可达番茄起点
+
+用户反馈 Task 09 运行时右小臂无法控制。Task 07/08 正式成功已确认：
+
+```text
+Task 07 ballbimanual: 62.413 s
+Task 08 potbimanual:   8.254 s
+```
+
+Task 09 最新失败基线共 164 个相机帧：
+
+```text
+right arm valid: 143 / 163
+held frames:       15 / 163
+solution residual p50 / p95: 34.9 / 96.3 mm
+wrist target error p50 / p95: 53.4 / 108.5 mm
+target jumps p95 / max: 52.9 / 178.4 mm
+grasp events: 0
+```
+
+因此不是 MediaPipe 完全丢手，也不是右臂映射失效。场景报告进一步显示，
+番茄初始位置的右臂 IK 残差为 `86.3 mm`，锅为 `13.8 mm`；右臂从开局就在
+追一个不舒服/近似不可达的番茄点。
+
+网格搜索 GR1 右臂可达区域后，选择番茄起点：
+
+```text
+tomato start = [0.325, -0.025, table_top + 0.03]
+IK residual  = 7.7 mm
+pot          = 固定 Task 05 垃圾桶 x/y [0.5013, 0.1891]
+criteria_at_reset = false
+```
+
+修改仅作用于 GR1 的 `camera_pottomato_setup`，并写入
+`tomato_position_m`、`tomato_position_source` 和
+`tomato_start_ik_residual_mm`。H1-2 原场景、右臂映射、手腕映射和 Dex 手部
+映射均未改。
+
+验证：
+
+```text
+GR1 Task 09 tomato + pot + left-arm park tests: Ran 3 tests / OK
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+Ran 139 tests / OK
+```
+
+Task 09 仍为 `failed`，等待新摄像头正式 trial 验证。

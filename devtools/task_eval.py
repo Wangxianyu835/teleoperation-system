@@ -92,6 +92,7 @@ POTTOMATO_POT_CAMERA_XY_M = (0.5013, 0.1891)
 POTTOMATO_POT_HALF_HEIGHT_M = 0.06
 POTTRAY_TRAY_CAMERA_XY_M = (0.5013, 0.1891)
 POTTRAY_TRAY_HALF_HEIGHT_M = 0.01
+POTTOMATO_GR1_TOMATO_CAMERA_XY_M = (0.325, -0.025)
 TASK05_OBJECT_LATERAL_FRICTION = 2.0
 TASK05_OBJECT_SPINNING_FRICTION = 0.03
 TASK05_OBJECT_ROLLING_FRICTION = 0.12
@@ -2342,7 +2343,20 @@ class TaskScene:
             physicsClientId=self.client)
         tomato = self.task.objects.get("tomato")
         collision_shell = None
+        tomato_start = None
         if tomato is not None:
+            if self.robot == "gr1_t2":
+                tomato_start = [
+                    float(POTTOMATO_GR1_TOMATO_CAMERA_XY_M[0]),
+                    float(POTTOMATO_GR1_TOMATO_CAMERA_XY_M[1]),
+                    float(table_top) + 0.03,
+                ]
+                p.resetBasePositionAndOrientation(
+                    tomato, tomato_start, [0.0, 0.0, 0.0, 1.0],
+                    physicsClientId=self.client)
+                p.resetBaseVelocity(
+                    tomato, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+                    physicsClientId=self.client)
             collision_shell = add_sphere_collision_shell(
                 self.client, tomato, padding_m=BALL_COLLISION_PADDING_M)
             if collision_shell is not None:
@@ -2357,6 +2371,28 @@ class TaskScene:
                 restitution=0.0,
                 activationState=p.ACTIVATION_STATE_WAKE_UP,
                 physicsClientId=self.client)
+        tomato_residual = None
+        if tomato_start is not None:
+            ik = self._ik_solver()
+            state = self._joint_state()
+            try:
+                tomato_residual, _side = self._ik_residual_mm(
+                    ik, tomato_start, side="right")
+            finally:
+                for index, value in state.items():
+                    p.resetJointState(
+                        self.robot_id, index, value,
+                        physicsClientId=self.client)
+            ik_reach = self.report.get("ik_reach")
+            if isinstance(ik_reach, dict):
+                ik_reach.setdefault("objects", {}).setdefault(
+                    "tomato", {}).update({
+                        "residual_mm": round(tomato_residual, 1),
+                        "side": "right",
+                    })
+                ik_reach["ok"] = all(
+                    float(item.get("residual_mm", float("inf"))) <= 15.0
+                    for item in ik_reach["objects"].values())
         details = {
             "pot_fixed": True,
             "pot_position_m": position,
@@ -2364,6 +2400,13 @@ class TaskScene:
             "position_source": "camera_balltrashcan_initial",
             "resting_height_m": POTTOMATO_POT_HALF_HEIGHT_M,
             "tomato_collision_shell": collision_shell,
+            "tomato_position_m": tomato_start,
+            "tomato_position_source": (
+                "GR1 reachable right-hand camera start"
+                if tomato_start is not None else None),
+            "tomato_start_ik_residual_mm": (
+                None if tomato_residual is None
+                else round(float(tomato_residual), 2)),
             "object_dynamics": {
                 "lateral_friction": TASK05_OBJECT_LATERAL_FRICTION,
                 "spinning_friction": TASK05_OBJECT_SPINNING_FRICTION,

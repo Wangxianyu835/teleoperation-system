@@ -3092,6 +3092,36 @@ class SceneLayerTests(unittest.TestCase):
         finally:
             env.close()
 
+    def test_camera_pottomato_uses_a_reachable_gr1_tomato_start(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="gr1_t2", task_name="pottomato", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            arm = EVAL.measure_arm("gr1_t2")
+            scene = EVAL.TaskScene(
+                env.client, env.task, robot="gr1_t2",
+                shoulder=arm["shoulder_m"], reach=arm["reach_m"],
+                name="pottomato", robot_id=env.robot_id)
+            report = scene.prepare(
+                120, ik_workspace=True, side="right", hold_robot=True,
+                layout_forward=0.38, layout_drop=0.18,
+                layout_lateral=0.15, layout_side_bias=-0.06,
+                layout_table_min_x=0.29, camera_pottomato_setup=True,
+                ik_comfort_fraction=0.98)
+            setup = report["camera_pottomato_setup"]
+            tomato = EVAL.body_pose(env.client, env.task.objects["tomato"])[0]
+            np.testing.assert_allclose(
+                tomato[:2], EVAL.POTTOMATO_GR1_TOMATO_CAMERA_XY_M,
+                atol=0.005)
+            self.assertLessEqual(
+                setup["tomato_start_ik_residual_mm"], 15.0)
+            self.assertFalse(env.task.check_success())
+        finally:
+            env.close()
+
     def test_camera_pottray_fixes_tray_at_balltrashcan_position(self):
         from teleoperation.simulation.environment import SimulationEnv
 
