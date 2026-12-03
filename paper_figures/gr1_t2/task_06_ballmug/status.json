@@ -3,15 +3,16 @@
   "task": "ballmug",
   "robot": "gr1_t2",
   "status": "success",
-  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\vision_06_ballmug.json",
-  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\telemetry_06_ballmug.jsonl",
+  "report": "F:\\simulation_platform\\paper_figures\\gr1_t2\\task_06_ballmug\\best_trial_recovery.json",
+  "telemetry": null,
   "error": null,
+  "note": "最好试次摘要由 Codex 会话日志恢复；鼠标仅复位初始球，机器人完成抓取和放置；原始完整 JSON/遥测已被后续运行覆盖",
   "image_counts": {
     "start": 1,
     "grasp": 2,
     "release": 2,
     "final": 1,
-    "legacy": 0
+    "legacy": 1
   },
-  "updated": "2026-12-03 13:59:57"
+  "updated": "2026-12-03 14:19:34"
 }

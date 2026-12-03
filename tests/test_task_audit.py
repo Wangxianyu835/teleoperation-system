@@ -108,6 +108,34 @@ class RunnerLockTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 RUNNER._open_run_lock(lock_path)
 
+    def test_previous_trial_is_archived_before_reuse(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            report = root / "outputs" / "vision_06_ballmug.json"
+            telemetry = root / "outputs" / "telemetry_06_ballmug_right.jsonl"
+            report.parent.mkdir(parents=True)
+            report.write_text('{"success": true}\n', encoding="utf-8")
+            telemetry.write_text('{"frame": 1}\n', encoding="utf-8")
+            figure_paths = {"legacy": root / "figures" / "legacy"}
+            for stage in ("process/start", "process/grasp",
+                          "process/release", "final"):
+                path = root / "figures" / stage
+                path.mkdir(parents=True)
+                (path / f"{stage.replace('/', '_')}.png").write_bytes(b"png")
+                figure_paths[stage] = path
+
+            moved = RUNNER._archive_previous_trial(
+                report, telemetry, figure_paths, "20261203_140000")
+
+            self.assertEqual(6, len(moved))
+            self.assertFalse(report.exists())
+            self.assertFalse(telemetry.exists())
+            self.assertTrue(any(
+                path.name.startswith("vision_06_ballmug.previous_")
+                for path in (report.parent / "legacy").iterdir()))
+            self.assertEqual(
+                4, len(list((root / "figures" / "legacy").glob("*.png"))))
+
 
 class PolicyOptionTests(unittest.TestCase):
     """摄像头专用参数不能泄漏到无人脚本策略。"""
@@ -3159,6 +3187,54 @@ class SceneLayerTests(unittest.TestCase):
                 float(ball_after[2]),
                 float(mug[2]) + 0.05)
         finally:
+            env.close()
+
+    def test_camera_ballmug_places_the_ball_for_gr1(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="gr1_t2", task_name="ballmug", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        policy = None
+        try:
+            env.reset(randomize=False)
+            arm = EVAL.measure_arm("gr1_t2")
+            scene = EVAL.TaskScene(
+                env.client, env.task, robot="gr1_t2",
+                shoulder=arm["shoulder_m"], reach=arm["reach_m"],
+                name="ballmug", robot_id=env.robot_id)
+            report = scene.prepare(
+                120, ik_workspace=True, side="right", hold_robot=True,
+                layout_forward=0.38, layout_drop=0.18,
+                layout_lateral=0.15, layout_side_bias=-0.06,
+                layout_table_min_x=0.29, camera_ballmug_setup=True,
+                ik_comfort_fraction=0.98)
+            setup = report["camera_ballmug_setup"]
+            ball = np.asarray(EVAL.body_pose(
+                env.client, env.task.objects["ball"])[0])
+            np.testing.assert_allclose(
+                ball, setup["target_center_m"], atol=0.01)
+            self.assertGreater(
+                float(ball[2]), float(report["bench_top_m"]) + 0.02)
+            self.assertFalse(env.task.check_success())
+
+            EVAL.disable_robot_table_collision(
+                env, extra_bodies=scene.extra_bodies)
+            EVAL.reinforce_hand_object_contacts(env, side="right")
+            policy = EVAL.CameraPolicy(
+                env, side="right", source=object(), hand_enabled=False,
+                preview=False, grasp_assist=True)
+            for _ in range(240):
+                policy.apply_action(env)
+                EVAL.p.stepSimulation(physicsClientId=env.client)
+            after_hold = np.asarray(EVAL.body_pose(
+                env.client, env.task.objects["ball"])[0])
+            self.assertLess(
+                float(np.linalg.norm(after_hold - ball)), 0.01,
+                "startup hold must not knock the ball away")
+        finally:
+            if policy is not None:
+                policy.close()
             env.close()
 
     def test_sphere_cage_pose_forms_multiple_physical_contacts(self):

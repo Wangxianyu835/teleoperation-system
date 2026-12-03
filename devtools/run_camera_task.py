@@ -99,6 +99,32 @@ def _open_run_lock(lock_path: Path):
     return lock_path.open("x", encoding="utf-8")
 
 
+def _archive_previous_trial(report: Path, telemetry: Path,
+                            figure_paths: dict[str, Path],
+                            stamp: str) -> list[Path]:
+    """Move the previous run out of the canonical output paths."""
+    moved = []
+    output_legacy = Path(report).parent / "legacy"
+    output_legacy.mkdir(parents=True, exist_ok=True)
+    for source in (Path(report), Path(telemetry)):
+        if not source.exists():
+            continue
+        target = output_legacy / (
+            f"{source.stem}.previous_{stamp}{source.suffix}")
+        source.replace(target)
+        moved.append(target)
+
+    figure_legacy = Path(figure_paths["legacy"])
+    figure_legacy.mkdir(parents=True, exist_ok=True)
+    for stage in ("process/start", "process/grasp", "process/release", "final"):
+        for source in sorted(Path(figure_paths[stage]).glob("*.png")):
+            target = figure_legacy / (
+                f"{source.stem}.previous_{stamp}{source.suffix}")
+            source.replace(target)
+            moved.append(target)
+    return moved
+
+
 def _worker_python() -> str:
     candidate = Path(r"E:\cache\envs\teleop-pin\python.exe")
     return str(candidate if candidate.exists() else Path(sys.executable))
@@ -156,10 +182,6 @@ def _run(number: int, force: bool = False, robot: str = DEFAULT_ROBOT) -> int:
         f"vision_{int(entry['id']):02d}_{entry['task']}.json")
     telemetry = out_root / (
         f"telemetry_{int(entry['id']):02d}_{entry['task']}.jsonl")
-    write_task_note(
-        entry, "running", report=report, telemetry=telemetry,
-        figure_root=figure_root, robot=robot)
-    update_index(load_manifest(), figure_root=figure_root, robot=robot)
     command = [
         _worker_python(),
         str(DEVTOOLS / "task_eval.py"),
@@ -190,6 +212,15 @@ def _run(number: int, force: bool = False, robot: str = DEFAULT_ROBOT) -> int:
     try:
         lock.write(f"pid={os.getpid()} task={entry['id']}\n")
         lock.flush()
+        stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
+        archived = _archive_previous_trial(
+            report, telemetry, figure_paths, stamp)
+        if archived:
+            print(f"previous trial archived: {len(archived)} files", flush=True)
+        write_task_note(
+            entry, "running", report=report, telemetry=telemetry,
+            figure_root=figure_root, robot=robot)
+        update_index(load_manifest(), figure_root=figure_root, robot=robot)
         print(
             f"=== TASK {int(entry['id']):02d}/30: {entry['task']} | "
             f"robot={robot} | side={entry['side']} | "

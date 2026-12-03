@@ -3,8 +3,9 @@
 - 机械臂/手别：`right`
 - 抓取策略：`ball_three_finger`
 - 正式结果：`success`
-- 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128_gr1_t2\vision_06_ballmug.json`
-- 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128_gr1_t2\telemetry_06_ballmug.jsonl`
+- 最好试次摘要：`F:\simulation_platform\paper_figures\gr1_t2\task_06_ballmug\best_trial_recovery.json`
+- 操作备注：`鼠标只把异常掉落的初始球复位到桌面；机器人完成后续抓取和放置`
+- 数据备注：`原始完整 JSON/遥测被后续同名运行覆盖，当前保留会话日志恢复摘要和最好试次截图`
 
 
 ## 图片分类
@@ -13,7 +14,7 @@
 - `process/grasp/`：真实接触建立抓取约束，2 张；
 - `process/release/`：明确张手并释放物体，2 张；
 - `final/`：trial 结束状态，1 张；
-- `legacy/`：不能作为本次正式证据的旧测试图，0 张。
+- `legacy/`：不能作为本次正式证据的旧测试图，1 张。
 
 ## 论文图注模板
 

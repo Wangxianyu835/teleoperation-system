@@ -5335,4 +5335,51 @@ E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
 Ran 135 tests / OK
 ```
 
-Task 04 仍等待使用新判据重跑并生成完整正式 JSON。
+修复后重测生成正式 JSON：`success=true`、完成时间 `43.000 s`，
+末帧圆柱轴倾角 `20.40 deg`，Task 04 正式状态为 `success`。
+
+### 2026-12-03 GR1-T2 Task 06 最好试次与证据覆盖修复
+
+Task 06 进行了两次实验，用户确认取最好一次。第一次有效试次中，操作者
+只用鼠标把异常掉落的初始球复位到桌面；后续抓取、移动和放入杯子由机器人
+完成。该试次记录为：
+
+```text
+success=true
+completion_time_s=56.737
+steps=13617
+camera_frames=1135
+grasp_attach_count=2
+grasp_release_count=2
+final ball=[0.3649, 0.0418, 1.0469]
+final mug =[0.3696, 0.0538, 1.0659]
+```
+
+6 张最好试次截图均已保留。原始完整 JSON/遥测在第二次同名运行中被覆盖，
+因此不能伪造恢复。已从 Codex 会话日志提取确认字段，保存为：
+
+```text
+paper_figures\gr1_t2\task_06_ballmug\best_trial_recovery.json
+```
+
+该摘要明确标记 `formal_trial_report=false`。第二次失败试次的 JSON、
+遥测、marker 和开始截图已分别归档到 `legacy`。
+
+根因：`_place_ballmug_camera()` 对 GR1-T2 的 `r_hand_base_link`
+仍使用大写查找并提前返回。现已改为大小写无关，新增 GR1 场景测试，
+验证球在桌面预抓取点且启动保持 240 步不离开桌面。
+
+同时修复实验证据覆盖：`run_camera_task.py` 现在启动新 trial 前，在持锁
+状态下把旧 JSON、遥测和所有阶段截图改名为
+`previous_YYYYMMDD_HHMMSS` 并移入 `legacy`。以后重复实验不会覆盖上一轮。
+
+验证：
+
+```text
+RunnerLockTests + GR1 ballmug tests: Ran 6 tests / OK
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+Ran 137 tests / OK
+```
+
+Task 06 的状态按用户确认的“最好一次”记为 `success`；状态文件中的报告
+指向恢复摘要而不是原始正式 JSON，避免把恢复摘要冒充完整原始报告。
