@@ -18,27 +18,36 @@ def _ta_paths(args):
     return paths
 
 
-class _TAElbowCaptureGuide:
+class _TACaptureGuide:
     """Prompt at real-time stage boundaries while the CAN worker records."""
 
-    def __init__(self, side, waiting_since_ns):
+    def __init__(self, side, waiting_since_ns, action):
         self.sides = ('left', 'right') if side == 'both' else (side,)
-        elbow = {'left': '左肘', 'right': '右肘', 'both': '双肘'}[side]
-        bend = f'慢慢弯曲{elbow}，肩膀和手腕尽量保持不动。'
-        extend = f'慢慢伸回{elbow}，回到开始时的姿势。'
+        self.action = action
+        self.side = side
+        if action == 'shoulder-pitch':
+            arm = {'left': '左臂', 'right': '右臂', 'both': '双臂'}[side]
+            title = f'{arm}肩前抬'
+            move_out = f'从肩膀慢慢向前抬起{arm}，约 20–30 度，保持肘弯曲程度和手腕姿势。'
+            move_back = f'慢慢放下{arm}，回到开始时的自然下垂姿势。'
+        else:
+            elbow = {'left': '左肘', 'right': '右肘', 'both': '双肘'}[side]
+            title = elbow
+            move_out = f'慢慢弯曲{elbow}，肩膀和手腕尽量保持不动。'
+            move_back = f'慢慢伸回{elbow}，回到开始时的姿势。'
         self.stages = (
             (2, '保持起始姿势，肩、肘、腕都先别动。'),
-            (2, bend),
-            (2, extend),
-            (2, bend),
-            (2, extend),
+            (2, move_out),
+            (2, move_back),
+            (2, move_out),
+            (2, move_back),
             (1, '保持起始姿势，直到终端提示录制完成。'),
         )
         self.waiting_since_ns = waiting_since_ns
         self.stage_starts_ns = []
         self.deadline_ns = waiting_since_ns
         self.complete = False
-        self._print(f'准备录制{elbow}。请摆好起始姿势，等待 CAN 数据和动作提示。')
+        self._print(f'准备录制{title}。请摆好起始姿势，等待 CAN 数据和动作提示。')
 
     def advance(self, samples, now_ns):
         if not self.stage_starts_ns and not all(
@@ -88,6 +97,8 @@ def preflight(args):
     ta_record = getattr(args, 'ta_record', None)
     ta_paths = _ta_paths(args)
     ta_enabled = bool(ta_can or ta_replay)
+    if getattr(args, 'ta_calibration_action', None) and not (ta_can and ta_record and not ta_paths):
+        raise ValueError('--ta-calibration-action requires guided --ta-can recording without --ta-map')
     if args.source == 'ffg':
         if 'tron2a_l21' in targets:
             raise ValueError('FFG robot control requires h1_2, gr1_t2 or g1')
@@ -271,7 +282,7 @@ def run(args):
                 resources.callback(ta_source.close)
             ta_origin_ns = monotonic_ns()
             if args.ta_record and not ta_mappers:
-                ta_guide = _TAElbowCaptureGuide(args.side, ta_origin_ns)
+                ta_guide = _TACaptureGuide(args.side, ta_origin_ns, args.ta_calibration_action or 'elbow')
             if args.ta_can:
                 ta_source.start()
         from .camera_preview import open_control_preview
@@ -338,6 +349,7 @@ def run(args):
             report['ta'] = {**ta_source.summary(), 'map_sha256': ta_metadata}
             if ta_guide is not None:
                 report['ta']['capture_guide'] = {
+                    'action': ta_guide.action, 'side': ta_guide.side,
                     'complete': ta_guide.complete, 'stage_starts_ns': ta_guide.stage_starts_ns,
                 }
                 status = '录制完成' if ta_guide.complete else '已停止录制，动作提示尚未走完'

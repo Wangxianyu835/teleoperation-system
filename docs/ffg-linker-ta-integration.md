@@ -20,6 +20,8 @@ python -m teleoperation robot control --source ffg --robot h1_2 --parts arms --s
   --ta-can $canInterface $canChannel --ta-record outputs/lta-calibration.jsonl
 ```
 
+录肩前抬时加 `--ta-calibration-action shoulder-pitch`，先用 `--side left`，再用 `--side right` 录另一侧。双臂自然下垂，从肩膀将要录制的手臂慢慢向前抬约 20–30 度，整个过程中保持肘弯曲程度和手腕姿势。终端提示放下时，回到下垂姿势。每侧录两次重复动作。加 `--report` 可将动作名、侧别和各阶段开始时间另存为 JSON。
+
 复制 `configs/lta` 对应的映射示例。在静止帧的 `positions_rad` 里读出源中位，填入 `source_zero_rad`，先只把左肘一行的 `enabled` 改为 `true`。核对实录里主要变化的轴，再填写 `gain`。同向为正，反向为负，绝对值可从 1 开始。`target_zero_rad` 为 `null` 时取这台仿真机器人加载后的关节读回角。单轴验收通过后再启用其余轴。H1-2 的前臂旋转候选是 `elbow_roll`，GR1-T2 是 `wrist_yaw`，G1 是 `wrist_roll`。示例的源通道和腕部对应关系需用左右两侧的隔离动作确认。
 
 ```powershell
