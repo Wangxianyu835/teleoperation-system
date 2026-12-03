@@ -2,18 +2,19 @@
 
 - 机械臂/手别：`right`
 - 抓取策略：`generic_contact`
-- 正式结果：`failed`
-- 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128_gr1_t2\vision_09_pottomato.json`
+- 正式结果：`success`
+- 最好试次摘要：`F:\simulation_platform\paper_figures\gr1_t2\task_09_pottomato\best_trial_recovery.json`
 - 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128_gr1_t2\telemetry_09_pottomato.jsonl`
-
+- 数据备注：`原始完整 JSON 未生成；遥测恢复摘要已满足连续 success 判据`
+- 操作备注：`番茄位于锅面边缘但未掉落，按用户确认计入成功`
 
 ## 图片分类
 
 - `process/start/`：任务初始布置，1 张；
-- `process/grasp/`：真实接触建立抓取约束，0 张；
-- `process/release/`：明确张手并释放物体，0 张；
+- `process/grasp/`：真实接触建立抓取约束，2 张；
+- `process/release/`：明确张手并释放物体，2 张；
 - `final/`：trial 结束状态，0 张；
-- `legacy/`：不能作为本次正式证据的旧测试图，10 张。
+- `legacy/`：不能作为本次正式证据的旧测试图，11 张。
 
 ## 论文图注模板
 

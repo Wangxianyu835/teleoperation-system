@@ -2,16 +2,17 @@
   "task_id": 9,
   "task": "pottomato",
   "robot": "gr1_t2",
-  "status": "failed",
-  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\vision_09_pottomato.json",
+  "status": "success",
+  "report": "F:\\simulation_platform\\paper_figures\\gr1_t2\\task_09_pottomato\\best_trial_recovery.json",
   "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\telemetry_09_pottomato.jsonl",
   "error": null,
+  "note": "遥测恢复摘要：番茄在锅面边缘未掉落；原始完整 JSON 未生成",
   "image_counts": {
     "start": 1,
-    "grasp": 0,
-    "release": 0,
+    "grasp": 2,
+    "release": 2,
     "final": 0,
-    "legacy": 10
+    "legacy": 11
   },
-  "updated": "2026-12-03 19:36:16"
+  "updated": "2026-12-03 19:52:45"
 }

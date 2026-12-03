@@ -5458,4 +5458,37 @@ E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
 Ran 139 tests / OK
 ```
 
-Task 09 仍为 `failed`，等待新摄像头正式 trial 验证。
+Task 09 当时仍为 `failed`，随后由下一条恢复记录收口。
+
+### 2026-12-03 GR1 Task 07-10 结果收口
+
+正式 JSON：
+
+```text
+Task 07 ballbimanual: success, 62.413 s
+Task 08 potbimanual:  success, 8.254 s
+Task 10 pottray:      success, 42.225 s
+```
+
+Task 09 最新试次在写正式 JSON 前退出，但遥测已经完整证明判据成立：
+
+```text
+camera frames = 387
+success frames = 47
+longest continuous success range = frames 345-387
+minimum success hold = 516 physics steps (>120)
+proxy constraint active frames = 111
+attachments:
+  frame 128 R_middle_intermediate [0.459201, -0.035103, 1.04838]
+  frame 254 R_index_intermediate  [0.430634, -0.117022, 1.05894]
+```
+
+用户确认番茄停在锅面边缘但未掉落，按本次任务判据算在锅面上。已生成
+明确标记 `formal_trial_report=false` 的遥测恢复摘要：
+
+```text
+paper_figures\gr1_t2\task_09_pottomato\best_trial_recovery.json
+```
+
+Task 09 状态记为 `success`，但不冒充原始完整 JSON。Task 10 有完整正式
+报告、双腕遥测、开始/双手抓取/双手释放/结束截图。
