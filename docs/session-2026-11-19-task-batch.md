@@ -5558,7 +5558,7 @@ OK
 入口计数: task=30 h1_2=30 g1=30 total=90
 
 E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
-Ran 142 tests in 97.116s / OK
+Ran 142 tests in 183.850s / OK
 
 pytest tests/test_arm_ik_multi_robot.py tests/test_arm_realtime_bridge.py -q
 257 passed, 199 subtests passed in 111.13s
