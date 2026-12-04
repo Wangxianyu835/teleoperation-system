@@ -5492,3 +5492,33 @@ paper_figures\gr1_t2\task_09_pottomato\best_trial_recovery.json
 
 Task 09 状态记为 `success`，但不冒充原始完整 JSON。Task 10 有完整正式
 报告、双腕遥测、开始/双手抓取/双手释放/结束截图。
+
+### 2026-12-04 H1-2 与 GR1-T2 两套 60 个入口
+
+保留原有 30 个 `task_NN_<task>.py` 作为默认 GR1-T2 入口，新增 30 个
+`h1_2_task_NN_<task>.py`。H1-2 入口固定传入 `--robot h1_2`，直接运行
+无需 PyCharm Script parameters；GR1-T2 入口保持原行为和参数。
+
+当前入口数量：
+
+```text
+GR1-T2: 30
+H1-2:   30
+总计:   60
+```
+
+验证：
+
+```text
+python -m compileall -q devtools\task_entries
+OK
+
+入口 manifest + 固定 H1-2 参数测试: 2 tests / OK
+入口计数: task=30 h1_2=30 total=60
+
+E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
+Ran 140 tests in 241.909s / OK
+
+E:\python3.11.7\python.exe devtools\check_gbk_safe.py --strict
+GBK safety [OK]
+```

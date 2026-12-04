@@ -94,6 +94,23 @@ PyCharm 对应入口：
 devtools/task_entries/task_01_pushcube.py
 ```
 
+现有 `task_01_pushcube.py` 到 `task_30_breadtoaster.py` 保留为默认
+GR1-T2 入口。另有 30 个 H1-2 专用入口，直接运行即可，无需填写参数：
+
+```text
+devtools\task_entries\h1_2_task_01_pushcube.py
+...
+devtools\task_entries\h1_2_task_30_breadtoaster.py
+```
+
+因此当前共有 60 个可直接运行的机器人任务入口：30 个 GR1-T2、30 个 H1-2。
+H1-2 结果继续写入：
+
+```text
+F:\simulation_platform\outputs\paper_eval\camera30_20261128\
+F:\simulation_platform\paper_figures\
+```
+
 `-Force` 只用于调试时跳过“前面任务已完成”的检查。正式 30 任务采集不要使用。
 
 `task_NN_<task>.py` 用于 PyCharm 单场景调试，可独立运行，不要求前序任务

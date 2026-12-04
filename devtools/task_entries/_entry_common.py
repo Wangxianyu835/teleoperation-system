@@ -10,3 +10,9 @@ from run_camera_task import main  # noqa: E402
 
 def run(number: int) -> None:
     raise SystemExit(main(["--task-number", str(number), "--force"]))
+
+
+def run_h1_2(number: int) -> None:
+    """Run one camera task directly on H1-2."""
+    raise SystemExit(main([
+        "--task-number", str(number), "--force", "--robot", "h1_2"]))

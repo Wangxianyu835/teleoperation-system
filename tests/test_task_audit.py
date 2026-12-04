@@ -2617,6 +2617,36 @@ class SceneRegistryTests(unittest.TestCase):
         self.assertEqual(
             {f"task_{entry['id']:02d}_{entry['task']}.py" for entry in entries},
             {wrapper.name for wrapper in py_wrappers})
+        h1_2_wrappers = sorted(entries_dir.glob("h1_2_task_*.py"))
+        self.assertEqual(
+            {f"h1_2_task_{entry['id']:02d}_{entry['task']}.py"
+             for entry in entries},
+            {wrapper.name for wrapper in h1_2_wrappers})
+        for entry in entries:
+            wrapper = entries_dir / (
+                f"h1_2_task_{entry['id']:02d}_{entry['task']}.py")
+            self.assertEqual(
+                "from _entry_common import run_h1_2\n\n"
+                f"run_h1_2({entry['id']})\n",
+                wrapper.read_text(encoding="utf-8"))
+
+    def test_h1_2_entry_always_selects_h1_2(self):
+        import importlib.util
+
+        path = (Path(__file__).resolve().parents[1]
+                / "devtools" / "task_entries" / "_entry_common.py")
+        spec = importlib.util.spec_from_file_location(
+            "_h1_2_entry_common", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        calls = []
+        module.main = lambda argv: calls.append(argv) or 0
+        with self.assertRaises(SystemExit) as stopped:
+            module.run_h1_2(9)
+        self.assertEqual(0, stopped.exception.code)
+        self.assertEqual(
+            [["--task-number", "9", "--force", "--robot", "h1_2"]],
+            calls)
 
     def test_shift_oracle_only_moves_absolute_z(self):
         ops = EVAL.shift_oracle([("set_z", "cube", 0.66),
