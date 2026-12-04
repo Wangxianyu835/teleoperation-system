@@ -3124,17 +3124,9 @@ CAMERA_SUBSTEPS = 12
 
 
 def camera_first_pass_orientation(hand_frame, orientation, robot=""):
-    """Hand-base tasks solve position first; G1 adds a relative wrist pass after."""
-    return None if hand_frame is not None else orientation
-
-
-def camera_g1_relative_hand_frame(actual_frame, hand_frame, neutral_frame):
-    """Apply the filtered operator palm delta to G1's current visible palm."""
-    if actual_frame is None or hand_frame is None or neutral_frame is None:
-        return None
-    return (np.asarray(actual_frame, dtype=np.float64)
-            @ np.asarray(neutral_frame, dtype=np.float64).T
-            @ np.asarray(hand_frame, dtype=np.float64))
+    """Keep H1/GR1 position-first, but use G1's working quickcheck order."""
+    return (None if hand_frame is not None and robot != "g1"
+            else orientation)
 
 
 class CameraPolicy:
@@ -3349,6 +3341,9 @@ class CameraPolicy:
                                      arm_force=self.arm_force,
                                      ik_solver=self.ik_solver)
         prepose_frame = self.adapter.hand_geometry_base(self.side)
+        self.initial_visible_hand_frame_base = (
+            None if prepose_frame is None
+            else np.asarray(prepose_frame, dtype=np.float64).copy())
         self.ball_prepose_hand_frame_base = (
             None if prepose_frame is None
             else np.asarray(prepose_frame, dtype=np.float64).copy())
@@ -4481,6 +4476,16 @@ class CameraPolicy:
             bool(arm_gate.update(arm_world.get(self.side)))
             if arm_gate is not None else False)
         hand_frame = self.bridge.hand_frame_target()[self.side]
+        if hand_frame is not None and self.env.robot_type == "g1":
+            neutral_frames = self.bridge.hand_frame_neutral()
+            operator_neutral = neutral_frames.get(self.side)
+            initial_visible = self.initial_visible_hand_frame_base
+            if (not self.calibrated and operator_neutral is not None
+                    and initial_visible is not None):
+                self.adapter.set_hand_neutral(
+                    self.side, operator_neutral, initial_visible)
+            hand_frame = self.adapter.hand_frame_from_operator(
+                self.side, hand_frame)
         if self.calibrated:
             self.tracking_frames += 1
             was_tracking = self.tracking_started
@@ -4698,6 +4703,8 @@ class CameraPolicy:
         # objectives lets the palm target trap a cross-body arm in the wrong
         # elbow branch, while threshold-based switching adds task-dependent
         # branch chatter.
+        hand_orientation_in_first_pass = (
+            hand_frame is not None and self.env.robot_type == "g1")
         solve_orientation = camera_first_pass_orientation(
             hand_frame, orientation, self.env.robot_type)
         arm_state_before = {
@@ -4713,27 +4720,13 @@ class CameraPolicy:
             self.side, wanted, source="base", elbow=elbow,
             orientation=solve_orientation, orientation_frame=orientation_frame,
             posture=posture, elbow_pass="last")
-        if (hand_frame is not None and self.env.robot_type == "g1"):
-            neutral_frame = self.bridge.hand_frame_neutral()[self.side]
-            actual_frame = self.adapter.hand_geometry_base(self.side)
-            relative_frame = camera_g1_relative_hand_frame(
-                actual_frame, hand_frame, neutral_frame)
-            if relative_frame is not None:
-                hand_frame = relative_frame
-                orientation = self.adapter.hand_target_orientation(
-                    self.side, hand_frame, source="base")
-                orientation_frame = "absolute"
-                values = self.adapter.solve(
-                    self.side, wanted, source="base", elbow=elbow,
-                    orientation=orientation, orientation_frame="absolute",
-                    posture=posture, elbow_pass="last")
-        elif orientation is not None:
-            values = self.adapter.refine_orientation(
-                self.side, wanted, orientation, source="base",
-                orientation_frame=orientation_frame, arm_values=values)
         if hand_frame is not None:
             self.adapter.last_hand_frame_base[self.side] = np.asarray(
                 hand_frame, dtype=np.float64).copy()
+        if orientation is not None and not hand_orientation_in_first_pass:
+            values = self.adapter.refine_orientation(
+                self.side, wanted, orientation, source="base",
+                orientation_frame=orientation_frame, arm_values=values)
         solution_residual_mm = float(self.adapter.residual_mm(self.side))
         solution_rejected = not arm_solution_acceptable(solution_residual_mm)
         if solution_rejected:
@@ -4801,10 +4794,9 @@ class CameraPolicy:
             "solution_rejected_frames": self.solution_rejected_frames,
             "solution_residual_limit_mm": ARM_SOLUTION_REJECT_MM,
             "arm_solve_order": (
-                "position_then_relative_orientation"
-                if hand_frame is not None and self.env.robot_type == "g1"
-                else "position_then_orientation"
-                if hand_frame is not None else "combined"),
+                "position_then_orientation"
+                if hand_frame is not None and not hand_orientation_in_first_pass
+                else "combined"),
             "wrist_pose": self.wrist_pose,
             "hand_frame_source": ("hand_base" if hand_frame is not None
                                   else "wrist_relative"),

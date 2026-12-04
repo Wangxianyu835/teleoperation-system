@@ -1425,6 +1425,18 @@ class HandBaseOrientationTests(unittest.TestCase):
         mapped = adapter.hand_frame_from_operator(side, operator @ roll)
         np.testing.assert_allclose(mapped, visible @ roll, atol=1e-12)
 
+    def test_g1_stationary_operator_input_has_no_wrist_drift(self):
+        adapter = self.driver.ik["g1"]
+        side = "right"
+        operator, _wrist = self.desired_frame(adapter, side)
+        self.reset_to_load_pose(adapter, side)
+        visible = adapter.hand_geometry_base(side)
+        self.assertTrue(adapter.set_hand_neutral(side, operator, visible))
+        first = adapter.hand_frame_from_operator(side, operator)
+        second = adapter.hand_frame_from_operator(side, operator)
+        np.testing.assert_allclose(first, second, atol=1e-12)
+        np.testing.assert_allclose(first, visible, atol=1e-12)
+
 
 class PoseModeOnEveryRobotTests(unittest.TestCase):
     """``ik_mode="pose"`` 覆盖：g1 / gr1_t2 的腕到底能不能转（2026-11-16 实测）。
