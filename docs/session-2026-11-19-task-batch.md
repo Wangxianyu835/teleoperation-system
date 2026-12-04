@@ -5493,7 +5493,7 @@ paper_figures\gr1_t2\task_09_pottomato\best_trial_recovery.json
 Task 09 状态记为 `success`，但不冒充原始完整 JSON。Task 10 有完整正式
 报告、双腕遥测、开始/双手抓取/双手释放/结束截图。
 
-### 2026-12-04 H1-2 与 GR1-T2 两套 60 个入口
+### 2026-12-04 三台机器人 90 个入口与 G1 腕姿顺序
 
 保留原有 30 个 `task_NN_<task>.py` 作为默认 GR1-T2 入口，新增 30 个
 `h1_2_task_NN_<task>.py`。H1-2 入口固定传入 `--robot h1_2`，直接运行
@@ -5504,8 +5504,22 @@ Task 09 状态记为 `success`，但不冒充原始完整 JSON。Task 10 有完�
 ```text
 GR1-T2: 30
 H1-2:   30
-总计:   60
+G1:     30
+总计:   90
 ```
+
+新增 `g1_task_NN_<task>.py`，固定传入 `--robot g1`。同时修正 G1 摄像头
+腕姿调用顺序：`run_arm_quickcheck.py` 在首遍 `solve()` 同时传入位置和姿态；
+原任务入口先做位置、再调用 `refine_orientation()`。离屏同输入对比为：
+
+```text
+quickcheck 顺序: 40 deg input -> 35.7 deg turn, orientation error 4.3 deg
+task 旧顺序:     40 deg input -> 14.1 deg turn, orientation error 26.3 deg
+```
+
+因此 `camera_first_pass_orientation()` 现在只对 G1 hand-base 使用
+quickcheck 顺序，并在该路径跳过第二次 `refine_orientation()`。H1-2、
+GR1-T2 仍保持原来的 position-first + refine 顺序。
 
 验证：
 
@@ -5513,11 +5527,11 @@ H1-2:   30
 python -m compileall -q devtools\task_entries
 OK
 
-入口 manifest + 固定 H1-2 参数测试: 2 tests / OK
-入口计数: task=30 h1_2=30 total=60
+入口 manifest + 固定 H1-2/G1 参数测试: 3 tests / OK
+入口计数: task=30 h1_2=30 g1=30 total=90
 
 E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
-Ran 140 tests in 241.909s / OK
+Ran 141 tests in 95.913s / OK
 
 E:\python3.11.7\python.exe devtools\check_gbk_safe.py --strict
 GBK safety [OK]

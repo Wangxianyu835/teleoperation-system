@@ -111,6 +111,22 @@ F:\simulation_platform\outputs\paper_eval\camera30_20261128\
 F:\simulation_platform\paper_figures\
 ```
 
+新增 30 个 G1 专用入口，直接运行即可：
+
+```text
+devtools\task_entries\g1_task_01_pushcube.py
+...
+devtools\task_entries\g1_task_30_breadtoaster.py
+```
+
+当前总计 90 个入口：30 个 GR1-T2、30 个 H1-2、30 个 G1。
+G1 结果写入：
+
+```text
+F:\simulation_platform\outputs\paper_eval\camera30_20261128_g1\
+F:\simulation_platform\paper_figures\g1\
+```
+
 `-Force` 只用于调试时跳过“前面任务已完成”的检查。正式 30 任务采集不要使用。
 
 `task_NN_<task>.py` 用于 PyCharm 单场景调试，可独立运行，不要求前序任务

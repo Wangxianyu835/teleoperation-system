@@ -3040,9 +3040,10 @@ CAMERA_NOMINAL_FPS = 20.0
 CAMERA_SUBSTEPS = 12
 
 
-def camera_first_pass_orientation(hand_frame, orientation):
-    """Hand-base tasks solve position first; other modes keep the old order."""
-    return None if hand_frame is not None else orientation
+def camera_first_pass_orientation(hand_frame, orientation, robot=""):
+    """Keep H1/GR1 position-first, but use G1's working quickcheck order."""
+    return (None if hand_frame is not None and robot != "g1"
+            else orientation)
 
 
 class CameraPolicy:
@@ -4606,8 +4607,10 @@ class CameraPolicy:
         # objectives lets the palm target trap a cross-body arm in the wrong
         # elbow branch, while threshold-based switching adds task-dependent
         # branch chatter.
+        hand_orientation_in_first_pass = (
+            hand_frame is not None and self.env.robot_type == "g1")
         solve_orientation = camera_first_pass_orientation(
-            hand_frame, orientation)
+            hand_frame, orientation, self.env.robot_type)
         arm_state_before = {
             int(index): float(p.getJointState(
                 self.env.robot_id, int(index),
@@ -4621,7 +4624,7 @@ class CameraPolicy:
             self.side, wanted, source="base", elbow=elbow,
             orientation=solve_orientation, orientation_frame=orientation_frame,
             posture=posture, elbow_pass="last")
-        if orientation is not None:
+        if orientation is not None and not hand_orientation_in_first_pass:
             values = self.adapter.refine_orientation(
                 self.side, wanted, orientation, source="base",
                 orientation_frame=orientation_frame, arm_values=values)
@@ -4696,7 +4699,8 @@ class CameraPolicy:
             "solution_residual_limit_mm": ARM_SOLUTION_REJECT_MM,
             "arm_solve_order": (
                 "position_then_orientation"
-                if hand_frame is not None else "combined"),
+                if hand_frame is not None and not hand_orientation_in_first_pass
+                else "combined"),
             "wrist_pose": self.wrist_pose,
             "hand_frame_source": ("hand_base" if hand_frame is not None
                                   else "wrist_relative"),

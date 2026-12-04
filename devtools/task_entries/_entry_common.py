@@ -16,3 +16,9 @@ def run_h1_2(number: int) -> None:
     """Run one camera task directly on H1-2."""
     raise SystemExit(main([
         "--task-number", str(number), "--force", "--robot", "h1_2"]))
+
+
+def run_g1(number: int) -> None:
+    """Run one camera task directly on G1."""
+    raise SystemExit(main([
+        "--task-number", str(number), "--force", "--robot", "g1"]))
