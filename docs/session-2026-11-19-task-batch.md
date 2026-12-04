@@ -5524,11 +5524,12 @@ GR1-T2 仍保持原来的 position-first + refine 顺序。
 G1 另有固定的约 90 度掌框偏置，不能作为手腕 roll 消耗。现在：
 
 - G1 可见掌框按 `right +Y / left -Y` 掌面法向测量。
-- 标定时把操作者中性掌框映射到 G1 当前可见中性掌框。
-- 后续只叠加相对旋转，因此操作者绕前臂转 40 度时，G1 也从自己的中性
-  掌框转 40 度，不再先补一个 90 度安装差。
-- `run_arm_quickcheck.py` 和任务入口都经过同一个
-  `hand_frame_from_operator()` 映射。
+- G1 任务先做位置 IK，再读取机器人当前可见手掌，只叠加操作者“手相对前臂”
+  的旋转。机器人手指方向跟随自己的前臂，不会复制一个不可达的绝对手方向。
+- 操作者绕前臂转 40 度时，G1 从当前掌框转 40 度，不再先补 90 度安装差，
+  也不会因前臂朝桌面而把腕 pitch 顶到限位。
+- `run_arm_quickcheck.py` 仍使用标定中性掌框映射；任务入口的 G1 相对腕姿
+  与它使用同一组语义轴。
 
 第一次 G1 版本中已验证的 PushCube 桌面布局也已恢复：方块/目标位于右臂
 可达区，桌面同步左移并跳过圆形半径二次收拢。离屏结果：
@@ -5552,10 +5553,10 @@ OK
 入口计数: task=30 h1_2=30 g1=30 total=90
 
 E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
-Ran 142 tests in 97.116s / OK
+Ran 143 tests in 232.710s / OK
 
 pytest tests/test_arm_ik_multi_robot.py tests/test_arm_realtime_bridge.py -q
-256 passed, 199 subtests passed
+256 passed, 199 subtests passed in 96.81s
 
 E:\python3.11.7\python.exe devtools\check_gbk_safe.py --strict
 GBK safety [OK]

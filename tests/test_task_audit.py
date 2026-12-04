@@ -1728,12 +1728,32 @@ class CameraHandPolicyTests(unittest.TestCase):
             hand_frame, orientation))
         self.assertEqual(orientation, EVAL.camera_first_pass_orientation(
             None, orientation))
-        self.assertEqual(orientation, EVAL.camera_first_pass_orientation(
+        self.assertIsNone(EVAL.camera_first_pass_orientation(
             hand_frame, orientation, robot="g1"))
         self.assertIsNone(EVAL.camera_first_pass_orientation(
             hand_frame, orientation, robot="h1_2"))
         self.assertIsNone(EVAL.camera_first_pass_orientation(
             hand_frame, orientation, robot="gr1_t2"))
+
+    def test_g1_relative_wrist_rotation_is_applied_to_current_palm(self):
+        from teleoperation.retargeting.arm.wrist_targets import (
+            rotation_matrix_to_quaternion,
+        )
+
+        actual = np.array([
+            [0.6, -0.8, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.8, 0.6, 0.0],
+        ])
+        angle = np.radians(40.0)
+        roll = np.array([
+            [1.0, 0.0, 0.0],
+            [0.0, np.cos(angle), -np.sin(angle)],
+            [0.0, np.sin(angle), np.cos(angle)],
+        ])
+        result = EVAL.camera_g1_relative_hand_frame(
+            actual, rotation_matrix_to_quaternion(roll))
+        np.testing.assert_allclose(result, actual @ roll, atol=1e-12)
 
     def test_open_guard_never_overwrites_the_thumb(self):
         positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])
