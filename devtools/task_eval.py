@@ -3128,14 +3128,13 @@ def camera_first_pass_orientation(hand_frame, orientation, robot=""):
     return None if hand_frame is not None else orientation
 
 
-def camera_g1_relative_hand_frame(actual_frame, relative_orientation):
-    """Apply the operator's hand-relative-to-forearm rotation to G1's current palm."""
-    if actual_frame is None or relative_orientation is None:
+def camera_g1_relative_hand_frame(actual_frame, hand_frame, neutral_frame):
+    """Apply the filtered operator palm delta to G1's current visible palm."""
+    if actual_frame is None or hand_frame is None or neutral_frame is None:
         return None
-    from teleoperation.retargeting.arm.wrist_targets import matrix_from_quaternion
-
     return (np.asarray(actual_frame, dtype=np.float64)
-            @ matrix_from_quaternion(relative_orientation))
+            @ np.asarray(neutral_frame, dtype=np.float64).T
+            @ np.asarray(hand_frame, dtype=np.float64))
 
 
 class CameraPolicy:
@@ -4715,10 +4714,10 @@ class CameraPolicy:
             orientation=solve_orientation, orientation_frame=orientation_frame,
             posture=posture, elbow_pass="last")
         if (hand_frame is not None and self.env.robot_type == "g1"):
-            relative = self.bridge.orientation_target()[self.side]
+            neutral_frame = self.bridge.hand_frame_neutral()[self.side]
             actual_frame = self.adapter.hand_geometry_base(self.side)
             relative_frame = camera_g1_relative_hand_frame(
-                actual_frame, relative)
+                actual_frame, hand_frame, neutral_frame)
             if relative_frame is not None:
                 hand_frame = relative_frame
                 orientation = self.adapter.hand_target_orientation(

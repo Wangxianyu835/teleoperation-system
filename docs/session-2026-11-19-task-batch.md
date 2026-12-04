@@ -5524,8 +5524,9 @@ GR1-T2 仍保持原来的 position-first + refine 顺序。
 G1 另有固定的约 90 度掌框偏置，不能作为手腕 roll 消耗。现在：
 
 - G1 可见掌框按 `right +Y / left -Y` 掌面法向测量。
-- G1 任务先做位置 IK，再读取机器人当前可见手掌，只叠加操作者“手相对前臂”
-  的旋转。机器人手指方向跟随自己的前臂，不会复制一个不可达的绝对手方向。
+- G1 任务先做位置 IK，再读取机器人当前可见手掌，只叠加“已滤波当前手框 −
+  标定中性手框”的相对旋转。机器人手指方向跟随自己的前臂，不会复制不可达的
+  绝对手方向；pose 手框的单帧跳变也不会直接变成腕部 180 度翻转。
 - 操作者绕前臂转 40 度时，G1 从当前掌框转 40 度，不再先补 90 度安装差，
   也不会因前臂朝桌面而把腕 pitch 顶到限位。
 - `run_arm_quickcheck.py` 仍使用标定中性掌框映射；任务入口的 G1 相对腕姿
@@ -5553,7 +5554,7 @@ OK
 入口计数: task=30 h1_2=30 g1=30 total=90
 
 E:\python3.11.7\python.exe -m unittest tests.test_task_audit -q
-Ran 143 tests in 232.710s / OK
+Ran 143 tests in 247.137s / OK
 
 pytest tests/test_arm_ik_multi_robot.py tests/test_arm_realtime_bridge.py -q
 256 passed, 199 subtests passed in 96.81s
