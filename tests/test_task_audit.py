@@ -2740,6 +2740,60 @@ class SceneLayerTests(unittest.TestCase):
         finally:
             task._clear_objects()
 
+    def test_camera_pushcube_g1_layout_is_on_table_and_in_right_arm_reach(self):
+        from teleoperation.simulation.environment import SimulationEnv
+
+        env = SimulationEnv(
+            robot_type="g1", task_name="pushcube", render=False,
+            record=False, data_dir=str(EVAL.ROOT / "outputs" / "tmp_task_eval"))
+        try:
+            env.reset(randomize=False)
+            arm = EVAL.measure_arm("g1")
+            scene = EVAL.TaskScene(
+                env.client, env.task, robot="g1",
+                shoulder=arm["shoulder_m"], reach=arm["reach_m"],
+                name="pushcube", robot_id=env.robot_id)
+            report = scene.prepare(
+                120, ik_workspace=True, side="right", hold_robot=True,
+                layout_forward=0.38, layout_drop=0.18,
+                layout_lateral=0.15, layout_side_bias=-0.06,
+                layout_table_min_x=0.29, camera_pushcube_target=True)
+            details = report["camera_pushcube_target"]
+            final_ik = report["ik_reach"]
+            self.assertEqual(final_ik["source"], "camera_pushcube_g1")
+            self.assertTrue(final_ik["ok"], final_ik)
+            self.assertLessEqual(
+                final_ik["objects"]["cube"]["residual_mm"], 30.0)
+            self.assertLessEqual(
+                final_ik["objects"]["target"]["residual_mm"], 30.0)
+            self.assertAlmostEqual(
+                details["cube_center_m"][0],
+                details["target_center_m"][0], places=6)
+            self.assertGreaterEqual(
+                details["cube_target_distance_m"], 0.09)
+            table_top = report["bench_top_m"]
+            cube = EVAL.body_pose(env.client, env.task.objects["cube"])[0]
+            target = EVAL.body_pose(env.client, env.task.objects["target"])[0]
+            self.assertAlmostEqual(
+                cube[0], details["cube_center_m"][0],
+                msg=(cube, target, details))
+            self.assertAlmostEqual(
+                target[0], details["target_center_m"][0],
+                msg=(cube, target, details))
+            self.assertGreater(float(cube[2]), float(table_top))
+            self.assertGreater(float(target[2]), float(table_top))
+            table_low, _table_high = EVAL.aabb(
+                env.client, env.task.objects[EVAL.TABLE_KEY])
+            cube_low, _cube_high = EVAL.aabb(
+                env.client, env.task.objects["cube"])
+            target_low, _target_high = EVAL.aabb(
+                env.client, env.task.objects["target"])
+            self.assertGreaterEqual(cube_low[0], table_low[0])
+            self.assertGreaterEqual(target_low[0], table_low[0])
+            self.assertFalse(env.task.check_success(), report)
+        finally:
+            env.close()
+
     def test_objects_are_lifted_onto_the_bench(self):
         task, report = self._prepare("pickcube")
         try:

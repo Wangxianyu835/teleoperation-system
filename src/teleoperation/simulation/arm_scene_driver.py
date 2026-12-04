@@ -337,11 +337,13 @@ class ArmSceneDriver:
             target_frame = orientation_frame
             orientation_source = "neutral_relative"
             if hand_frame is not None and adapter.ik_mode == "pose":
+                robot_hand_frame = adapter.hand_frame_from_operator(
+                    side, hand_frame)
                 target_orientation = adapter.hand_target_orientation(
-                    side, hand_frame, source="base")
+                    side, robot_hand_frame, source="base")
                 if target_orientation is not None:
                     adapter.last_hand_frame_base[side] = np.asarray(
-                        hand_frame, dtype=np.float64).copy()
+                        robot_hand_frame, dtype=np.float64).copy()
                     target_frame = "absolute"
                     orientation_source = "hand_base"
             values = adapter.solve(side, wanted,

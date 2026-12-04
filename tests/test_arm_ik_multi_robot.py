@@ -1399,6 +1399,32 @@ class HandBaseOrientationTests(unittest.TestCase):
                     else:
                         self.assertLess(normal_error, 15.0)
 
+    def test_g1_visible_palm_normal_uses_the_mesh_thin_axis(self):
+        adapter = self.driver.ik["g1"]
+        self.assertGreater(
+            float(adapter.hand_frame_local["right"][1, 2]), 0.99)
+        self.assertLess(
+            float(adapter.hand_frame_local["left"][1, 2]), -0.99)
+
+    def test_g1_neutral_mapping_removes_palm_mount_offset(self):
+        adapter = self.driver.ik["g1"]
+        side = "right"
+        operator, _wrist = self.desired_frame(adapter, side)
+        self.reset_to_load_pose(adapter, side)
+        visible = adapter.hand_geometry_base(side)
+        self.assertTrue(adapter.set_hand_neutral(side, operator, visible))
+        np.testing.assert_allclose(
+            adapter.hand_frame_from_operator(side, operator), visible,
+            atol=1e-12)
+        angle = math.radians(40.0)
+        roll = np.array([
+            [1.0, 0.0, 0.0],
+            [0.0, math.cos(angle), -math.sin(angle)],
+            [0.0, math.sin(angle), math.cos(angle)],
+        ])
+        mapped = adapter.hand_frame_from_operator(side, operator @ roll)
+        np.testing.assert_allclose(mapped, visible @ roll, atol=1e-12)
+
 
 class PoseModeOnEveryRobotTests(unittest.TestCase):
     """``ik_mode="pose"`` 覆盖：g1 / gr1_t2 的腕到底能不能转（2026-11-16 实测）。

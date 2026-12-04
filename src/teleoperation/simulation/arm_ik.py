@@ -71,6 +71,12 @@ SHOULDER_KEYWORD = "shoulder"
 ELBOW_KEYWORD = "elbow"
 #: 「腕」关节（名字里含这个词的那些）：``orientation_scope="wrist"`` 里无条件放开它们。
 WRIST_KEYWORD = "wrist"
+#: G1's palm mesh is thin along hand-link Y; its visible normal is Y, not Z.
+G1_PALM_FRAME = np.array([
+    [1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0],
+    [0.0, -1.0, 0.0],
+])
 #: ``_distal_joints`` 判「只滚不摆」时把单个关节拧开的角度（度），以及判据：
 #: 前臂方向变化 <= 这个角度、肘点位移 <= 1 mm，才算「转手不摆臂」。
 ROLL_PROBE_DEG = 30.0
@@ -470,6 +476,9 @@ class PyBulletArmIK:
         self.last_target_world = {}
         self.last_orientation = {}
         self.last_hand_frame_base = {}
+        #: G1 maps the operator's calibrated neutral palm onto its visible neutral.
+        self.operator_hand_neutral = {}
+        self.visible_hand_neutral = {}
         self.last_posture = {}
         #: 这一帧交给「肘位置任务」的世界坐标点（``None`` = 没给，走单目标那条路）。
         self.last_elbow_world = {}
@@ -555,9 +564,12 @@ class PyBulletArmIK:
             self.p.resetJointState(
                 self.body, index, float(value), physicsClientId=self.cid)
         try:
-            return measure_hand_frame(
+            frame = measure_hand_frame(
                 self.body, base_position, base_orientation, self.cid,
                 link_indices=link_indices)
+            if self.robot_type == "g1" and frame is not None:
+                frame = frame @ G1_PALM_FRAME
+            return frame
         finally:
             for index, (position, velocity) in saved.items():
                 self.p.resetJointState(
@@ -575,6 +587,43 @@ class PyBulletArmIK:
         hand_rotation = np.asarray(
             self.p.getMatrixFromQuaternion(state[5]), dtype=np.float64).reshape(3, 3)
         return self.base_rotation().T @ hand_rotation @ local
+
+    def hand_frame_from_operator(self, side: str, frame_base) -> np.ndarray:
+        """Map an operator frame into G1's visible-neutral palm convention."""
+        if side not in self.sides:
+            raise ValueError(f"{side!r} is not a driven side ({list(self.sides)})")
+        frame = np.asarray(frame_base, dtype=np.float64)
+        if frame.shape != (3, 3):
+            raise ValueError(f"frame_base must be 3x3, got {frame.shape}")
+        if self.robot_type != "g1":
+            return frame.copy()
+        neutral = self.operator_hand_neutral.get(side)
+        visible = self.visible_hand_neutral.get(side)
+        if neutral is None or visible is None:
+            if not self.set_hand_neutral(side, frame):
+                return frame
+            neutral = self.operator_hand_neutral[side]
+            visible = self.visible_hand_neutral[side]
+        return np.asarray(visible @ neutral.T @ frame, dtype=np.float64)
+
+    def set_hand_neutral(self, side: str, operator_frame,
+                         visible_frame=None) -> bool:
+        """Freeze the operator/robot neutral pair used by G1 hand-base mapping."""
+        if side not in self.sides:
+            raise ValueError(f"{side!r} is not a driven side ({list(self.sides)})")
+        operator = np.asarray(operator_frame, dtype=np.float64)
+        if operator.shape != (3, 3):
+            raise ValueError(f"operator_frame must be 3x3, got {operator.shape}")
+        if self.robot_type != "g1":
+            return True
+        visible = (self.hand_geometry_base(side)
+                   if visible_frame is None else np.asarray(
+                       visible_frame, dtype=np.float64))
+        if visible is None or visible.shape != (3, 3):
+            return False
+        self.operator_hand_neutral[side] = operator.copy()
+        self.visible_hand_neutral[side] = visible.copy()
+        return True
 
     def hand_frame_error_deg(self, side: str) -> float:
         """Worst angular error between the desired and measured visible hand axes."""

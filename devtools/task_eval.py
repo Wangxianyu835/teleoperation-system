@@ -2573,6 +2573,86 @@ class TaskScene:
         table = self.task.objects.get(TABLE_KEY)
         if cube is None or target is None:
             return {}
+        if self.robot == "g1" and self.shoulder is not None:
+            cube_low, cube_high = aabb(self.client, cube)
+            target_low, target_high = aabb(self.client, target)
+            table_top = self._table_top()
+            cube_center = np.array([
+                float(self.shoulder[0] + 0.24),
+                float(self.shoulder[1] - 0.15),
+                float(table_top + 0.5 * (cube_high[2] - cube_low[2])),
+            ])
+            target_center = np.array([
+                float(self.shoulder[0] + 0.24),
+                float(self.shoulder[1] - 0.05),
+                float(table_top + 0.5 * (target_high[2] - target_low[2])),
+            ])
+            for body, wanted in ((cube, cube_center), (target, target_center)):
+                _current, orientation = body_pose(self.client, body)
+                p.resetBasePositionAndOrientation(
+                    body, [float(value) for value in wanted],
+                    [float(value) for value in orientation],
+                    physicsClientId=self.client)
+
+            table_shift = np.zeros(3)
+            if table is not None:
+                table_low, _table_high = aabb(self.client, table)
+                required_edge = min(
+                    cube_center[0] - 0.5 * (cube_high[0] - cube_low[0]),
+                    target_center[0] - 0.5 * (target_high[0] - target_low[0]),
+                ) - 0.01
+                if float(table_low[0]) > required_edge:
+                    table_shift[0] = required_edge - float(table_low[0])
+                    move_body(self.client, table, table_shift)
+                    for body in self.extra_bodies:
+                        move_body(self.client, body, table_shift)
+
+            ik = self._ik_solver()
+            state = self._joint_state()
+            try:
+                cube_residual, cube_side = self._ik_residual_mm(
+                    ik, cube_center, side="right")
+                target_residual, target_side = self._ik_residual_mm(
+                    ik, target_center, side="right")
+            finally:
+                for index, value in state.items():
+                    p.resetJointState(
+                        self.robot_id, index, value,
+                        physicsClientId=self.client)
+            final_ik = {
+                "cube": {
+                    "residual_mm": round(cube_residual, 1),
+                    "side": cube_side,
+                },
+                "target": {
+                    "residual_mm": round(target_residual, 1),
+                    "side": target_side,
+                },
+                "ok": max(cube_residual, target_residual) <= 30.0,
+            }
+            self.report["ik_reach"].update({
+                "tolerance_mm": 30.0,
+                "objects": {
+                    key: dict(value)
+                    for key, value in final_ik.items() if key != "ok"
+                },
+                "ok": final_ik["ok"],
+                "source": "camera_pushcube_g1",
+            })
+            details = {
+                "cube_center_m": cube_center.tolist(),
+                "target_center_m": target_center.tolist(),
+                "cube_target_distance_m": round(float(np.linalg.norm(
+                    target_center[:2] - cube_center[:2])), 4),
+                "table_shift_x_m": round(float(table_shift[0]), 4),
+                "ik_reach": final_ik,
+            }
+            self.report["camera_pushcube_target"] = details
+            print("[scene] camera pushcube G1: cube %s target %s; IK %.1f / %.1f mm"
+                  % ([round(float(value), 3) for value in cube_center],
+                     [round(float(value), 3) for value in target_center],
+                     cube_residual, target_residual), flush=True)
+            return details
         cube_pos, _ = body_pose(self.client, cube)
         target_pos, target_orn = body_pose(self.client, target)
         desired_x = float(cube_pos[0]) + 0.05
@@ -2859,6 +2939,9 @@ class TaskScene:
             clamp_exclusions.extend(("ball", "trashcan"))
         if camera_ballmug_setup:
             clamp_exclusions.extend(("ball", "mug"))
+        if camera_pushcube_target and self.robot == "g1":
+            # These final points already passed the real right-arm IK check.
+            clamp_exclusions.extend(("cube", "target"))
         self._clamp_to_reach(exclude_keys=tuple(clamp_exclusions))
         if camera_pickplace_spacing:
             self._place_pickplace_cube_camera_grasp(side=side or "right")
@@ -3258,6 +3341,9 @@ class CameraPolicy:
                                      arm_force=self.arm_force,
                                      ik_solver=self.ik_solver)
         prepose_frame = self.adapter.hand_geometry_base(self.side)
+        self.initial_visible_hand_frame_base = (
+            None if prepose_frame is None
+            else np.asarray(prepose_frame, dtype=np.float64).copy())
         self.ball_prepose_hand_frame_base = (
             None if prepose_frame is None
             else np.asarray(prepose_frame, dtype=np.float64).copy())
@@ -4390,6 +4476,16 @@ class CameraPolicy:
             bool(arm_gate.update(arm_world.get(self.side)))
             if arm_gate is not None else False)
         hand_frame = self.bridge.hand_frame_target()[self.side]
+        if hand_frame is not None and self.env.robot_type == "g1":
+            neutral_frames = self.bridge.hand_frame_neutral()
+            operator_neutral = neutral_frames.get(self.side)
+            initial_visible = self.initial_visible_hand_frame_base
+            if (not self.calibrated and operator_neutral is not None
+                    and initial_visible is not None):
+                self.adapter.set_hand_neutral(
+                    self.side, operator_neutral, initial_visible)
+            hand_frame = self.adapter.hand_frame_from_operator(
+                self.side, hand_frame)
         if self.calibrated:
             self.tracking_frames += 1
             was_tracking = self.tracking_started
@@ -4624,13 +4720,13 @@ class CameraPolicy:
             self.side, wanted, source="base", elbow=elbow,
             orientation=solve_orientation, orientation_frame=orientation_frame,
             posture=posture, elbow_pass="last")
+        if hand_frame is not None:
+            self.adapter.last_hand_frame_base[self.side] = np.asarray(
+                hand_frame, dtype=np.float64).copy()
         if orientation is not None and not hand_orientation_in_first_pass:
             values = self.adapter.refine_orientation(
                 self.side, wanted, orientation, source="base",
                 orientation_frame=orientation_frame, arm_values=values)
-            if hand_frame is not None:
-                self.adapter.last_hand_frame_base[self.side] = np.asarray(
-                    hand_frame, dtype=np.float64).copy()
         solution_residual_mm = float(self.adapter.residual_mm(self.side))
         solution_rejected = not arm_solution_acceptable(solution_residual_mm)
         if solution_rejected:
@@ -4715,6 +4811,12 @@ class CameraPolicy:
             "hand_solved_normal": _frame_column(solved_hand_frame, 2),
             "hand_frame_error_deg": round(
                 float(self.adapter.hand_frame_error_deg(self.side)), 2),
+            "wrist_joints_rad": {
+                name: round(float(p.getJointState(
+                    self.env.robot_id, index,
+                    physicsClientId=self.env.client)[0]), 5)
+                for index, name in self.adapter.wrist.get(self.side, ())
+            },
             "shoulder_shift_mm": round(
                 1000.0 * float(np.linalg.norm(shoulder_shift)), 2),
             "solution_residual_mm": round(solution_residual_mm, 2),

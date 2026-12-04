@@ -2670,6 +2670,20 @@ class RealtimeArmBridge:
                        else self._current_hand_frames[side].copy())
                 for side in self.sides}
 
+    def hand_frame_neutral(self) -> dict:
+        """Calibrated neutral palm frame in the same convention as hand targets."""
+        frames = {}
+        for side in self.sides:
+            frame = (self.neutral.get(side) or {}).get("orientation_palm")
+            if frame is None:
+                frames[side] = None
+                continue
+            anatomical = np.asarray(frame, dtype=np.float64) @ np.diag(
+                HAND_SEMANTIC_SIGNS[side])
+            frames[side] = (self.axis_map.matrix() @ anatomical
+                            @ self._hand_roll_matrix)
+        return frames
+
     def hand_frame_world_target(self) -> dict:
         """Current operator palm frame before ``AxisMap`` and hand roll."""
         return {side: (
