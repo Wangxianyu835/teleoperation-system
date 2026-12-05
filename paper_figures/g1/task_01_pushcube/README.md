@@ -5,7 +5,7 @@
 - 正式结果：`failed`
 - 报告：`F:\simulation_platform\outputs\paper_eval\camera30_20261128_g1\vision_01_pushcube.json`
 - 遥测：`F:\simulation_platform\outputs\paper_eval\camera30_20261128_g1\telemetry_01_pushcube.jsonl`
-
+- 错误：`RuntimeError: Task did not produce a complete report (exit=1)`
 
 ## 图片分类
 
@@ -13,7 +13,7 @@
 - `process/grasp/`：真实接触建立抓取约束，0 张；
 - `process/release/`：明确张手并释放物体，0 张；
 - `final/`：trial 结束状态，0 张；
-- `legacy/`：不能作为本次正式证据的旧测试图，22 张。
+- `legacy/`：不能作为本次正式证据的旧测试图，23 张。
 
 ## 论文图注模板
 
