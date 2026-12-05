@@ -337,8 +337,13 @@ class ArmSceneDriver:
             target_frame = orientation_frame
             orientation_source = "neutral_relative"
             if hand_frame is not None and adapter.ik_mode == "pose":
-                robot_hand_frame = adapter.hand_frame_from_operator(
-                    side, hand_frame)
+                # The operator frame is already in the robot's base axes, in the same
+                # fingers / palm-side / palm-normal convention every adapter stores in
+                # ``hand_frame_local``, so it goes straight in.  g1 used to be remapped
+                # through a calibrated operator/visible neutral pair here; that turned
+                # the absolute palm target into a neutral-relative one and left the
+                # visible palm a fixed ~90 degrees off (2026-12-05).
+                robot_hand_frame = np.asarray(hand_frame, dtype=np.float64)
                 target_orientation = adapter.hand_target_orientation(
                     side, robot_hand_frame, source="base")
                 if target_orientation is not None:

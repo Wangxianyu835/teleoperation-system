@@ -1735,27 +1735,20 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertIsNone(EVAL.camera_first_pass_orientation(
             hand_frame, orientation, robot="gr1_t2"))
 
-    def test_g1_relative_wrist_uses_a_fixed_anchor_without_feedback(self):
-        from teleoperation.retargeting.arm.wrist_targets import (
-            rotation_matrix_to_quaternion,
-        )
+    def test_g1_palm_target_is_the_operator_frame_not_a_startup_anchor(self):
+        """g1 must consume the bridge's absolute palm frame like the other two.
 
-        anchor = np.array([
-            [0.6, -0.8, 0.0],
-            [0.0, 0.0, -1.0],
-            [0.8, 0.6, 0.0],
-        ])
-        angle = np.radians(10.0)
-        roll = np.array([
-            [1.0, 0.0, 0.0],
-            [0.0, np.cos(angle), -np.sin(angle)],
-            [0.0, np.sin(angle), np.cos(angle)],
-        ])
-        relative = rotation_matrix_to_quaternion(roll)
-        first = EVAL.camera_g1_hand_frame_from_relative(anchor, relative)
-        second = EVAL.camera_g1_hand_frame_from_relative(anchor, relative)
-        np.testing.assert_allclose(first, anchor @ roll, atol=1e-12)
-        np.testing.assert_allclose(second, first, atol=1e-12)
+        The removed ``camera_g1_hand_frame_from_relative`` multiplied the robot's
+        startup palm frame by the operator's wrist-relative rotation, which kept a
+        fixed palm offset for the whole run (measured 2026-12-05: the visible palm
+        stayed ~90 degrees rolled against the operator's palm while H1-2 / GR1-T2
+        followed it exactly).
+        """
+        self.assertFalse(hasattr(EVAL, "camera_g1_hand_frame_from_relative"))
+        source = EVAL_PATH.read_text(encoding="utf-8")
+        self.assertIn("hand_frame = self.bridge.hand_frame_target()[self.side]",
+                      source)
+        self.assertNotIn("initial_visible_hand_frame_base", source)
 
     def test_open_guard_never_overwrites_the_thumb(self):
         positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])

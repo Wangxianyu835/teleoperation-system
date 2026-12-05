@@ -1399,43 +1399,82 @@ class HandBaseOrientationTests(unittest.TestCase):
                     else:
                         self.assertLess(normal_error, 15.0)
 
-    def test_g1_visible_palm_normal_uses_the_mesh_thin_axis(self):
-        adapter = self.driver.ik["g1"]
-        self.assertGreater(
-            float(adapter.hand_frame_local["right"][1, 2]), 0.99)
-        self.assertLess(
-            float(adapter.hand_frame_local["left"][1, 2]), -0.99)
+    def test_g1_palm_frame_uses_the_mesh_axis_with_the_right_side_rolled(self):
+        """g1's stored frame is ``[fingers, +Z finger-spread side, -Y palm axis]``.
 
-    def test_g1_neutral_mapping_removes_palm_mount_offset(self):
+        Measured geometry (``devtools/probe_hand_absolute_map.py``): the Unitree palm
+        mesh is 87 x 42 x 88 mm -- thin along Y, so Y is the palm/back axis -- while
+        both finger joints sit on +Z and the thumb runs out of the palm face along
+        +Y right / -Y left.  ``compute_hand_frame``'s ``fingers x thumb`` therefore
+        lands on the finger-spread axis, 90 degrees off the palm face.
+
+        Y itself is the palm side (+Y right, -Y left), so column 3 must be -Y on both
+        sides: on the right that is the back of the hand, on the left the palm.  That
+        asymmetry is the bridge's own: its 180-degree-rolled operator frame carries the
+        back on the right and the palm on the left, exactly as h1_2 / gr1_t2 measure
+        ``fingers x thumb`` on their two hands.
+        """
         adapter = self.driver.ik["g1"]
-        side = "right"
-        operator, _wrist = self.desired_frame(adapter, side)
-        self.reset_to_load_pose(adapter, side)
-        visible = adapter.hand_geometry_base(side)
-        self.assertTrue(adapter.set_hand_neutral(side, operator, visible))
+        for side in ("right", "left"):
+            local = adapter.hand_frame_local[side]
+            self.assertIsNotNone(local, side)
+            with self.subTest(side=side):
+                # column 3 = -Y（右手手背 / 左手掌心）
+                self.assertAlmostEqual(float(local[1, 2]), -1.0, places=2)
+                # column 2 = +Z（掌面内、沿指间张开轴），与第三列正交
+                self.assertAlmostEqual(float(local[2, 1]), 1.0, places=2)
+        # 两侧镜像 + 桥的左右不对称，合起来应得到同一个存储帧
         np.testing.assert_allclose(
-            adapter.hand_frame_from_operator(side, operator), visible,
-            atol=1e-12)
-        angle = math.radians(40.0)
-        roll = np.array([
-            [1.0, 0.0, 0.0],
-            [0.0, math.cos(angle), -math.sin(angle)],
-            [0.0, math.sin(angle), math.cos(angle)],
-        ])
-        mapped = adapter.hand_frame_from_operator(side, operator @ roll)
-        np.testing.assert_allclose(mapped, visible @ roll, atol=1e-12)
+            adapter.hand_frame_local["right"],
+            adapter.hand_frame_local["left"], atol=0.05)
 
-    def test_g1_stationary_operator_input_has_no_wrist_drift(self):
-        adapter = self.driver.ik["g1"]
+    def test_every_robot_keeps_the_operator_palm_axes_absolute(self):
+        """The requested palm frame must land as-is on the visible palm.
+
+        ``hand_target_orientation`` followed by ``hand_geometry_base`` has to be the
+        identity for all three robots.  g1 is the interesting one: its ``hand_frame_local``
+        carries the ``G1_PALM_FRAME`` / ``G1_PALM_FRAME_RIGHT`` permutation so that
+        column 3 is the palm mesh's palm/back axis (its thumb points out of the palm
+        plane, which otherwise puts the raw cross product on the finger-spread axis).
+        If that permutation is applied twice -- or compensated a second time downstream
+        by a neutral pair -- the visible palm comes back rolled against the operator's
+        frame.
+        """
+        for robot, adapter in self.driver.ik.items():
+            for side in SIDES:
+                frame, _wrist = self.desired_frame(adapter, side)
+                target = adapter.hand_target_orientation(side, frame)
+                self.assertIsNotNone(target, f"{robot}/{side}")
+                achieved = adapter.hand_frame_at_ee(side, target)
+                with self.subTest(robot=robot, side=side):
+                    np.testing.assert_allclose(
+                        achieved, frame, atol=1e-9,
+                        err_msg=f"{robot}/{side} does not reproduce the operator frame")
+
+    def test_scene_driver_hands_the_operator_frame_to_every_robot_unchanged(self):
+        """``ArmSceneDriver.solve_each(hand_frame=...)`` is a pass-through (no g1 remap).
+
+        This is the path ``run_arm_quickcheck.py`` takes.  If a robot rewrote the frame
+        on the way in -- as g1 did through a calibrated neutral pair -- the commanded
+        palm would no longer be the operator's palm.
+        """
         side = "right"
-        operator, _wrist = self.desired_frame(adapter, side)
-        self.reset_to_load_pose(adapter, side)
-        visible = adapter.hand_geometry_base(side)
-        self.assertTrue(adapter.set_hand_neutral(side, operator, visible))
-        first = adapter.hand_frame_from_operator(side, operator)
-        second = adapter.hand_frame_from_operator(side, operator)
-        np.testing.assert_allclose(first, second, atol=1e-12)
-        np.testing.assert_allclose(first, visible, atol=1e-12)
+        frame, _wrist = self.desired_frame(self.driver.ik["g1"], side)
+        targets = {name: tuple(float(value) for value in adapter.to_base(
+            adapter.arm_points(side)["wrist"]))
+            for name, adapter in self.driver.ik.items()}
+        reports = self.driver.solve_each(side, targets, source="base",
+                                         hand_frame=frame)
+        for robot, adapter in self.driver.ik.items():
+            with self.subTest(robot=robot):
+                self.assertEqual("hand_base", reports[robot]["target_orientation_source"])
+                np.testing.assert_allclose(
+                    adapter.last_hand_frame_base[side], frame, atol=1e-9)
+                achieved = adapter.hand_frame_at_ee(
+                    side, adapter.last_orientation[side])
+                np.testing.assert_allclose(
+                    achieved, frame, atol=1e-9,
+                    err_msg=f"{robot}/{side} was commanded a different palm")
 
 
 class PoseModeOnEveryRobotTests(unittest.TestCase):

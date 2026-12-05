@@ -5521,20 +5521,40 @@ task 旧顺序:     40 deg input -> 14.1 deg turn, orientation error 26.3 deg
 quickcheck 顺序，并在该路径跳过第二次 `refine_orientation()`。H1-2、
 GR1-T2 仍保持原来的 position-first + refine 顺序。
 
-G1 另有固定的约 90 度掌框偏置，不能作为手腕 roll 消耗。现在：
+G1 的「约 90 度掌框偏置」其实是**同一次约定修正被补了两遍**，不是安装差。现在：
 
-- G1 可见掌框按 `right +Y / left -Y` 掌面法向测量。
-- 标定时把操作者中性掌框映射到 G1 当前可见中性掌框。
-- 后续只叠加相对旋转，因此操作者绕前臂转 40 度时，G1 也从自己的中性
-  掌框转 40 度，不再先补一个 90 度安装差。
-- `run_arm_quickcheck.py` 和任务入口都经过同一个
-  `hand_frame_from_operator()` 映射。
+- G1 可见掌框不能用 `compute_hand_frame()` 的原始三轴：那个三轴是
+  「指向前 / 拇指 / fingers×thumb」，只有在拇指躺在掌面内时才等于掌面轴。
+  这个手的拇指朝**掌面外**长（右手 `thumb_2` 在 `y=+65 mm`、左手 `-65 mm`；
+  两根手指沿 z 分开、绕 +Z 弯曲），于是 `fingers×thumb` 落在指间张开轴上，
+  与掌面差 90 度。
+- 哪一面是掌心：掌面网格 87 × 42 × 88 mm（Y 最薄，所以掌面/手背是 ±Y 两个面），
+  两根手指弯向 +Y，拇指也从 +Y 一侧伸出来 —— **右手掌心 +Y、左手掌心 -Y**。
+- 桥的操作者掌框语义（已由 h1_2 / gr1_t2 现场验证，见
+  `docs/multi-robot-arm.md` §8.26.4 的 180 度 roll）：第三列 = `fingers×thumb`，
+  它在右手给**手背**、在镜像的左手给**掌心**。所以 G1 的存储帧第三列也必须
+  右手 = 手背、左手 = 掌心，两侧都落在 **-Y**；第二列是掌面内的指间轴 **+Z**。
+- 实现：`G1_PALM_FRAME`（左手）/ `G1_PALM_FRAME_RIGHT`（再绕手指轴翻 180 度），
+  由 `g1_palm_frame(side)` 选。两侧镜像 + 桥的左右不对称合起来，两只手存下来的
+  存储帧是同一个 `[+X, +Z, -Y]`（`test_g1_palm_frame_uses_the_mesh_axis_with_the_right_side_rolled`）。
+- 这个置换只做一次（`_measure_reference_hand_frame`），**下游不许再补一次**。
+  曾经的做法是「把操作者中性掌框映射到 G1 当前可见中性掌框」
+  （`hand_frame_from_operator()` / `set_hand_neutral()`），再只叠加相对旋转。
+  那等于把绝对掌框目标降级成「相对启动姿势」，屏幕上就是手掌相对你的
+  手掌固定偏了 90 度、而且整场不消失（2026-12-05 现场：手举到镜头前竖直、
+  掌心对着相机，G1 手掌仍是横的）。
+- 现在三台走同一条绝对口径：`hand_frame_target()` 出来的操作者掌框直接进
+  `hand_target_orientation()`。`hand_frame_from_operator()` /
+  `set_hand_neutral()` / 任务侧的 `camera_g1_hand_frame_from_relative()`
+  与 `initial_visible_hand_frame_base` 全部删除。
+- `PyBulletArmIK.hand_frame_at_ee()` 是 `hand_target_orientation()` 的纯运动学
+  逆：`hand_frame_at_ee(side, hand_target_orientation(side, F)) == F` 就是这条
+  链路的合同，`test_every_robot_keeps_the_operator_palm_axes_absolute` 对三台
+  逐一断言（差一次轴向置换就会差 90 度）。现场取证工具：
+  `devtools/probe_hand_absolute_map.py`（离屏，不用摄像头/MediaPipe）。
 
-一次错误实验曾把每帧相对旋转继续乘到“机器人当前手掌”上，形成反馈累积：
-操作者手不动时，G1 手腕也会缓慢转动。该路径已撤销。现在 G1 每个目标都由
-固定的标定中性手框计算，不读取上一帧目标作为乘法基准；新增
-`test_g1_stationary_operator_input_has_no_wrist_drift` 保证同一静止输入重复
-映射结果完全一致。
+「操作者静止时 G1 手腕自己慢慢转」那次的反馈累积路径保持撤销状态：目标只由
+本帧输入算，不读上一帧目标当乘法基准。
 
 第一次 G1 版本中已验证的 PushCube 桌面布局也已恢复：方块/目标位于右臂
 可达区，桌面同步左移并跳过圆形半径二次收拢。离屏结果：
@@ -5565,4 +5585,32 @@ pytest tests/test_arm_ik_multi_robot.py tests/test_arm_realtime_bridge.py -q
 
 E:\python3.11.7\python.exe devtools\check_gbk_safe.py --strict
 GBK safety [OK]
+```
+
+2026-12-05 绝对掌框（§8.26 那条 G1 90 度的收尾）：
+
+```text
+E:\cache\envs\teleop-pin\python.exe devtools\probe_hand_absolute_map.py
+[h1_2  ] left  control frame  10.90 deg | palm-to-camera  72.78 deg  at_limit
+[h1_2  ] right control frame   8.07 deg | palm-to-camera  71.03 deg  at_limit
+[gr1_t2] left  control frame  10.31 deg | palm-to-camera  65.23 deg  at_limit
+[gr1_t2] right control frame   9.08 deg | palm-to-camera  52.31 deg  at_limit
+[g1    ] left  control frame   9.86 deg | palm-to-camera  50.00 deg  at_limit
+[g1    ] right control frame   9.44 deg | palm-to-camera  51.05 deg  at_limit
+worst mapping error (control frame, mapping only): 10.90 deg; all sides follow
+```
+
+（`control frame` = 前臂方向可兑现的掌框：三台都在腕限位给的 8-11 度内，说明映射本身
+不再有机器人特有的固定偏置。`palm-to-camera` 在「手臂垂着」的加载姿势下本来就不可达，
+三台都顶在腕限位上 —— 现场手臂跟着抬起来之后才可达。）
+
+```text
+pytest tests/test_arm_ik_multi_robot.py tests/test_arm_realtime_bridge.py \
+       tests/test_task_audit.py -q
+400 passed, 213 subtests passed in 91.58s
+
+python -m unittest discover -s tests -q
+Ran 760 tests / FAILED (failures=5, skipped=5)
+    5 个全是 tests/test_robot_command_recording.py 的同一条（子进程 -E -s 起不来，
+    环境里 h5py 只能靠 PYTHONPATH 找到）；改前就是这个状态，与手臂无关。
 ```
