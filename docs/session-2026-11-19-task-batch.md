@@ -5614,3 +5614,60 @@ Ran 760 tests / FAILED (failures=5, skipped=5)
     5 个全是 tests/test_robot_command_recording.py 的同一条（子进程 -E -s 起不来，
     环境里 h5py 只能靠 PYTHONPATH 找到）；改前就是这个状态，与手臂无关。
 ```
+
+### 8.27 G1 抓不起来物体：手部 link 命名（2026-12-05）
+
+现场：手腕方向对了之后，手指还是**穿过方块**、拿不起来。
+
+根因是同一类事：`devtools/task_eval.py` 里「哪些手部 link 允许碰被抓物体」这组判据
+只认 h1_2 / gr1_t2 的**词根**命名（`R_index_intermediate` / `R_thumb_distal`），
+而 g1 是数字后缀（`right_hand_index_1_link` / `right_hand_thumb_2_link`）：
+
+- `cube_two_finger_tip_link()` / `ball_tip_collision_link()` 对 g1 的每个 link 都
+  返回 False → 抓取前把 G1 **整只手**对物体的碰撞关掉（那一场 report 里
+  `ball_tip_collision_links = 0`），于是手指直接穿过物体；
+- `grasp_contact_link_priority()` 全是 0、`ball_grasp_anchor_priority()` ≤ 1 →
+  就算有接触也够不到焊接触发的优先级下限（2 / 3），contact proxy weld 不会 attach。
+
+修法：新增 `hand_link_segment()`（词根优先；认不出时读数字后缀：0 = 根部、
+1 = 中间、2+ = 指尖），上面四个判据统一走它；`cube_two_finger_tip_link()` 增加
+`robot_type` 参数 —— g1 没有 ring/pinky，它的两根夹爪是 index 与 middle，所以中指垫
+也保持物理碰撞。h1_2 / gr1_t2 的判定逐字不变（`legacy == policy`）。
+
+第二处同样的坑：`_place_pickplace_cube_camera_grasp()` /
+`_place_uprearcup_camera_grasp()` 按名字取 `R_hand_base_link` / `*_thumb_distal` …，
+g1 命中不了就静默返回 `{}`，物体留在通用摆位（g1 臂够不到的地方）。改成
+`_hand_pinch_region()`：先走历史三指口径（h1_2 不变），认不出名字的手按
+`hand_link_segment` 每根手指取一节指尖；GR1-T2 的掌根叫 `r_hand_base_link`（小写
+前缀），历史口径下本来就不摆，保持原样。
+
+离屏证据（`devtools/probe_g1_grasp_contacts.py`，不用摄像头、不依赖 IK 可达性）：
+
+```text
+[h1_2  ] legacy   kept  3/12 links, 240 contact frames
+[h1_2  ] policy   kept  3/12 links, 240 contact frames
+[gr1_t2] legacy   kept  2/11 links,  86 contact frames
+[gr1_t2] policy   kept  2/11 links,  86 contact frames
+[g1    ] legacy   kept  0/7  links,  14 contact frames, cube drop 234.4 mm  <- 手指穿过
+[g1    ] policy   kept  4/7  links, 240 contact frames, cube drop  14.3 mm  <- 抓住了
+```
+
+`--camera-input-npz` 回放整条摄像头链路（g1 / pickcube）：
+
+```text
+[scene] camera pickcube: cube pre-grasp center [0.24, -0.127, 0.831]
+[contact] cube two-finger collisions: 4 hand links kept, 4 disabled
+ball_tip_collision_links = 4      (改前 0)
+hand_frame_source = hand_base, hand_frame_error_deg = 2.46   (掌框绝对口径生效)
+```
+
+注意 `scene.ik_reach.ok` 仍是 false：那条判据问的是「**腕**能不能到这个点」，
+而抓取目标在指尖（g1 的指节比腕半径长 12 cm），所以它对 g1 的 pinch 目标天然偏悲观；
+它只写进 report，不参与放行。真正决定能不能拿起来的是接触 + weld。
+
+验证：
+
+```text
+pytest tests/test_task_audit.py tests/test_arm_ik_multi_robot.py -q
+209 passed, 197 subtests passed in 188.29s
+```

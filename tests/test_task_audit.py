@@ -697,6 +697,50 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertFalse(EVAL.two_finger_grasp_contact_ready([
             "R_index_distal", "R_middle_distal"]))
 
+    def test_g1_hand_links_are_classified_like_the_word_named_hands(self):
+        """g1 names its hand segments with digits; the pads must still be found.
+
+        2026-12-05: only the words ``distal`` / ``intermediate`` / ``proximal`` were
+        read, so every g1 hand link scored 0 and the camera policy filtered *all* of
+        them against the grasped object (the run report said
+        ``ball_tip_collision_links = 0``): the fingers closed straight through the cube
+        and nothing could be picked up.
+        """
+        self.assertEqual("proximal", EVAL.hand_link_segment("R_index_proximal"))
+        self.assertEqual("intermediate",
+                         EVAL.hand_link_segment("right_hand_index_1_link"))
+        self.assertEqual("distal", EVAL.hand_link_segment("right_hand_thumb_2_joint"))
+        self.assertEqual("palm", EVAL.hand_link_segment("right_hand_palm_link"))
+        self.assertEqual("", EVAL.hand_link_segment("right_wrist_yaw_link"))
+        # 手指垫：g1 的两个指节手指 + 三节拇指的远端
+        for name in ("right_hand_thumb_1_link", "right_hand_thumb_2_link",
+                     "right_hand_index_1_link", "right_hand_middle_1_link"):
+            self.assertTrue(EVAL.ball_tip_collision_link(name), name)
+            self.assertTrue(EVAL.cube_two_finger_tip_link(name, "g1"), name)
+        # 根部、掌心不给抓取垫
+        for name in ("right_hand_thumb_0_link", "right_hand_index_0_link",
+                     "right_hand_middle_0_link", "right_hand_palm_link"):
+            self.assertFalse(EVAL.ball_tip_collision_link(name), name)
+            self.assertFalse(EVAL.cube_two_finger_tip_link(name, "g1"), name)
+        # 两根手指的手：中指也是夹爪，h1_2/gr1_t2 的同类规则不变
+        self.assertFalse(EVAL.cube_two_finger_tip_link(
+            "right_hand_middle_1_link"), "g1 pads default to thumb/index")
+        self.assertFalse(EVAL.cube_two_finger_tip_link("R_middle_intermediate", "h1_2"))
+        self.assertTrue(EVAL.cube_two_finger_tip_link("R_index_intermediate", "h1_2"))
+        # 焊接触发要用的优先级与「可当抓取锚点」判据
+        self.assertEqual(5, EVAL.grasp_contact_link_priority("right_hand_index_1_link"))
+        self.assertEqual(4, EVAL.grasp_contact_link_priority("right_hand_index_0_link"))
+        self.assertTrue(EVAL.grasp_anchor_link_valid("right_hand_index_1_link"))
+        self.assertGreater(
+            EVAL.ball_grasp_anchor_priority("right_hand_index_1_link"),
+            EVAL.ball_grasp_anchor_priority("right_hand_thumb_1_link"))
+        # policy 里「这对接触能不能焊」的那条链：拇指 + 食指都在，且至少一个
+        # 达到 CONTACT_WELD_OBJECTS 的优先级下限（2）。
+        contact_names = ["right_hand_index_1_link", "right_hand_thumb_2_link"]
+        self.assertTrue(EVAL.two_finger_grasp_contact_ready(contact_names))
+        self.assertGreaterEqual(
+            max(EVAL.ball_grasp_anchor_priority(name) for name in contact_names), 2)
+
     def test_attached_cube_holds_the_thumb_and_index_targets(self):
         policy = object.__new__(EVAL.CameraPolicy)
         policy.last_hand = {"valid": True}

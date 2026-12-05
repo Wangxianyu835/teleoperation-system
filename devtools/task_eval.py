@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -176,6 +177,12 @@ CONTACT_WELD_OBJECTS = frozenset(("ball", "cube", "cup"))
 # and forearm contacts remain useful contact feedback, but are not grasp
 # anchors.
 GENERIC_GRASP_HAND_MIN_PRIORITY = 3
+#: 手部 link 名里的手指词根（三台机器人共用；g1 是 ``right_hand_index_1_link`` 这种）。
+FINGER_WORDS = ("thumb", "index", "middle", "ring", "pinky")
+#: g1 的数字后缀按「离掌根多远」读：0 = 根部、1 = 中间、2（及更大）= 指尖。
+#: 见 ``hand_link_segment``：只按 distal/intermediate/proximal 词根判断的话，g1 的
+#: 手指一个都认不出来，抓取时会把 G1 整只手的碰撞对物体全部关掉（手指穿过方块）。
+G1_SEGMENT_BY_INDEX = {0: "proximal", 1: "intermediate", 2: "distal"}
 WELD_TASKS_WITHOUT_CONTACT_GRIP = CUBE_GRASP_TASKS | {"uprearcup"}
 CUP_WELD_RELEASE_CONFIRM_STEPS = 120
 CUP_WELD_OPEN_STREAK_FRAMES = 4
@@ -501,15 +508,17 @@ def ball_grasp_assist_contact_ready(link_names) -> bool:
 def ball_grasp_anchor_priority(link_name) -> int:
     """Prefer distal/intermediate finger links over wrist-side proximal links."""
     lower = str(link_name).lower()
-    if ("index" in lower or "middle" in lower) and "distal" in lower:
+    segment = hand_link_segment(link_name)
+    primary = "index" in lower or "middle" in lower
+    if primary and segment == "distal":
         return 5
-    if ("index" in lower or "middle" in lower) and "intermediate" in lower:
+    if primary and segment == "intermediate":
         return 4
-    if "thumb" in lower and "distal" in lower:
+    if "thumb" in lower and segment == "distal":
         return 3
-    if "thumb" in lower and "intermediate" in lower:
+    if "thumb" in lower and segment == "intermediate":
         return 2
-    if "index" in lower or "middle" in lower:
+    if primary:
         return 1
     return 0
 
@@ -548,15 +557,47 @@ def cup_weld_open_confirmed(hand_state) -> bool:
         >= CUP_WELD_OPEN_STREAK_FRAMES)
 
 
+def hand_link_segment(link_name) -> str:
+    """Classify one hand link/joint as ``distal`` / ``intermediate`` / ``proximal`` / ``palm``.
+
+    The three robots name their hand segments differently:
+
+    * h1_2 / gr1_t2 -- words: ``R_index_proximal``, ``R_index_intermediate``,
+      ``R_index_tip``, ``R_thumb_distal`` ...;
+    * g1           -- numeric: ``right_hand_index_0_link`` (root) /
+      ``right_hand_index_1_link`` (tip), ``right_hand_thumb_0_link`` ..
+      ``right_hand_thumb_2_link`` (tip).
+
+    Reading only the words left g1's fingers unclassified, which made every
+    ``*_tip_link`` predicate below answer ``False``: the camera policy then filtered
+    *all* of g1's hand links against the grasped object (``ball_tip_collision_links
+    = 0``) and the fingers closed straight through the cube.  The digits are read as
+    "how far from the palm": 0 = root, 1 = middle, 2+ = tip.
+    """
+    lower = str(link_name).lower()
+    for word in ("distal", "intermediate", "proximal"):
+        if word in lower:
+            return word
+    if "palm" in lower or "hand_base" in lower:
+        return "palm"
+    if any(finger in lower for finger in FINGER_WORDS):
+        match = re.search(r"_(\d+)_(?:link|joint)$", lower)
+        if match:
+            return G1_SEGMENT_BY_INDEX.get(min(int(match.group(1)), 2), "distal")
+    return ""
+
+
+def hand_link_is_pad(link_name) -> bool:
+    """Whether the link is a finger pad (distal or intermediate segment)."""
+    return hand_link_segment(link_name) in ("distal", "intermediate")
+
+
 def ball_tip_collision_link(link_name) -> bool:
     """Whether a robot link is a finger pad allowed to touch the ball."""
     lower = str(link_name).lower()
-    primary = any(part in lower for part in ("index", "middle", "ring", "pinky"))
+    primary = any(part in lower for part in FINGER_WORDS)
     thumb = "thumb" in lower
-    return bool(
-        (primary or thumb)
-        and ("distal" in lower or "intermediate" in lower)
-        and "proximal" not in lower)
+    return bool((primary or thumb) and hand_link_is_pad(link_name))
 
 
 def ball_hand_collision_link(robot_type, link_name) -> bool:
@@ -569,14 +610,16 @@ def arm_solution_acceptable(residual_mm) -> bool:
     return float(residual_mm) <= ARM_SOLUTION_REJECT_MM
 
 
-def cube_two_finger_tip_link(link_name) -> bool:
-    """Only thumb/index pads may touch a cube during grasp."""
+def cube_two_finger_tip_link(link_name, robot_type="") -> bool:
+    """Only the pads that pinch a cube may touch it during the proxy grasp.
+
+    h1_2 / gr1_t2 pinch with thumb + index.  g1's hand has no ring/pinky: its two jaws
+    are index and middle, so the middle pad is physical there as well -- otherwise the
+    cube passes through the jaw that is not in the filter.
+    """
     lower = str(link_name).lower()
-    selected = "thumb" in lower or "index" in lower
-    return bool(
-        selected
-        and ("distal" in lower or "intermediate" in lower)
-        and "proximal" not in lower)
+    pads = ("thumb", "index", "middle") if str(robot_type) == "g1" else ("thumb", "index")
+    return bool(any(part in lower for part in pads) and hand_link_is_pad(link_name))
 
 
 def contact_link_side(link_name):
@@ -590,12 +633,11 @@ def contact_link_side(link_name):
 
 def grasp_contact_link_priority(link_name) -> int:
     lowered = str(link_name).lower()
-    is_finger = any(part in lowered for part in (
-        "thumb", "index", "middle", "ring", "pinky"))
-    if is_finger and (
-            "distal" in lowered or "intermediate" in lowered):
+    is_finger = any(part in lowered for part in FINGER_WORDS)
+    segment = hand_link_segment(link_name)
+    if is_finger and segment in ("distal", "intermediate"):
         return 5
-    if is_finger and "proximal" in lowered:
+    if is_finger and segment == "proximal":
         return 4
     if "palm" in lowered and "base" not in lowered:
         return 3
@@ -2048,41 +2090,94 @@ class TaskScene:
               flush=True)
         return settings
 
+    def _hand_pinch_region(self, side: str = "right",
+                           allow_lowercase_palm: bool = False):
+        """``(palm, fingertip centre)`` of this robot's native hand, world frame.
+
+        The historical recipe reads h1_2's ``*_thumb_distal`` /
+        ``*_index_intermediate`` / ``*_middle_intermediate`` links by name.  Two robots
+        fall outside it: g1 names its hand with digits (``right_hand_index_1_link``) and
+        gr1_t2's palm link is ``r_hand_base_link``.  For g1 the old code silently
+        returned ``{}``, so the cube stayed at the generic layout point -- outside the
+        g1 arm's reach, one more reason "拿不起来".  g1 now falls back to "one pad per
+        finger", the same ``hand_link_segment`` rule the grasp filter uses.
+
+        ``allow_lowercase_palm`` keeps the two callers' historical difference: the
+        uprearcup recipe lowercased the link names, so gr1_t2's ``r_hand_base_link``
+        matched and its cup *was* placed; the pickcube recipe compared raw names, so
+        gr1_t2 silently got no placement.  Neither robot's behaviour changes here.
+        """
+        if self.robot_id is None:
+            return None
+        prefix = "R_" if side == "right" else "L_"
+        by_name = {}
+        for index in range(p.getNumJoints(self.robot_id,
+                                          physicsClientId=self.client)):
+            info = p.getJointInfo(self.robot_id, index,
+                                  physicsClientId=self.client)
+            if int(index) < 0:
+                continue
+            link_name = info[12].decode("utf-8", errors="ignore")
+            if link_name:
+                by_name[link_name] = int(index)
+        wanted = [prefix + "thumb_distal",
+                  prefix + "index_intermediate",
+                  prefix + "middle_intermediate"]
+        legacy = [by_name[name] for name in wanted if name in by_name]
+        if len(legacy) == len(wanted):
+            palm_name = prefix + "hand_base_link"
+            if palm_name not in by_name:
+                lower_name = palm_name[:1].lower() + palm_name[1:]
+                if allow_lowercase_palm and lower_name in by_name:
+                    palm_name = lower_name
+                else:
+                    return None
+            palm_index = by_name[palm_name]
+            links = legacy
+        else:
+            # 名字里没有 distal/intermediate 的手（g1：``right_hand_index_1_link``）：
+            # 原来的写法在这里静默返回 {}，方块留在通用摆位（g1 臂够不到的地方），
+            # 于是「拿不起来」。按 ``hand_link_segment`` 每根手指取一节指尖。
+            fallback = {}
+            for name, index in by_name.items():
+                lower = name.lower()
+                if contact_link_side(name) != side:
+                    continue
+                if not any(finger in lower for finger in ("thumb", "index", "middle")):
+                    continue
+                segment = hand_link_segment(name)
+                if segment not in ("distal", "intermediate"):
+                    continue
+                finger = next(finger for finger in ("thumb", "index", "middle")
+                              if finger in lower)
+                rank = 2 if segment == "distal" else 1
+                if finger not in fallback or rank > fallback[finger][0]:
+                    fallback[finger] = (rank, index)
+            links = [index for _rank, index in fallback.values()]
+            palm_index = next((index for name, index in by_name.items()
+                               if contact_link_side(name) == side
+                               and hand_link_segment(name) == "palm"), None)
+        if palm_index is None or not links:
+            return None
+
+        def centre(link):
+            return np.asarray(p.getLinkState(
+                self.robot_id, link, computeForwardKinematics=True,
+                physicsClientId=self.client)[4], dtype=np.float64)
+
+        return centre(palm_index), np.mean(
+            np.stack([centre(link) for link in links]), axis=0)
+
     def _place_uprearcup_camera_grasp(self, side: str = "right") -> dict:
         """Move the cup into the open hand's thumb/index/middle pinch region."""
         cup = self.task.objects.get("cup")
         if cup is None or self.robot_id is None:
             return {}
         side = "right" if side == "both" else side
-        prefix = "R_" if side == "right" else "L_"
-        wanted = {
-            (prefix + "hand_base_link").lower(),
-            (prefix + "thumb_distal").lower(),
-            (prefix + "index_intermediate").lower(),
-            (prefix + "middle_intermediate").lower(),
-        }
-        positions = {}
-        orientations = {}
-        for index in range(p.getNumJoints(self.robot_id, physicsClientId=self.client)):
-            info = p.getJointInfo(self.robot_id, index,
-                                  physicsClientId=self.client)
-            joint_name = info[1].decode("utf-8", errors="ignore")
-            link_name = info[12].decode("utf-8", errors="ignore").lower()
-            link = int(index)
-            if link < 0 or link_name not in wanted:
-                continue
-            state = p.getLinkState(
-                self.robot_id, link, computeForwardKinematics=True,
-                physicsClientId=self.client)
-            positions[link_name] = np.asarray(state[4], dtype=np.float64)
-            orientations[link_name] = np.asarray(state[5], dtype=np.float64)
-        if len(positions) != len(wanted):
+        region = self._hand_pinch_region(side, allow_lowercase_palm=True)
+        if region is None:
             return {}
-        palm = positions[(prefix + "hand_base_link").lower()]
-        fingertip_center = (
-            positions[(prefix + "thumb_distal").lower()]
-            + positions[(prefix + "index_intermediate").lower()]
-            + positions[(prefix + "middle_intermediate").lower()]) / 3.0
+        palm, fingertip_center = region
         target = np.array([
             palm[0] + 0.90 * (fingertip_center[0] - palm[0]),
             0.5 * (palm[1] + fingertip_center[1]),
@@ -2107,34 +2202,10 @@ class TaskScene:
         if cube is None or self.robot_id is None:
             return {}
         side = "right" if side == "both" else side
-        prefix = "R_" if side == "right" else "L_"
-        wanted = {
-            prefix + "hand_base_link",
-            prefix + "thumb_distal",
-            prefix + "index_intermediate",
-            prefix + "middle_intermediate",
-        }
-        positions = {}
-        orientations = {}
-        for index in range(p.getNumJoints(self.robot_id, physicsClientId=self.client)):
-            info = p.getJointInfo(self.robot_id, index,
-                                  physicsClientId=self.client)
-            link_name = info[12].decode("utf-8", errors="ignore")
-            link = int(index)
-            if link < 0 or link_name not in wanted:
-                continue
-            state = p.getLinkState(
-                self.robot_id, link, computeForwardKinematics=True,
-                physicsClientId=self.client)
-            positions[link_name] = np.asarray(state[4], dtype=np.float64)
-            orientations[link_name] = np.asarray(state[5], dtype=np.float64)
-        if len(positions) != len(wanted):
+        region = self._hand_pinch_region(side)
+        if region is None:
             return {}
-        palm = positions[prefix + "hand_base_link"]
-        fingertip_center = (
-            positions[prefix + "thumb_distal"]
-            + positions[prefix + "index_intermediate"]
-            + positions[prefix + "middle_intermediate"]) / 3.0
+        palm, fingertip_center = region
         target = np.array([
             palm[0] + 0.90 * (fingertip_center[0] - palm[0]),
             0.5 * (palm[1] + fingertip_center[1]),
@@ -3568,7 +3639,7 @@ class CameraPolicy:
                     index = env.robot_loader.all_joints.get(name)
                     if index is None:
                         continue
-                    enabled = (cube_two_finger_tip_link(name)
+                    enabled = (cube_two_finger_tip_link(name, env.robot_type)
                                if proxy_key == "cube"
                                else ball_hand_collision_link(
                                    env.robot_type, name))
@@ -5910,7 +5981,7 @@ class CameraPolicy:
             elif key == "cube":
                 self.grasp_hold_targets = {}
                 for name in getattr(self, "hand_names", ()):
-                    if not cube_two_finger_tip_link(name):
+                    if not cube_two_finger_tip_link(name, env.robot_type):
                         continue
                     slot = self.names.get(name)
                     if (slot is None
