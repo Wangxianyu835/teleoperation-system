@@ -1735,6 +1735,28 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertIsNone(EVAL.camera_first_pass_orientation(
             hand_frame, orientation, robot="gr1_t2"))
 
+    def test_g1_relative_wrist_uses_a_fixed_anchor_without_feedback(self):
+        from teleoperation.retargeting.arm.wrist_targets import (
+            rotation_matrix_to_quaternion,
+        )
+
+        anchor = np.array([
+            [0.6, -0.8, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.8, 0.6, 0.0],
+        ])
+        angle = np.radians(10.0)
+        roll = np.array([
+            [1.0, 0.0, 0.0],
+            [0.0, np.cos(angle), -np.sin(angle)],
+            [0.0, np.sin(angle), np.cos(angle)],
+        ])
+        relative = rotation_matrix_to_quaternion(roll)
+        first = EVAL.camera_g1_hand_frame_from_relative(anchor, relative)
+        second = EVAL.camera_g1_hand_frame_from_relative(anchor, relative)
+        np.testing.assert_allclose(first, anchor @ roll, atol=1e-12)
+        np.testing.assert_allclose(second, first, atol=1e-12)
+
     def test_open_guard_never_overwrites_the_thumb(self):
         positions = np.array([0.8, 1.0, 1.0, 1.0, 1.0, 0.9])
         reference = np.zeros(6)

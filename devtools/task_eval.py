@@ -3129,6 +3129,16 @@ def camera_first_pass_orientation(hand_frame, orientation, robot=""):
             else orientation)
 
 
+def camera_g1_hand_frame_from_relative(anchor_frame, relative_orientation):
+    """Apply an operator wrist-relative rotation to a fixed G1 palm anchor."""
+    if anchor_frame is None or relative_orientation is None:
+        return None
+    from teleoperation.retargeting.arm.wrist_targets import matrix_from_quaternion
+
+    return (np.asarray(anchor_frame, dtype=np.float64)
+            @ matrix_from_quaternion(relative_orientation))
+
+
 class CameraPolicy:
     """摄像头 -> 手 18D + pose 手臂 -> 原装手关节 + PyBulletArmIK -> 原生动作向量。
 
@@ -4477,15 +4487,9 @@ class CameraPolicy:
             if arm_gate is not None else False)
         hand_frame = self.bridge.hand_frame_target()[self.side]
         if hand_frame is not None and self.env.robot_type == "g1":
-            neutral_frames = self.bridge.hand_frame_neutral()
-            operator_neutral = neutral_frames.get(self.side)
-            initial_visible = self.initial_visible_hand_frame_base
-            if (not self.calibrated and operator_neutral is not None
-                    and initial_visible is not None):
-                self.adapter.set_hand_neutral(
-                    self.side, operator_neutral, initial_visible)
-            hand_frame = self.adapter.hand_frame_from_operator(
-                self.side, hand_frame)
+            hand_frame = camera_g1_hand_frame_from_relative(
+                self.initial_visible_hand_frame_base,
+                self.bridge.orientation_target()[self.side])
         if self.calibrated:
             self.tracking_frames += 1
             was_tracking = self.tracking_started
