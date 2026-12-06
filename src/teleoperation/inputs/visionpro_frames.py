@@ -1,0 +1,237 @@
+"""Apple Vision Pro as a task-pipeline frame source (VR 接口的数据采集层).
+
+任务流水线只要求一个「帧源」：``next_frame()`` 返回手部窗口、``arms()`` 返回
+肩/肘/腕三点、``last_raw_frame`` 给手腕朝向用。``CameraFrameSource`` 从摄像头拿、
+``ReplayFrameSource`` 从 npz 拿，这里从 Apple Vision Pro 拿 —— **下游一模一样**：
+重定向、IK、抓取辅助、判据、遥测、报告、图库都不用改。
+
+AVP 提供的东西和 MediaPipe 不同：
+
+* 手：25 个 4x4 关节变换（``left_fingers`` / ``right_fingers``），不是 21 点；
+  用 ``hand_adapters.VisionProMetricAdapter`` 转成掌面坐标下的 21 点（米制）。
+* 臂：没有肩/肘，只有手腕位姿（``left_wrist`` / ``right_wrist``，4x4）和头显。
+  所以这里用头显位置 + 手腕位置**合成**肩/肘（两段等长，肘朝身体内侧弯），再交给
+  ``RealtimeArmBridge``（它按操作者臂长标定，所以形状对就够用）。这是跑通的第一版；
+  现场如果觉得肘的角度不对，只改 ``_synthetic_arm`` 这一处。
+"""
+
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from teleoperation.contracts.observations import RawHandFrame, UpperBodyObservation
+
+SIDES = ("left", "right")
+UPPER_ARM_M = 0.26
+FOREARM_M = 0.24
+#: 头显 → 肩的偏移（AVP 系，Y 向上、Z 朝后）：肩在头下方 20 cm、后方 5 cm。
+SHOULDER_FROM_HEAD_M = np.array([0.0, -0.20, 0.05])
+#: 没有头显数据时，肩相对手腕的兜底偏移（米）：从手腕往上、往身后放。
+SHOULDER_FROM_WRIST_M = np.array([-0.28, 0.22, 0.0])
+
+
+def matrix_translation(matrix) -> np.ndarray | None:
+    """4x4 齐次矩阵 → 平移；不合法返回 ``None``（AVP 偶尔给占位单位阵）。"""
+    try:
+        value = np.asarray(matrix, dtype=np.float64)
+    except Exception:
+        return None
+    if value.shape == (1, 4, 4):
+        value = value[0]
+    if value.shape != (4, 4) or not np.isfinite(value).all():
+        return None
+    return value[:3, 3].copy()
+
+
+def _synthetic_arm(shoulder, wrist) -> np.ndarray:
+    """肩、腕已知 → 两段臂反解肘（朝身体内侧/下方弯）。返回 (3, 3) 米制。"""
+    shoulder = np.asarray(shoulder, dtype=np.float64)
+    wrist = np.asarray(wrist, dtype=np.float64)
+    delta = wrist - shoulder
+    distance = float(np.linalg.norm(delta))
+    reach = UPPER_ARM_M + FOREARM_M - 1e-3
+    if distance < 1e-6:
+        return np.stack([shoulder, shoulder, wrist])
+    direction = delta / distance
+    distance = min(distance, reach)
+    down = np.array([0.0, -1.0, 0.0])
+    bend = down - direction * float(np.dot(down, direction))
+    if float(np.linalg.norm(bend)) < 1e-6:
+        side = np.array([0.0, 0.0, 1.0])
+        bend = side - direction * float(np.dot(side, direction))
+    bend = bend / max(1e-9, float(np.linalg.norm(bend)))
+    along = (UPPER_ARM_M ** 2 - FOREARM_M ** 2 + distance ** 2) / (2.0 * distance)
+    height = float(np.sqrt(max(0.0, UPPER_ARM_M ** 2 - along ** 2)))
+    elbow = shoulder + direction * along + bend * height
+    return np.stack([shoulder, elbow, shoulder + direction * distance])
+
+
+class VisionProFrameSource:
+    """AVP → 任务流水线的帧源（接口与 ``CameraFrameSource`` / ``ReplayFrameSource`` 一致）。
+
+    ``streamer`` 可注入（测试/回放用假数据）；不注入时用
+    ``avp_stream.VisionProStreamer(ip=...)``。
+    """
+
+    def __init__(self, ip: str = None, side: str = "both", streamer=None,
+                 hand_input_profile=None):
+        from teleoperation.inputs.visionpro import VisionProInput
+
+        if streamer is None:
+            from avp_stream import VisionProStreamer
+
+            streamer = VisionProStreamer(ip=ip)
+        self._streamer = streamer
+        self.side = side if side in SIDES else "both"
+        self._input = VisionProInput(ip=ip, side=self.side, streamer=streamer)
+        from teleoperation.simulation.realtime_teleop import _camera_hand_pipeline
+
+        self.hand_input_profile = hand_input_profile
+        self.pipeline = _camera_hand_pipeline(
+            "world", input_profile=hand_input_profile)
+        self.processor = self.pipeline.processor
+        self.last_raw_frame = None
+        self.last_observation = None
+        self.exhausted = False
+        self._arms = None
+        self._start_time = time.time()
+
+    # -- 一帧 ---------------------------------------------------------------
+    def next_frame(self):
+        observation = self._input.next_observation()
+        if observation is None:
+            self.last_raw_frame = None
+            self._arms = None
+            return None
+        head = self._head_position()
+        wrists = getattr(observation, "wrists", None) or {}
+        arms = {}
+        raw_frame = {
+            "timestamp": round(time.time() - self._start_time, 3),
+            "metadata": {
+                "source": "visionpro",
+                "timestamp_unit": "relative_seconds",
+                "source_landmark_space": "mediapipe_normalized",
+                "world_landmark_space": "mediapipe_world_meters",
+                "world_length_unit": "m",
+                "world_origin": "hand_geometric_center",
+                "source_scale": 1.0,
+            },
+        }
+        for side in SIDES:
+            points = _hand_points(observation, side)
+            raw_frame[side] = points
+            raw_frame[f"world_{side}"] = points
+            wrist = _wrist_position(wrists.get(side))
+            shoulder = (None if wrist is None else
+                        (head + SHOULDER_FROM_HEAD_M if head is not None
+                         else wrist + SHOULDER_FROM_WRIST_M))
+            arms[side] = (None if wrist is None or points is None
+                          else _synthetic_arm(shoulder, wrist))
+        missing = {side: "visionpro: hand not tracked in this frame"
+                   for side in SIDES if raw_frame[side] is None}
+        if missing:
+            raw_frame["metadata"]["invalid_reasons"] = missing
+        self.last_raw_frame = raw_frame
+        self._arms = arms
+        return self.pipeline.process_window(raw_frame)
+
+    def arms(self):
+        if self._arms is None:
+            return None
+        timestamp = (float(self.last_raw_frame["timestamp"])
+                     if self.last_raw_frame else None)
+        return UpperBodyObservation(
+            {side: None for side in SIDES},
+            {side: self._arms[side] is not None for side in SIDES},
+            timestamp, "visionpro_wrist_synthetic", "meters",
+            world_arms={side: self._arms[side] for side in SIDES})
+
+    def release(self, **kwargs):
+        close = getattr(self._input, "close", None)
+        if callable(close):
+            close()
+        return None
+
+    # -- 内部 ---------------------------------------------------------------
+    def _head_position(self):
+        latest = None
+        try:
+            latest = self._streamer.get_latest()
+        except Exception:
+            return None
+        if latest is None:
+            return None
+        value = latest.get("head") if hasattr(latest, "get") else None
+        return matrix_translation(value) if value is not None else None
+
+
+def _wrist_position(wrist):
+    if wrist is None:
+        return None
+    position = getattr(wrist, "position", None)
+    if position is None:
+        return None
+    value = np.asarray(position, dtype=np.float64)
+    if value.shape != (3,) or not np.isfinite(value).all():
+        return None
+    return value.copy()
+
+
+def _hand_points(observation, side):
+    """AVP 的 25 个关节变换 → 掌面坐标下的 21 点（米制）；没检到返回 ``None``。"""
+    hands = getattr(observation, "hands", None) or {}
+    value = hands.get(side)
+    if value is None:
+        return None
+    try:
+        from teleoperation.inputs.hand_adapters import VisionProMetricAdapter
+
+        frame = RawHandFrame(
+            hands={side: np.asarray(value, dtype=np.float64)},
+            timestamp=float(getattr(observation, "timestamp", 0.0) or 0.0),
+            source="visionpro",
+            metadata={"units": "m", "source_scale": 1.0},
+            geometry_encoding={side: "transforms25"})
+        adapted = VisionProMetricAdapter().adapt(frame)
+    except Exception:
+        return None
+    points = (adapted.hands or {}).get(side)
+    if points is None:
+        return None
+    points = np.asarray(points, dtype=np.float64)
+    return points if points.shape == (21, 3) and np.isfinite(points).all() else None
+
+
+def main(argv=None) -> int:
+    """冒烟测试：连上 AVP 打印帧率与右腕位置，不需要仿真。"""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="visionpro_frames")
+    parser.add_argument("--ip", required=True, help="AVP 的 IP（avp_stream）")
+    parser.add_argument("--frames", type=int, default=60)
+    args = parser.parse_args(argv)
+    source = VisionProFrameSource(ip=args.ip)
+    printed = 0
+    started = time.time()
+    while printed < args.frames:
+        window = source.next_frame()
+        if window is None:
+            continue
+        printed += 1
+        arms = source.arms()
+        wrist = None if arms is None else (arms.world_arms or {}).get("right")
+        if printed % 10 == 0:
+            print("frame %3d  %.1f fps  right_wrist=%s"
+                  % (printed, printed / max(1e-6, time.time() - started),
+                     "None" if wrist is None
+                     else np.round(np.asarray(wrist)[2], 3).tolist()),
+                  flush=True)
+    source.release()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
