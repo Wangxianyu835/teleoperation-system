@@ -511,15 +511,48 @@ def _make_pinch_closure(joints, mapping, finger: str, strength: float,
 #:
 #: 也就是：操作者拇指还开着一半时，``thumb_1`` 已经走到 fist 的 4 倍（顶在 -1.047 的
 #: 限位上），然后一帧之内弹 48° —— 现场就是「拇指总是收得太快、我摊开它还在收」。
-#: 折算把一个满行程的求解结果映射成「接触姿势（``independent_pinch_pose``）的行程」，
-#: 手指不动。真正要接触时 ``CameraPolicy`` 还会把位置混到那张经过接触验证的 pinch 姿势上，
-#: 所以抓取位置不受影响，被压平的只是中间那段。
-DEX_TRAVEL_GAIN = {
+#:
+#: **但按比例压缩行程是错的**（2026-12-06 第二次现场）：操作者握拳时 ``thumb_1`` 只剩
+#: 25% 行程，拇指和食指/中指之间始终留着缝，「完全握拳也抓不住」。要限的是**每帧速率**
+#: 而不是范围 —— 见 ``DEX_TRAVEL_SLEW``：慢一点跟，但一直跟到操作者的满行程。
+DEX_TRAVEL_GAIN = {}
+
+
+#: g1 拇指各关节每摄像头帧允许的最大变化量（弧度）。0.18 rad ≈ 10°/帧（20 fps 下
+#: 约 0.3 s 走完 fist 行程），既不会「一帧弹 48°」，也不会停在半路。
+DEX_TRAVEL_SLEW = {
     "g1": {
-        "right_hand_thumb_1_joint": 0.25,
-        "right_hand_thumb_2_joint": 0.68,
+        "right_hand_thumb_1_joint": 0.18,
+        "right_hand_thumb_2_joint": 0.25,
     },
 }
+
+
+def limit_native_slew(robot_type, side, spec, positions, previous=None):
+    """把原装手每帧的变化量限制在 ``DEX_TRAVEL_SLEW`` 以内（范围不压缩）。
+
+    ``previous`` 是上一帧**实际下发的** independent 位置；``None`` 时不限速（首帧）。
+    与 ``scale_native_travel`` 的区别：那个压的是行程（到不了满行程），这个只压速率，
+    只要操作者保持握拳，几帧之后就收敛到满行程。
+    """
+    values = np.asarray(positions, dtype=np.float64).copy()
+    rates = DEX_TRAVEL_SLEW.get(str(robot_type))
+    if not rates or previous is None:
+        return values
+    prev = np.asarray(previous, dtype=np.float64)
+    if prev.shape != values.shape:
+        return values
+    for slot, name in enumerate(spec.independent_joint_names):
+        rate = rates.get(name)
+        if rate is None and side == "left":
+            # 表里写的是右手名；左手的关节名左右对称，按同样的名字换前缀找。
+            rate = rates.get(name.replace("left_hand_", "right_hand_"))
+        if rate is None:
+            continue
+        delta = float(values[slot] - prev[slot])
+        if abs(delta) > float(rate):
+            values[slot] = prev[slot] + np.sign(delta) * float(rate)
+    return values
 
 
 def scale_native_travel(robot_type, side, spec, positions):

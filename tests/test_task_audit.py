@@ -2598,33 +2598,50 @@ class CameraHandPolicyTests(unittest.TestCase):
         for entry in h1:
             self.assertEqual(1.0, entry[5], entry)
 
-    def test_g1_dex_thumb_travel_is_scaled_back_to_the_contact_pose(self):
-        """dex 求解器在 g1 拇指上会越过接触姿势继续收：按表折算回接触行程。
+    def test_g1_dex_thumb_travel_is_rate_limited_but_reaches_the_fist(self):
+        """dex 求解器在 g1 拇指上会越过接触姿势继续收：限每帧速率，但**不压行程**。
 
-        2026-12-06 现场（``telemetry_02_pickcube_right.jsonl``）：``thumb_1`` 的闭合度
-        中位 1.09 / p95 4.09（fist 的 4 倍 = 顶在 -1.047 限位），单帧最大跳 3.39
-        （≈48°），比操作者的 pinch 晚 11 帧 → 「拇指总是收得太快」。
+        2026-12-06 现场两轮反馈：第一轮「拇指收得太快」（实测 fist 的 4 倍、单帧 48°），
+        按比例压到 25% 之后第二轮变成「完全握拳也合不拢，拇指和另外两指之间留着缝，
+        抓不起来」。所以改成限速率：慢一点跟，操作者保持握拳时会收敛到满行程。
         """
         from teleoperation.robots.hand_spec import load_hand_spec
-        from teleoperation.robots.native_hand import scale_native_travel
+        from teleoperation.robots.native_hand import (
+            DEX_TRAVEL_SLEW, limit_native_slew, scale_native_travel)
 
         spec = load_hand_spec("g1", "right")
         names = list(spec.independent_joint_names)
-        values = np.asarray(spec.q_reference, dtype=np.float64).copy()
         thumb_1 = names.index("right_hand_thumb_1_joint")
         index_0 = names.index("right_hand_index_0_joint")
-        values[thumb_1] = -1.047
-        values[index_0] = 1.2
-        scaled = scale_native_travel("g1", "right", spec, values)
-        self.assertAlmostEqual(scaled[thumb_1], -0.25 * 1.047, places=3)
-        self.assertAlmostEqual(scaled[index_0], 1.2, places=6)   # 手指不动
-        self.assertAlmostEqual(values[thumb_1], -1.047, places=6)  # 不改入参
-        # 别的机器人整条不动
+        start = np.asarray(spec.q_reference, dtype=np.float64).copy()
+        target = start.copy()
+        target[thumb_1] = -1.047          # 操作者满行程（fist）
+        target[index_0] = 1.2
+        # 行程不再被压：这一层对 g1 是恒等。
+        np.testing.assert_allclose(
+            scale_native_travel("g1", "right", spec, target), target, atol=1e-12)
+        # 首帧（无上一帧）不限速。
+        np.testing.assert_allclose(
+            limit_native_slew("g1", "right", spec, target), target, atol=1e-12)
+        # 有上一帧时单帧变化不超过表里的速率，但会一路收敛到满行程。
+        rate = DEX_TRAVEL_SLEW["g1"]["right_hand_thumb_1_joint"]
+        prev = start.copy()
+        first = limit_native_slew("g1", "right", spec, target, prev)
+        self.assertAlmostEqual(first[thumb_1] - prev[thumb_1], -rate, places=6)
+        self.assertAlmostEqual(first[index_0], 1.2, places=6)   # 手指不限速
+        frames = 1
+        while abs(prev[thumb_1] - target[thumb_1]) > 1e-6 and frames < 60:
+            prev = limit_native_slew("g1", "right", spec, target, prev)
+            frames += 1
+        self.assertLessEqual(frames, 20, "速率限制不该让拇指永远追不上")
+        self.assertAlmostEqual(prev[thumb_1], -1.047, places=6)
+        # 别的机器人整条不动。
         other = load_hand_spec("h1_2", "right")
         other_values = np.asarray(other.q_reference, dtype=np.float64).copy()
         other_values[0] = 1.0
         np.testing.assert_allclose(
-            scale_native_travel("h1_2", "right", other, other_values),
+            limit_native_slew("h1_2", "right", other, other_values,
+                              np.asarray(other.q_reference, dtype=np.float64)),
             other_values, atol=1e-12)
 
     def test_native_pinch_uses_each_robot_hand_axis_not_farthest_limit(self):

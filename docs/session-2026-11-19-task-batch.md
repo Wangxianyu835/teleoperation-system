@@ -5924,3 +5924,32 @@ pytest tests/test_task_audit.py -q -> 150 passed, 8 subtests
 python -m unittest discover -s tests -q -> 766 tests，只剩既有的 h5py 子进程失败
 ```
 
+### 8.34 g1 手：拇指「限速率不限行程」+ 小球焊接阈值（2026-12-06）
+
+任务 6（ballmug）现场两条反馈，其实是同一个根因的两头：
+
+1. **完全握拳时 G1 的手也合不拢，拇指和食指/中指之间留着缝**；
+2. **三个手指捏住小球时，有时能焊上、有时焊不上。**
+
+根因：8.29 为了修「拇指收得太快」，用了 `DEX_TRAVEL_GAIN = {thumb_1: 0.25, thumb_2: 0.68}`
+——那是**按比例压缩行程**（`values = ref + gain * (values - ref)`），操作者满行程只剩
+25%，拇指永远差着那段距离 → 合不拢 → 三指同时接触小球的机会变得时有时无 → 焊接时灵时不灵。
+
+改法：
+
+- `DEX_TRAVEL_GAIN = {}`（不再压行程），新增 `DEX_TRAVEL_SLEW`：g1 的 `thumb_1` 每帧
+  最多 0.18 rad、`thumb_2` 0.25 rad；`limit_native_slew()` 只限**每帧速率**，
+  操作者保持握拳时 6 帧左右收敛到满行程。
+- `CameraPolicy` 手里保存上一帧真正下发的 `_native_slew_positions`，喂给限速器。
+- 小球焊接锚点的允许压入深度 `GRASP_ANCHOR_DEPTH_M["ball"] = 2.5 mm`（原来沿用球的
+  1 mm 闸门）：三指真捏住时接触常压进 2-3 mm，1 mm 的闸门正是「有时焊上有时焊不上」。
+
+验证：
+
+```text
+pytest tests/test_task_audit.py tests/test_native_hand_pinch.py -q -> 162 passed, 14 subtests
+  test_g1_dex_thumb_travel_is_rate_limited_but_reaches_the_fist:
+    单帧不超过 0.18 rad；保持目标 6 帧内收敛到 -1.047（fist）；手指不限速
+python -m unittest discover -s tests -q -> 768 tests，只剩既有的 h5py 子进程失败
+```
+

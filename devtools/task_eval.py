@@ -122,7 +122,7 @@ BALL_CONTACT_DEPTH_LIMIT_M = 0.001
 GRASP_SUPPORT_DEPTH_M = 0.008
 #: 焊接触发的**锚点**允许的压入深度（米）：球沿用 1 mm（球会压扁、太深就是穿模），
 #: 方块/杯子给 4 mm —— 600 N 指力下真实夹住常压进几毫米，1 mm 会漏掉一半的抓取。
-GRASP_ANCHOR_DEPTH_M = {"cube": 0.006, "cup": 0.004}
+GRASP_ANCHOR_DEPTH_M = {"cube": 0.006, "cup": 0.004, "ball": 0.0025}
 #: cube 焊接是否要求「拇指和食指都真的压在物体上」（判据见 ``support_names``）。
 #: 关掉 = 回到旧行为：只要同名接触里有 thumb+index 就焊（一根指尖搭着也会吸住）。
 #: 现场若觉得「很难夹住」，把这一个开关关掉即可，不用改逻辑。
@@ -139,6 +139,8 @@ BALL_CONTACT_ENGAGE_HOLD_UPDATES = 8
 BALL_CONTACT_MOTOR_FORCE_N = 6.0
 BALL_RING_MOTOR_FORCE_N = 2.0
 BALL_GRASP_WELD_CONFIRM_STEPS = 6
+#: 小球三指捏住后的稳定帧数（比上面的通用值少：3 cm 的小球会被手指挤走）。
+BALL_GRASP_CONTACT_CONFIRM_STEPS = 3
 #: 方块焊接前的连续稳定接触帧数（比球少：方块夹住后会被两个平垫挤出去）。
 CUBE_GRASP_WELD_CONFIRM_STEPS = 3
 BALL_GRASP_ANCHOR_DRIFT_M = 0.006
@@ -4006,13 +4008,20 @@ class CameraPolicy:
                 positions = np.asarray(
                     self._stabilized_hand_positions, dtype=np.float64).copy()
             # dex 求解器在 g1 的大拇指上会「越过接触姿势继续收」（实测 fist 的 4 倍、
-            # 单帧 48°）：按 DEX_TRAVEL_GAIN 折算回接触行程，手指不动。
+            # 单帧 48°）。限的是**每帧速率**而不是行程：慢一点跟，但一直跟到操作者的
+            # 满行程（按比例压缩会让「握拳也合不拢」，2026-12-06 现场第二次反馈）。
             if hasattr(self.native_hand_spec, "independent_joint_names"):
-                from teleoperation.robots.native_hand import scale_native_travel
+                from teleoperation.robots.native_hand import (
+                    limit_native_slew, scale_native_travel)
 
                 positions = scale_native_travel(
                     self.env.robot_type, self.side, self.native_hand_spec,
                     positions)
+                positions = limit_native_slew(
+                    self.env.robot_type, self.side, self.native_hand_spec,
+                    positions,
+                    getattr(self, "_native_slew_positions", None))
+                self._native_slew_positions = positions.copy()
                 if smoothing > 0.0:
                     self._last_dex_positions = positions.copy()
             if (hasattr(self.native_hand_spec, "bounds")
