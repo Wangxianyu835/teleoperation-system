@@ -3921,6 +3921,16 @@ class CameraPolicy:
                     is not None):
                 positions = np.asarray(
                     self._stabilized_hand_positions, dtype=np.float64).copy()
+            # dex 求解器在 g1 的大拇指上会「越过接触姿势继续收」（实测 fist 的 4 倍、
+            # 单帧 48°）：按 DEX_TRAVEL_GAIN 折算回接触行程，手指不动。
+            if hasattr(self.native_hand_spec, "independent_joint_names"):
+                from teleoperation.robots.native_hand import scale_native_travel
+
+                positions = scale_native_travel(
+                    self.env.robot_type, self.side, self.native_hand_spec,
+                    positions)
+                if smoothing > 0.0:
+                    self._last_dex_positions = positions.copy()
             if (hasattr(self.native_hand_spec, "bounds")
                     and hasattr(self.native_hand_spec, "q_reference")):
                 raw_closure = normalized_finger_closure(

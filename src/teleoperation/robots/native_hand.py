@@ -100,6 +100,27 @@ NATIVE_MAP = {
 # l21 真正可动的维度数（dim 1~17）
 N_MOVABLE = 17
 
+#: 把「L21 满行程」折算成「原装手 fist 行程」的 (方向, 折算) 表，只列需要折算的维度。
+#:
+#: 为什么需要（2026-12-06 现场：G1 抓取时「拇指收得太快，我摊开了它还在收」）：
+#: ``clamp`` 是 1:1 弧度映射，默认假设两边的行程相当。G1 的拇指三轴行程比 L21 的拇指
+#: 语义行程小得多 —— 那一场 ``selected_pinch`` 在 0.35-0.65（操作者拇指刚弯到一半）时，
+#: ``thumb_1`` 已经走到 fist 的 **3.26 倍**（= 顶在 -1.047 的机械限位上），所以操作者
+#: 拇指还开着一半、机器人的拇指已经收死；另外 ``thumb_0`` 的限位对称，``sign_of`` 取 +1，
+#: 把拇指偏摆推向了**相反方向**（fist 是 -0.529）。
+#:
+#: 表里的方向取 ``independent_fist_pose`` 的方向，折算 = |fist| / L21 该维满行程，
+#: 于是「操作者满行程 = 机器人 fist」。h1_2 / gr1_t2 的拇指本来就是 1:1 且现场手感
+#: 正确，不列在这里（不折算）。
+NATIVE_CLOSURE_SCALE = {
+    'g1': {
+        # dim: (方向, 折算)  —— 注释里是 fist 值与 L21 满行程
+        14: (-1.0, 0.331),   # thumb_cmc_yaw  : thumb_0 -0.529 / 1.60
+        15: (-1.0, 0.249),   # thumb_cmc_pitch: thumb_1 -0.249 / 1.00
+        16: (-1.0, 0.648),   # thumb_mcp      : thumb_2 -1.018 / 1.57
+    },
+}
+
 # L21 各维的关节限位（来自 l21 URDF，可用 robots/l21.py
 # 里的 parse_joint_limits() 复核）。只有 --limit-mode rescale 会用到。
 L21_LIMITS = {
@@ -467,7 +488,8 @@ def _make_pinch_closure(joints, mapping, finger: str, strength: float,
         return
     keys = (("thumb", "index", "middle", "ring", "pinky")
             if finger in ("fist", "grasp") else ("thumb", finger))
-    for _dim, name, _sign, low, high in mapping:
+    for entry in mapping:
+        _dim, name, _sign, low, high = entry[:5]
         lower_name = name.lower()
         if not any(key in lower_name for key in keys):
             continue
@@ -476,14 +498,65 @@ def _make_pinch_closure(joints, mapping, finger: str, strength: float,
         joints[name] += float(strength) * (endpoint - joints[name])
 
 
+#: dex 求解器在原装手上「越过接触姿势继续收」的折算，只列实测过头的关节。
+#:
+#: 2026-12-06 现场遥测（g1 / pickcube，730 帧，``telemetry_02_pickcube_right.jsonl``）：
+#:
+#: | 关节 | 闭合度（相对 fist）中位 / p95 / 最大 | 单帧最大跳 | 相对 pinch 的滞后 |
+#: | --- | --- | --- | --- |
+#: | ``thumb_1`` | 1.09 / 4.09 / 4.21 | 3.39（≈48°） | 11 帧（≈0.55 s） |
+#: | ``thumb_2`` | 0.49 / 1.20 / 1.47 | 1.30 | 2 帧 |
+#: | ``thumb_0`` | 0.15 / 1.00 / 1.00 | 0.94 | 3 帧 |
+#: | 食指/中指各轴 | ≤ 1.43 | ≤ 0.49 | 1 帧 |
+#:
+#: 也就是：操作者拇指还开着一半时，``thumb_1`` 已经走到 fist 的 4 倍（顶在 -1.047 的
+#: 限位上），然后一帧之内弹 48° —— 现场就是「拇指总是收得太快、我摊开它还在收」。
+#: 折算把一个满行程的求解结果映射成「接触姿势（``independent_pinch_pose``）的行程」，
+#: 手指不动。真正要接触时 ``CameraPolicy`` 还会把位置混到那张经过接触验证的 pinch 姿势上，
+#: 所以抓取位置不受影响，被压平的只是中间那段。
+DEX_TRAVEL_GAIN = {
+    "g1": {
+        "right_hand_thumb_1_joint": 0.25,
+        "right_hand_thumb_2_joint": 0.68,
+    },
+}
+
+
+def scale_native_travel(robot_type, side, spec, positions):
+    """按 ``DEX_TRAVEL_GAIN`` 把 dex 解出来的行程折算回接触姿势（未列出的关节不动）。
+
+    ``positions`` 是原装手的 independent 位置（``spec.independent_joint_names`` 顺序），
+    返回同形状的副本；参考点是 ``spec.q_reference``（张开姿势）。
+    """
+    values = np.asarray(positions, dtype=np.float64).copy()
+    gains = DEX_TRAVEL_GAIN.get(str(robot_type))
+    if not gains:
+        return values
+    reference = np.asarray(spec.q_reference, dtype=np.float64)
+    for slot, name in enumerate(spec.independent_joint_names):
+        target = gains.get(name)
+        if target is None and side == "left":
+            # 表里写的是右手名；左手的关节名左右对称，按同样的名字换前缀找。
+            target = gains.get(name.replace("left_hand_", "right_hand_"))
+        if target is None:
+            continue
+        values[slot] = reference[slot] + float(target) * (values[slot] - reference[slot])
+    return values
+
+
 def build_mapping(robot_type, side, joint_ranges):
-    """生成映射表：[(数据维度, 原装手关节名, 符号, 下限, 上限), ...]"""
+    """生成映射表：``[(数据维度, 原装手关节名, 方向, 下限, 上限, 折算), ...]``
+
+    ``方向`` 一般是 ±1；``折算`` 只有 ``NATIVE_CLOSURE_SCALE`` 里列出的维度才不是 1，
+    用来把「操作者满行程」折算到「原装手 fist 行程」（见那张表的注释）。
+    """
     pref = PREFIX[robot_type][side]
 
     def sign_of(lo, hi):
         return 1.0 if abs(hi) >= abs(lo) else -1.0
 
     table = NATIVE_MAP[robot_type]
+    scaled = NATIVE_CLOSURE_SCALE.get(robot_type, {})
     out = []
     for dim, sem in DIM_NAMES.items():
         tpl = table.get(sem)
@@ -493,7 +566,8 @@ def build_mapping(robot_type, side, joint_ranges):
         if jn not in joint_ranges:
             continue
         lo, hi = joint_ranges[jn]
-        out.append((dim, jn, sign_of(lo, hi), lo, hi))
+        sign, scale = scaled.get(dim, (sign_of(lo, hi), 1.0))
+        out.append((dim, jn, sign, lo, hi, scale))
     return out
 
 
@@ -529,8 +603,11 @@ def map_dofs(row, mapping, limit_mode='clamp', pinch=None,
     row = np.asarray(row, dtype=np.float64)
     if row.shape != (17,): raise ValueError("Native hand mapping requires 17DOF without placeholder")
     joints, clipped = {}, 0
-    for d, jn, sg, lo, hi in mapping:
-        v = sg * float(row[d - 1])
+    for entry in mapping:
+        # 5 元组是历史写法（方向里不含折算），6 元组带 NATIVE_CLOSURE_SCALE 的折算。
+        d, jn, sg, lo, hi = entry[:5]
+        scale = float(entry[5]) if len(entry) > 5 else 1.0
+        v = sg * scale * float(row[d - 1])
         if limit_mode == 'rescale' and d in L21_LIMITS:
             l21lo, l21hi = L21_LIMITS[d]
             span = l21hi - l21lo

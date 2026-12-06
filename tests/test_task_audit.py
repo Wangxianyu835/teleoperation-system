@@ -2371,6 +2371,81 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertAlmostEqual(joints["R_middle_proximal_joint"], 1.7)
         self.assertEqual(joints["R_middle_intermediate_joint"], 0.0)
 
+    def test_g1_thumb_maps_the_operator_range_onto_its_own_closure(self):
+        """G1 的拇指三轴行程比 L21 小得多：1:1 映射会「一碰就顶死」。
+
+        2026-12-06 现场（抓取时「拇指收得太快、摊开了还在收」）那一场遥测：
+        ``selected_pinch`` 0.35-0.65（操作者拇指刚弯一半）时 ``thumb_1`` 已经是
+        fist 的 **3.26 倍**（顶在 -1.047 的机械限位上），而 ``thumb_0`` 的方向
+        （对称限位 → ``sign_of`` 取 +1）与 fist（-0.529）相反。现在按
+        ``NATIVE_CLOSURE_SCALE`` 把「操作者满行程」折算到「原装手 fist」。
+        """
+        from teleoperation.robots.native_hand import build_mapping, map_dofs
+
+        ranges = {
+            "right_hand_thumb_0_joint": (-1.047, 1.047),
+            "right_hand_thumb_1_joint": (-1.047, 0.724),
+            "right_hand_thumb_2_joint": (-1.745, 0.0),
+            "right_hand_index_0_joint": (0.0, 1.571),
+            "right_hand_index_1_joint": (0.0, 1.745),
+            "right_hand_middle_0_joint": (0.0, 1.571),
+            "right_hand_middle_1_joint": (0.0, 1.745),
+        }
+        mapping = build_mapping("g1", "right", ranges)
+        by_dim = {entry[0]: entry for entry in mapping}
+        fist = {14: -0.529, 15: -0.249, 16: -1.018}
+        l21_span = {14: 1.60, 15: 1.00, 16: 1.57}
+        for dim, closed in fist.items():
+            entry = by_dim[dim]
+            with self.subTest(dim=dim):
+                self.assertEqual(-1.0, entry[2], "方向必须跟 fist 一致")
+                for fraction in (0.25, 0.5, 1.0):
+                    row = np.zeros(17)
+                    row[dim - 1] = fraction * l21_span[dim]
+                    joints, _ = map_dofs(row, mapping)
+                    self.assertAlmostEqual(
+                        joints[entry[1]], fraction * closed, delta=2e-3)
+        # 手指仍是 1:1（现场只报拇指，不改手指手感）
+        for dim in (2, 3, 5, 6):
+            self.assertEqual(1.0, by_dim[dim][2])
+            self.assertEqual(1.0, by_dim[dim][5])
+        # h1_2 / gr1_t2 不做折算
+        h1 = build_mapping("h1_2", "right", {
+            "R_thumb_proximal_yaw_joint": (-0.1, 1.3),
+            "R_index_proximal_joint": (0.0, 1.7),
+        })
+        for entry in h1:
+            self.assertEqual(1.0, entry[5], entry)
+
+    def test_g1_dex_thumb_travel_is_scaled_back_to_the_contact_pose(self):
+        """dex 求解器在 g1 拇指上会越过接触姿势继续收：按表折算回接触行程。
+
+        2026-12-06 现场（``telemetry_02_pickcube_right.jsonl``）：``thumb_1`` 的闭合度
+        中位 1.09 / p95 4.09（fist 的 4 倍 = 顶在 -1.047 限位），单帧最大跳 3.39
+        （≈48°），比操作者的 pinch 晚 11 帧 → 「拇指总是收得太快」。
+        """
+        from teleoperation.robots.hand_spec import load_hand_spec
+        from teleoperation.robots.native_hand import scale_native_travel
+
+        spec = load_hand_spec("g1", "right")
+        names = list(spec.independent_joint_names)
+        values = np.asarray(spec.q_reference, dtype=np.float64).copy()
+        thumb_1 = names.index("right_hand_thumb_1_joint")
+        index_0 = names.index("right_hand_index_0_joint")
+        values[thumb_1] = -1.047
+        values[index_0] = 1.2
+        scaled = scale_native_travel("g1", "right", spec, values)
+        self.assertAlmostEqual(scaled[thumb_1], -0.25 * 1.047, places=3)
+        self.assertAlmostEqual(scaled[index_0], 1.2, places=6)   # 手指不动
+        self.assertAlmostEqual(values[thumb_1], -1.047, places=6)  # 不改入参
+        # 别的机器人整条不动
+        other = load_hand_spec("h1_2", "right")
+        other_values = np.asarray(other.q_reference, dtype=np.float64).copy()
+        other_values[0] = 1.0
+        np.testing.assert_allclose(
+            scale_native_travel("h1_2", "right", other, other_values),
+            other_values, atol=1e-12)
+
     def test_native_pinch_uses_each_robot_hand_axis_not_farthest_limit(self):
         from teleoperation.robots.native_hand import map_dofs
 

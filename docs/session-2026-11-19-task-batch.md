@@ -5722,3 +5722,50 @@ pytest tests/test_arm_realtime_bridge.py tests/test_arm_ik_multi_robot.py \
 pytest tests/test_mediapipe_input.py -q
 36 passed, 48 subtests passed
 ```
+
+### 8.29 G1 抓取时「手收得太快、拇指收死」：把求解行程折算回接触姿势（2026-12-06）
+
+现场：`02_pickcube` 已经能拿起来了（`success=true`，36.5 s），但手感不对 ——
+「抓的时候手掌收缩特别快，容易把物体推开；大拇指总是收得太快，我摊开了它还在收」。
+
+把那一场的遥测（`telemetry_02_pickcube_right.jsonl`，730 帧，手部走的是 **dex 求解器**，
+不经过 `map_dofs`）按「闭合度 = (关节角 - 张开)/(fist - 张开)」拆开：
+
+| 关节 | 闭合度 中位 / p95 / 最大 | 单帧最大跳 | 相对 pinch 的滞后 |
+| --- | --- | --- | --- |
+| `thumb_1` | **1.09 / 4.09 / 4.21** | **3.39（≈48°）** | **11 帧（≈0.55 s）** |
+| `thumb_2` | 0.49 / 1.20 / 1.47 | 1.30 | 2 帧 |
+| `thumb_0` | 0.15 / 1.00 / 1.00 | 0.94 | 3 帧 |
+| 食指 / 中指各轴 | ≤ 1.43 | ≤ 0.49 | 1 帧 |
+
+也就是说：操作者拇指还开着一半时，`thumb_1` 已经走到 fist 的 **4 倍**（顶在 -1.047 的
+机械限位上），一帧之内还能弹 48°，而且比操作者晚半秒 —— 正是「收得太快 + 摊开了还在收」。
+食指/中指没这个问题（现场那两台也没报），所以只治拇指、不动手指。
+
+改法（`robots/native_hand.py` 的 `DEX_TRAVEL_GAIN` / `scale_native_travel()`）：
+把求解器解出来的行程按「一个满行程 = 接触姿势（`independent_pinch_pose`）的行程」折算，
+参考点是张开姿势；只有表里列出的关节参与（目前只有 g1 的 `thumb_1` 0.25、`thumb_2` 0.68）。
+真正要接触时 `CameraPolicy` 本来就会把位置混到那张**接触验证过的** pinch 姿势上，
+所以抓取位置不受影响，被压平的只是中间那一段。
+
+顺带修了同一条链路上的另一处 1:1 假设（`NATIVE_CLOSURE_SCALE`）：`map_dofs` 走的是
+L21→原装手的弧度映射，G1 的拇指三轴行程比 L21 的拇指语义行程小得多（fist 只有
+-0.529 / -0.249 / -1.018，而 L21 是 0..1.60 / 0..1.00 / 0..1.57），1:1 时操作者拇指刚
+弯一点就顶死；`thumb_0` 还因为限位对称被 `sign_of` 推成**反方向**。现在按 fist 折算并
+取 fist 的方向。h1_2 / gr1_t2 不折算（现场手感正确）。
+
+同输入回放（`--camera-input-npz frames_hold3.npz`，400 帧）改前 → 改后：
+
+```text
+thumb_1 闭合度:  开 0.70 → 0.30 | 半握 3.64 → 0.60 | 握紧 3.70 → 0.49
+thumb_2 闭合度:  开 0.26 → 0.17 | 半握 1.08 → 0.70 | 握紧 1.20 → 0.63
+食指/中指: 不变
+```
+
+验证：
+
+```text
+pytest tests/test_task_audit.py tests/test_arm_ik_multi_robot.py \
+       tests/test_arm_realtime_bridge.py -q
+404 passed, 218 subtests passed in 97.96s
+```
