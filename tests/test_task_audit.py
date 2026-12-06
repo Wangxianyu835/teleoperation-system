@@ -3526,7 +3526,8 @@ class SceneLayerTests(unittest.TestCase):
                 120, ik_workspace=True, side="right", hold_robot=True,
                 layout_forward=0.38, layout_drop=0.18,
                 layout_lateral=0.15, layout_side_bias=-0.06,
-                layout_table_min_x=0.29, camera_pottomato_setup=True)
+                layout_table_min_x=0.29, normalize_table=True,
+                camera_pottomato_setup=True)
             setup = report["camera_pottomato_setup"]
             self.assertTrue(setup["pot_fixed"])
             self.assertEqual(
@@ -3650,12 +3651,23 @@ class SceneLayerTests(unittest.TestCase):
                 120, ik_workspace=True, side="both", hold_robot=True,
                 layout_forward=0.38, layout_drop=0.18,
                 layout_lateral=0.15, layout_side_bias=0.0,
-                layout_table_min_x=0.29, camera_pottray_setup=True)
+                layout_table_min_x=0.29, normalize_table=True,
+                camera_pottray_setup=True)
             setup = report["camera_pottray_setup"]
             self.assertTrue(setup["tray_fixed"])
             tray = EVAL.body_pose(env.client, env.task.objects["tray"])[0]
-            np.testing.assert_allclose(
-                tray[:2], EVAL.POTTRAY_TRAY_CAMERA_XY_M, atol=1e-6)
+            # 托盘先摆在固定 XY（任务 5 垃圾桶的位置）；短臂机器人会被夹进
+            # 「肩 + 0.9 × reach」，随后目标拉近可能再挪一次（2026-12-06 现场）。
+            clamped = report.get("camera_pottray_reach_clamped_m")
+            pulled = report.get("camera_target_pulled_in") or {}
+            if not clamped and not pulled:
+                np.testing.assert_allclose(
+                    tray[:2], EVAL.POTTRAY_TRAY_CAMERA_XY_M, atol=1e-6)
+            shoulder = np.asarray(arm["shoulder_m"], dtype=float)
+            self.assertLessEqual(
+                float(np.linalg.norm(np.asarray(tray[:2]) - shoulder[:2])),
+                float(arm["reach_m"]) + 0.03,
+                "托盘必须落在腕可达半径里")
             self.assertAlmostEqual(
                 float(tray[2]),
                 float(report["bench_top_m"])

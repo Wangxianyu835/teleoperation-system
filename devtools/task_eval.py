@@ -1856,6 +1856,17 @@ class TaskScene:
                   % (want_near, float(high[2] + dz), dx, dz), flush=True)
         return details
 
+    def _camera_target_x(self, fixed_x: float) -> float:
+        """容器目标的前后位置：短臂机器人放到和前面任务一样的桌边距离。
+
+        2026-12-06 现场：「只需要把目标离桌边的位置改得和前面任务的目标一样」。
+        前面任务（1/3）的目标区/盘子实测在 x≈0.27，这里就取它；长臂机器人
+        （h1_2 / gr1_t2）保留原来的固定坐标，行为不变。
+        """
+        if self.reach is None or float(self.reach) >= SHORT_ARM_REACH_M:
+            return float(fixed_x)
+        return min(float(fixed_x), CAMERA_TARGET_X_M)
+
     def _pull_target_into_reach(self, keys, max_shift_m: float = 0.22) -> dict:
         """目标物体也要够得着：整组（目标 + 桌子）在摆场时往机器人这边挪一次。
 
@@ -1884,7 +1895,7 @@ class TaskScene:
             if horizontal - allowed > worst:
                 worst = float(horizontal - allowed)
                 worst_key = key
-        if worst <= 0.0 or worst_key is None:
+        if worst <= TARGET_PULL_MIN_SHORTFALL_M or worst_key is None:
             return {}
         # 沿「肩 → 目标」的方向拉，不只看 x：锅/桶可能横向也偏出去（任务 9 的锅在
         # y=0.189，只拉 x 还有 112 mm 够不到）。
@@ -1895,8 +1906,22 @@ class TaskScene:
         if distance <= 1e-9:
             return {}
         step = min(float(worst), float(max_shift_m))
+        scale = 1.0
+        if distance > 1e-9:
+            # 别把目标拉进机器人怀里：终点 x 至少留 CAMERA_TARGET_MIN_X_M。
+            after = float(position[0]) - (offset[0] / distance) * step
+            if after < CAMERA_TARGET_MIN_X_M:
+                allowed_step = ((float(position[0]) - CAMERA_TARGET_MIN_X_M)
+                                / max(1e-9, offset[0] / distance))
+                scale = max(0.0, min(1.0, allowed_step / step))
+                step *= scale
+        if step <= 1e-3:
+            return {}
         delta = np.array([-(offset[0] / distance) * step,
                           -(offset[1] / distance) * step, 0.0])
+        # 硬约束：目标中心别被拉进机器人怀里（x 不小于 CAMERA_TARGET_MIN_X_M）。
+        if float(position[0] + delta[0]) < CAMERA_TARGET_MIN_X_M:
+            delta[0] += CAMERA_TARGET_MIN_X_M - float(position[0] + delta[0])
         for key in list(keys) + [TABLE_KEY]:
             body = self.task.objects.get(key)
             if body is None:
@@ -2581,7 +2606,7 @@ class TaskScene:
             return {}
         table_top = self._table_top()
         position = [
-            float(POTTOMATO_POT_CAMERA_XY_M[0]),
+            self._camera_target_x(POTTOMATO_POT_CAMERA_XY_M[0]),
             float(POTTOMATO_POT_CAMERA_XY_M[1]),
             float(table_top) + POTTOMATO_POT_HALF_HEIGHT_M,
         ]
@@ -2682,10 +2707,24 @@ class TaskScene:
         if tray is None:
             return {}
         position = [
-            float(POTTRAY_TRAY_CAMERA_XY_M[0]),
+            self._camera_target_x(POTTRAY_TRAY_CAMERA_XY_M[0]),
             float(POTTRAY_TRAY_CAMERA_XY_M[1]),
             float(self._table_top()) + POTTRAY_TRAY_HALF_HEIGHT_M,
         ]
+        # 这个 XY 是照任务 5 垃圾桶量的；短臂机器人（g1 腕 0.266 m）在 0.501 m 处
+        # 根本够不到（2026-12-06 现场：任务 10 的托盘离桌边太远）。按「肩 + 0.9 × reach」
+        # 夹一次，托盘和锅都能落在可达带里。
+        if self.shoulder is not None and self.reach:
+            limit = 0.90 * float(self.reach)
+            shoulder = np.asarray(self.shoulder, dtype=float)
+            offset = np.array([position[0], position[1]]) - shoulder[:2]
+            distance = float(np.linalg.norm(offset))
+            if distance > limit and distance > 1e-9:
+                scaled = shoulder[:2] + offset * (limit / distance)
+                position[0] = float(scaled[0])
+                position[1] = float(scaled[1])
+                self.report["camera_pottray_reach_clamped_m"] = round(
+                    distance - limit, 4)
         p.resetBasePositionAndOrientation(
             tray, position, [0.0, 0.0, 0.0, 1.0],
             physicsClientId=self.client)
@@ -3190,25 +3229,27 @@ class TaskScene:
                 self._place_uprearcup_camera_grasp(side=side or "right")
         if camera_balltrashcan_setup:
             self._place_balltrashcan_camera(side=side or "right")
-            self._pull_target_into_reach(("trashcan",))
         if camera_ballmug_setup:
             self._place_ballmug_camera(side=side or "right")
-            self._pull_target_into_reach(("mug",))
         if camera_pottomato_setup:
             self._place_pottomato_pot_camera()
-            # 锅是目标（番茄要放进去）：固定 XY 上的锅在 g1 上离得太远
-            # （0.501 m、残差 117 mm），摆场时和桌子一起往机器人这边挪。
-            self._pull_target_into_reach(("pot",), max_shift_m=0.32)
+        if camera_pottray_setup:
+            self._place_pottray_tray_camera()
+        # 目标物体（盘/桶/杯/锅/托盘/目标区）都要够得着：超出去就在摆场时整组
+        # （目标 + 桌子）沿「肩 → 目标」拉一次。已经够得着的不动。
+        targets = tuple(key for key in CAMERA_TARGET_KEYS
+                        if key in self.task.objects)
+        if normalize_table and targets:
+            self._pull_target_into_reach(targets, max_shift_m=0.32)
         if normalize_table:
             self._normalize_camera_table()
             # 桌子被夹到统一参数之后，落地支撑要跟着重建，别在桌子和支撑之间留缝。
             self._bench()
         if (camera_cup_stability or camera_balltrashcan_setup
-                or camera_ballmug_setup or camera_pottomato_setup):
+                or camera_ballmug_setup or camera_pottomato_setup
+                or camera_pottray_setup):
             # 预抓/固定位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
             self._refresh_ik_reach()
-        if camera_pottray_setup:
-            self._place_pottray_tray_camera()
         self._in_reach()
         self.report["criteria_at_reset"] = bool(self.task.check_success())
         return self.report
@@ -3372,6 +3413,19 @@ _ARM_CACHE: dict = {}
 
 
 #: 腕部可达半径小于它就按「短臂」处理（g1 实测 0.266 m；h1_2 0.408 / gr1_t2 0.429）。
+#: 相机场景里的「容器目标」：它们不参与抓取，但手要能伸到上面把东西放进去。
+#: 摆场时若超出腕可达带，就整组（目标 + 桌子）往机器人这边拉一次（见
+#: ``_pull_target_into_reach``）；运行时不再移动。盘/目标区不在这里 —— 它们是
+#: 地面标记，位置本来就贴着手，拉它们只会白白改变任务几何。
+CAMERA_TARGET_KEYS = ("trashcan", "mug", "pot", "tray")
+#: 目标物体拉近后，中心在 x 上不许越过这条线（米），免得被拉到机器人怀里。
+CAMERA_TARGET_MIN_X_M = 0.16
+#: 只在「差得足够多」时才拉（米）：残差 20-30 mm 的标记物不值得改几何。
+TARGET_PULL_MIN_SHORTFALL_M = 0.05
+#: 相机场景里容器目标（托盘/锅/桶/杯）离桌边的位置：**和前面任务的目标一样**。
+#: 任务 1 的目标区实测 x=0.274、任务 3 的盘子 0.321，取 0.27 作为统一值；
+#: 长臂机器人（h1_2 / gr1_t2）沿用原来的固定坐标，行为不变。
+CAMERA_TARGET_X_M = 0.27
 #: 所有相机场景统一的桌面参数（2026-12-06 现场：30 个任务的桌距/桌高必须一致）。
 #: 顶面 = 肩 - 0.18 m；近沿 x = 0.29 m（有物体比这更靠前时，台面跟着延长到物体后面）。
 CAMERA_TABLE_DROP_M = 0.18
