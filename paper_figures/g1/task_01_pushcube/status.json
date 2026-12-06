@@ -9,9 +9,10 @@
   "image_counts": {
     "start": 1,
     "grasp": 1,
+    "lift": 1,
     "release": 1,
     "final": 1,
-    "legacy": 30
+    "legacy": 39
   },
-  "updated": "2026-12-06 12:16:25"
+  "updated": "2026-12-06 12:32:31"
 }

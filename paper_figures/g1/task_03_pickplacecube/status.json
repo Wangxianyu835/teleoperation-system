@@ -2,16 +2,17 @@
   "task_id": 3,
   "task": "pickplacecube",
   "robot": "g1",
-  "status": "success",
+  "status": "failed",
   "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_g1\\vision_03_pickplacecube.json",
   "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_g1\\telemetry_03_pickplacecube.jsonl",
   "error": null,
   "image_counts": {
     "start": 1,
     "grasp": 1,
+    "lift": 1,
     "release": 1,
-    "final": 1,
-    "legacy": 0
+    "final": 0,
+    "legacy": 4
   },
-  "updated": "2026-12-06 12:18:44"
+  "updated": "2026-12-06 12:34:25"
 }
