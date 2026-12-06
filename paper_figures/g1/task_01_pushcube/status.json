@@ -8,10 +8,10 @@
   "error": null,
   "image_counts": {
     "start": 1,
-    "grasp": 1,
-    "release": 1,
+    "grasp": 0,
+    "release": 0,
     "final": 0,
-    "legacy": 25
+    "legacy": 29
   },
-  "updated": "2026-12-06 11:30:38"
+  "updated": "2026-12-06 11:51:40"
 }
