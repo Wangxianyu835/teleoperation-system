@@ -1404,7 +1404,15 @@ class CameraHandPolicyTests(unittest.TestCase):
             "R_middle_distal"]))
         self.assertFalse(EVAL.ball_grasp_assist_contact_ready([
             "R_thumb_proximal", "R_index_intermediate"]))
+        # 三点严格判据：环指不能顶替中指
         self.assertFalse(EVAL.ball_grasp_assist_contact_ready([
+            "R_thumb_distal", "R_index_intermediate",
+            "R_ring_intermediate"], two_finger_ok=False))
+        # 两指捏（拇指 + 食指指腹）是合法抓法：2026-12-06 现场操作者就是这么捏的，
+        # 以前要求三指同时接触，于是「捏住了却不焊」。
+        self.assertTrue(EVAL.ball_grasp_assist_contact_ready([
+            "R_thumb_distal", "R_index_intermediate"]))
+        self.assertTrue(EVAL.ball_grasp_assist_contact_ready([
             "R_thumb_distal", "R_index_intermediate",
             "R_ring_intermediate"]))
         self.assertGreater(

@@ -510,12 +510,25 @@ def has_thumb_opposition(link_names):
         for name in lowered)
 
 
-def ball_grasp_assist_contact_ready(link_names) -> bool:
-    """Require a three-point thumb/index/middle clamp before the proxy weld."""
+def ball_grasp_assist_contact_ready(link_names, two_finger_ok=True) -> bool:
+    """Require a thumb/index pinch (three-point clamp if the hand can do it).
+
+    2026-12-06 现场：操作者只用拇指+食指捏 3 cm 的小球，原来要求
+    ``thumb+index+middle`` 三点同时接触，于是「捏住了却始终不焊」（那场 attach 0、
+    contact_grip 5 次）。两根手指捏住小球是合理抓取，`two_finger_ok` 允许这种抓法；
+    真有三指同时接触时依然按三点判。
+    """
     lowered = [str(name).lower() for name in link_names]
     groups = {
         finger for finger in ("thumb", "index", "middle")
         if any(finger in name for name in lowered)}
+    if two_finger_ok and {"thumb", "index"} <= groups:
+        # 两根手指也得是「指腹」级别的接触：近端（proximal）搭一下不算捏住。
+        pads = [name for name in lowered
+                if hand_link_segment(name) in ("distal", "intermediate")]
+        if (any("thumb" in name for name in pads)
+                and any("index" in name for name in pads)):
+            return True
     return groups == {"thumb", "index", "middle"}
 
 
@@ -1782,6 +1795,51 @@ class TaskScene:
         这条任务永远做不完（实测 target 在 y=+0.30 处 IK 残差 642 mm）。
         """
         return [key for key in self.task.objects if key != TABLE_KEY]
+
+    def _pull_target_into_reach(self, keys, max_shift_m: float = 0.22) -> dict:
+        """目标物体也要够得着：整组（目标 + 桌子）在摆场时往机器人这边挪一次。
+
+        2026-12-06 现场：目标固定不动之后，g1 的腕到垃圾桶还差 ~105 mm、到杯子 ~70 mm，
+        「放不进去」。目标相对桌面的位置保持不变，运行中也不再动；只是摆场时把
+        「桌子 + 目标」一起挪到腕可达带里。
+        """
+        if self.shoulder is None or self.reach is None or self.robot_id is None:
+            return {}
+        table = self.task.objects.get(TABLE_KEY)
+        limit = float(self.reach) - 0.02
+        shoulder = np.asarray(self.shoulder, dtype=float)
+        worst = 0.0
+        for key in keys:
+            body = self.task.objects.get(key)
+            if body is None:
+                continue
+            position = np.asarray(body_pose(self.client, body)[0], dtype=float)
+            vertical = abs(float(position[2]) - float(shoulder[2]))
+            if vertical >= limit:
+                continue
+            allowed = float(np.sqrt(max(0.0, limit * limit - vertical * vertical)))
+            horizontal = float(np.hypot(position[0] - shoulder[0],
+                                        position[1] - shoulder[1]))
+            worst = max(worst, horizontal - allowed)
+        if worst <= 0.0:
+            return {}
+        shift = -min(float(worst), float(max_shift_m))
+        for key in list(keys) + [TABLE_KEY]:
+            body = self.task.objects.get(key)
+            if body is None:
+                continue
+            move_body(self.client, body, np.array([shift, 0.0, 0.0]))
+        if table is not None:
+            # 桌子别伸进机器人身体里：目标可以贴到 0.25 m，桌沿留在 0.12 m 以外。
+            low, _high = aabb(self.client, table)
+            if float(low[0]) < TARGET_TABLE_MIN_EDGE_M:
+                move_body(self.client, table, np.array(
+                    [TARGET_TABLE_MIN_EDGE_M - float(low[0]), 0.0, 0.0]))
+        details = {"moved_m": round(shift, 4), "keys": list(keys)}
+        self.report["camera_target_pulled_in"] = details
+        print("[scene] camera target pulled in by %.3f m (%s)"
+              % (shift, ", ".join(keys)), flush=True)
+        return details
 
     def _refresh_ik_reach(self, tolerance_mm: float = 15.0) -> None:
         """预抓位置落定后重新量一次 IK 残差（否则 report 里还是旧位置的数据）。"""
@@ -3057,8 +3115,10 @@ class TaskScene:
                 self._place_uprearcup_camera_grasp(side=side or "right")
         if camera_balltrashcan_setup:
             self._place_balltrashcan_camera(side=side or "right")
+            self._pull_target_into_reach(("trashcan",))
         if camera_ballmug_setup:
             self._place_ballmug_camera(side=side or "right")
+            self._pull_target_into_reach(("mug",))
         if (camera_cup_stability or camera_balltrashcan_setup
                 or camera_ballmug_setup):
             # 预抓/固定位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
@@ -3230,6 +3290,8 @@ _ARM_CACHE: dict = {}
 
 
 #: 腕部可达半径小于它就按「短臂」处理（g1 实测 0.266 m；h1_2 0.408 / gr1_t2 0.429）。
+#: 目标物体被拉近之后，桌子的近沿至少留在这里（米），免得台面切进机器人身体。
+TARGET_TABLE_MIN_EDGE_M = 0.12
 #: 短臂机器人的 ``pickplacecube`` 目标盘要按比例往里收，否则腕根本够不到盘心。
 SHORT_ARM_REACH_M = 0.30
 #: 摄像头帧率的名义值（`frame_dt` 拿不到真实间隔时才用）：媒体管道实测 19-21 fps

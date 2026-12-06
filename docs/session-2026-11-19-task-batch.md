@@ -6024,4 +6024,30 @@ pytest tests/test_task_audit.py -q -> 151 passed, 8 subtests
     强度 0 -> 等于 q_reference；0.35 -> 等于 dex；0.175 -> 一半行程；手指不动；h1_2 不动
 ```
 
+### 8.37 小球两指捏合允许焊接 + 目标拉进可达带（2026-12-06）
+
+现场：「两个手指捏住小球了，但拿不起来（焊不住）」「垃圾桶离桌边太远，放不进去」。
+15:41 那场 report 印证：`success False`、**attach 0**、`contact_grip_count 5`
+（手指确实接触了 5 次，但一次都没焊）。
+
+**(1) 球原来要求三指同时接触。** `ball_grasp_assist_contact_ready` 是
+`groups == {thumb, index, middle}` —— 操作者用拇指+食指两指捏（g1 的手就是三指），
+永远不满足。改成：**拇指+食指的指腹（distal / intermediate）接触就算捏住**，
+三指时仍按三点判；`two_finger_ok=False` 可回到严格三点（测试里两套都覆盖）。
+近端（proximal）搭一下仍然不算（沿用 `hand_link_segment`）。
+
+**(2) 目标物离手太远。** 8.35 把目标「固定」之后，g1 的腕到垃圾桶差 105 mm、到杯子
+70 mm，球放不进去。新增 `_pull_target_into_reach()`：**摆场时**把「目标 + 桌子」整组
+往机器人这边挪一次（目标相对桌面的位置不变，运行中不动），桌沿再夹到 0.12 m 以外，
+免得台面切进机器人身体。
+
+实测（g1，`--max-sim-s 3`）：
+
+| 任务 | 球 | 目标 | 目标 IK 残差 | 桌心 |
+| --- | --- | --- | --- | --- |
+| 05 balltrashcan | 0.208（12.6 mm） | trashcan **0.432 → 0.25** | 104.7 → **6.6 mm** | 0.62 |
+| 06 ballmug | 0.218（12.9 mm） | mug **0.376 → 0.238** | 70.5 → **8.2 mm** | 0.62 |
+
+验证：`pytest tests/test_task_audit.py -q` -> 151 passed, 8 subtests。
+
 
