@@ -2598,6 +2598,45 @@ class CameraHandPolicyTests(unittest.TestCase):
         for entry in h1:
             self.assertEqual(1.0, entry[5], entry)
 
+    def test_g1_thumb_stays_open_while_the_operator_hand_is_open(self):
+        """操作者手还张开时，g1 的拇指不许先收（2026-12-06 现场第 3 轮反馈）。
+
+        遥测（``telemetry_06_ballmug_right.jsonl``）：操作者请求张开时 ``thumb_1`` 中位数
+        已经 -0.344（fist -0.249），最小 -1.047 —— 「我的大拇指没收，机器人的拇指已经收了」。
+        用 pinch 强度把关：强度 0 → 停在张开姿势；达到阈值 → 完整采用 dex 的解。
+        """
+        from teleoperation.robots.hand_spec import load_hand_spec
+        from teleoperation.robots.native_hand import gate_thumb_by_pinch
+
+        spec = load_hand_spec("g1", "right")
+        names = list(spec.independent_joint_names)
+        thumb_1 = names.index("right_hand_thumb_1_joint")
+        index_0 = names.index("right_hand_index_0_joint")
+        reference = np.asarray(spec.q_reference, dtype=np.float64)
+        posed = reference.copy()
+        posed[thumb_1] = reference[thumb_1] - 0.9      # dex 说拇指收了
+        posed[index_0] = reference[index_0] + 0.8
+        # 手张开：拇指回到张开姿势，手指不动
+        opened = gate_thumb_by_pinch("g1", "right", spec, posed, 0.0)
+        self.assertAlmostEqual(reference[thumb_1], opened[thumb_1], places=6)
+        self.assertAlmostEqual(posed[index_0], opened[index_0], places=6)
+        # 捏住（达到阈值）：完全采用 dex 的解
+        closed = gate_thumb_by_pinch("g1", "right", spec, posed, 0.35)
+        np.testing.assert_allclose(closed, posed, atol=1e-9)
+        # 半途：一半行程
+        half = gate_thumb_by_pinch("g1", "right", spec, posed, 0.175)
+        self.assertAlmostEqual(
+            half[thumb_1],
+            reference[thumb_1] + 0.5 * (posed[thumb_1] - reference[thumb_1]),
+            places=6)
+        # 别的机器人不动
+        other = load_hand_spec("h1_2", "right")
+        other_values = np.asarray(other.q_reference, dtype=np.float64).copy()
+        other_values[0] += 0.5
+        np.testing.assert_allclose(
+            gate_thumb_by_pinch("h1_2", "right", other, other_values, 0.0),
+            other_values, atol=1e-12)
+
     def test_g1_dex_thumb_travel_is_rate_limited_but_reaches_the_fist(self):
         """dex 求解器在 g1 拇指上会越过接触姿势继续收：限每帧速率，但**不压行程**。
 

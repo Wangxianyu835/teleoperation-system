@@ -5990,3 +5990,38 @@ link 名（`R_hand_base_link` / `R_thumb_distal` …），g1 上 `len(positions)
 
 验证：`pytest tests/test_task_audit.py -q` -> 150 passed, 8 subtests。
 
+### 8.36 g1 拇指：手张开时不许先收（pinch 强度把关）（2026-12-06）
+
+现场第三轮：「我的大拇指没收的时候，G1 的拇指已经收了，没法先把手移到物体旁边再收。」
+
+实测（``telemetry_06_ballmug_right.jsonl``，589 帧，操作者请求「张开」的 233 帧）：
+
+```text
+right_hand_thumb_1_joint   中位 -0.344   最小 -1.047   （fist 姿势是 -0.249）
+right_hand_thumb_2_joint   中位 -0.341   最小 -1.524
+```
+
+也就是**手还张开时拇指就已经收到 fist 位置、偶尔顶到 4 倍限位**。dex 求解器是按指尖位姿
+反解的，g1 的拇指短、朝前，张开姿势附近就已经带着闭合量 —— 所以「限速」「压行程」都治不了，
+必须按操作者的意图把关。
+
+改法：`gate_thumb_by_pinch()`（g1 专用）—— 用这一帧的 pinch 强度给拇指三个关节的行程做缩放：
+
+```text
+强度 0（摊开）      → 拇指停在张开姿势 q_reference
+强度 = 阈值(0.35)   → 完整采用 dex 的解（能捏到底）
+中间                → 线性过渡
+```
+
+顺序：`scale_native_travel` → `gate_thumb_by_pinch` → `limit_native_slew`，所以张开时拇指
+立刻回到张开姿势，收的时候仍然受每帧速率限制。h1_2 / gr1_t2 一个关节都不动。
+
+验证：
+
+```text
+pytest tests/test_task_audit.py -q -> 151 passed, 8 subtests
+  test_g1_thumb_stays_open_while_the_operator_hand_is_open:
+    强度 0 -> 等于 q_reference；0.35 -> 等于 dex；0.175 -> 一半行程；手指不动；h1_2 不动
+```
+
+

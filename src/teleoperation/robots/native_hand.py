@@ -555,6 +555,35 @@ def limit_native_slew(robot_type, side, spec, positions, previous=None):
     return values
 
 
+#: 用操作者的捏合强度给 g1 的拇指把关：手还张开时拇指停在张开姿势。
+#:
+#: 2026-12-06 现场（``telemetry_06_ballmug_right.jsonl``，589 帧）：操作者请求「张开」
+#: 的 233 帧里，g1 的 ``thumb_1`` 中位数已经到 -0.344（fist 是 -0.249），最小 -1.047，
+#: ``thumb_2`` 最小 -1.524 —— 也就是「我的大拇指没收，机器人的拇指已经收了」。
+#: dex 求解器按指尖位姿反解，g1 的拇指短、朝前，张开姿势附近就已经带着闭合量。
+#: 所以这里按操作者的 pinch 强度把拇指行程缩放：强度 0 = 完全张开，达到阈值 = 用 dex 的解。
+THUMB_PINCH_GATE = ("thumb_0_joint", "thumb_1_joint", "thumb_2_joint")
+
+
+def gate_thumb_by_pinch(robot_type, side, spec, positions, strength,
+                        threshold=0.35):
+    """操作者手还张开时，别让 dex 解出来的拇指先收（g1 专用，别的机器人不动）。
+
+    ``strength`` 是这一帧的 pinch 强度（0 = 摊开，1 = 捏住）；``threshold`` 是判定
+    「已经捏住」的强度，超过它就完全采用 dex 的解。返回新数组，不改入参。
+    """
+    values = np.asarray(positions, dtype=np.float64).copy()
+    if str(robot_type) != "g1":
+        return values
+    reference = np.asarray(spec.q_reference, dtype=np.float64)
+    gate = min(1.0, max(0.0, float(strength) / max(1e-6, float(threshold))))
+    for slot, name in enumerate(spec.independent_joint_names):
+        if not any(name.endswith(suffix) for suffix in THUMB_PINCH_GATE):
+            continue
+        values[slot] = reference[slot] + gate * (values[slot] - reference[slot])
+    return values
+
+
 def scale_native_travel(robot_type, side, spec, positions):
     """按 ``DEX_TRAVEL_GAIN`` 把 dex 解出来的行程折算回接触姿势（未列出的关节不动）。
 

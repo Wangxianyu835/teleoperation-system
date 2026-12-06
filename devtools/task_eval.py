@@ -3976,11 +3976,19 @@ class CameraPolicy:
             # 满行程（按比例压缩会让「握拳也合不拢」，2026-12-06 现场第二次反馈）。
             if hasattr(self.native_hand_spec, "independent_joint_names"):
                 from teleoperation.robots.native_hand import (
-                    limit_native_slew, scale_native_travel)
+                    gate_thumb_by_pinch, limit_native_slew,
+                    scale_native_travel)
 
                 positions = scale_native_travel(
                     self.env.robot_type, self.side, self.native_hand_spec,
                     positions)
+                # 操作者还张着手时，dex 解出来的 g1 拇指已经收到 -0.34（fist -0.249）：
+                # 用 pinch 强度把关，手张开时拇指停在张开姿势（2026-12-06 现场）。
+                positions = gate_thumb_by_pinch(
+                    self.env.robot_type, self.side, self.native_hand_spec,
+                    positions,
+                    float((self.last_pinch or {}).get("strength") or 0.0),
+                    float(getattr(self, "grasp_pinch_threshold", 0.35)))
                 positions = limit_native_slew(
                     self.env.robot_type, self.side, self.native_hand_spec,
                     positions,
