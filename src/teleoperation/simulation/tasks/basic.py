@@ -66,7 +66,21 @@ class PickCube(BaseTask):
 
 @register_task('pickplacecube')
 class PickPlaceCube(BaseTask):
-    """拿起方块放到盘子上"""
+    """拿起方块放到盘子上。
+
+    成功判据（2026-12-06 现场改）：**方块必须静置在盘面上**。原来用的是
+    ``_is_above(cube, plate, 0.05)``（xy 距盘心 <5 cm 且 z 比盘高），于是「把方块
+    举在盘正上方不动」也算成功 —— 现场指出那不是「放下去」。
+    """
+    #: 方块中心距盘心的水平容差（米）。盘半径 0.08、方块半宽 0.02。
+    PLACE_XY_TOLERANCE_M = 0.06
+    #: 静置高度带（米）：盘顶 + 方块半宽上下这么多都算「落在盘面上」。
+    PLACE_REST_Z_BAND_M = 0.02
+    #: 静置速度上限（米/秒）：还在地上弹、或被手带着走都不算放下。
+    PLACE_REST_SPEED_M_S = 0.05
+    CUBE_HALF_EXTENT_M = 0.02
+    PLATE_HALF_HEIGHT_M = 0.005
+
     def _load_objects(self):
         self.load_fixed_table()
         cube = self.load_box('cube', [0.02, 0.02, 0.02], [0, 0, 0],
@@ -86,8 +100,25 @@ class PickPlaceCube(BaseTask):
             self.objects['plate'], [0.3, 0.3, 0.42], [0, 0, 0, 1],
             physicsClientId=self.client)
 
+    def resting_on_plate(self) -> bool:
+        """方块是否已经静止地落在盘面上（不含「举着」）。"""
+        cube = np.asarray(self.get_object_position('cube'), dtype=float)
+        plate = np.asarray(self.get_object_position('plate'), dtype=float)
+        if float(np.linalg.norm(cube[:2] - plate[:2])) > self.PLACE_XY_TOLERANCE_M:
+            return False
+        rest_z = float(plate[2]) + self.PLATE_HALF_HEIGHT_M + self.CUBE_HALF_EXTENT_M
+        if abs(float(cube[2]) - rest_z) > self.PLACE_REST_Z_BAND_M:
+            return False
+        try:
+            linear, _angular = p.getBaseVelocity(
+                self.objects['cube'], physicsClientId=self.client)
+        except (AttributeError, KeyError, TypeError, p.error):
+            return False
+        return float(np.linalg.norm(np.asarray(linear, dtype=float))) <= (
+            self.PLACE_REST_SPEED_M_S)
+
     def check_success(self) -> bool:
-        return self._is_above('cube', 'plate', threshold=0.05)
+        return self.resting_on_plate()
 
 
 @register_task('uprearcup')

@@ -5856,3 +5856,32 @@ python -m unittest discover -s tests -q -> 766 tests，只剩既有的 h5py 子�
 
 一个副作用要知道：更严的判据意味着**必须真的把拇指也合上**才会吸附，操作上需要多合一点；
 如果某场怎么都吸不住，先看 `grasp_candidate_steps` / `grasp_rejected_distance`。
+
+### 8.32 `pickplacecube`：以后「放下去」才算成功（2026-12-06）
+
+现场：13:15 那一场报 success（`success_rate 1.0`），但看遥测 —— 方块最后是**被举在盘子上方**
+（final 时还在手上、比盘高 11 cm），而且中途掉到地上后被人用鼠标拖回桌面。
+`PickPlaceCube.check_success` 原来是 `_is_above('cube', 'plate', 0.05)`，展开就是
+「方块 xy 距盘心 < 5 cm 且 z 比盘高」——举着不动当然也算。
+
+改法（以后一律按这个判）：
+
+- `PickPlaceCube.resting_on_plate()`：方块必须**静置在盘面上** ——
+  xy 距盘心 ≤ 0.06 m、z 在「盘顶 + 方块半宽」±0.02 m 之内、线速度 ≤ 0.05 m/s；
+  `check_success()` 直接返回它。
+- 相机入口再加一道闸：`CameraPolicy.success_allowed` 对 `pickplacecube` 要求
+  `grasp_constraint is None`（已经松手）。这样「焊着举在盘上方」不算成功。
+- `audit_tasks.ORACLE['pickplacecube']` 跟着改：`("above", "cube", "plate", 0.025)`
+  （摆到静置高度），`--verify` 仍然 `trig OK`。
+- 已经跑过的场次不改记录（13:15 那一场仍按当时的判据记 success）；以后重跑按新判据。
+
+验证：
+
+```text
+pytest tests/test_task_audit.py -q      -> 150 passed
+  test_pickplace_success_needs_the_cube_resting_on_the_plate   （举着/还在动/放旁边都 False）
+  test_pickplace_camera_gate_requires_the_cube_released        （焊着不许判成功）
+python -m unittest discover -s tests    -> 768 tests，只剩既有的 h5py 子进程失败
+python devtools/task_eval.py --verify --robot g1 --task pickplacecube -> trig OK / verdict OK
+```
+

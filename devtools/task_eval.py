@@ -6272,6 +6272,12 @@ class CameraPolicy:
     def success_allowed(self, env):
         """Reject Task 09 success unless a real finger/palm proxy is active."""
         task_name = str(getattr(env, "task_name", ""))
+        if task_name == "pickplacecube":
+            # 2026-12-06 现场：「放下去」才算成功 —— 手里还焊着方块（举在盘上方）
+            # 不算。静置高度/速度由任务自己的 ``check_success`` 判。
+            if self.grasp_constraint is not None:
+                return False, "pickplacecube success requires the cube to be released"
+            return True, ""
         if task_name != "pottomato":
             return True, ""
         if not self.tracking_started:

@@ -100,7 +100,7 @@ ORACLE = {
     # ---- Level 1 基础拾取放置 ----
     "pushcube": [("copy_pose", "cube", "target")],
     "pickcube": [("set_z", "cube", 0.72)],
-    "pickplacecube": [("above", "cube", "plate", 0.06)],
+    "pickplacecube": [("above", "cube", "plate", 0.025)],
     "uprearcup": [("upright", "cup", 0.46)],
     "balltrashcan": [("above", "ball", "trashcan", 0.02)],
     # ---- Level 2 工具操作 ----

@@ -1729,6 +1729,54 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertIn(policy.grasp_constraint_parent_name,
                       ("right_hand_index_1_link", "right_hand_thumb_2_link"))
 
+    def test_pickplace_success_needs_the_cube_resting_on_the_plate(self):
+        """「放下去」才算成功：举在盘上方、还在动、或者没放到盘上都不算。
+
+        2026-12-06 现场：原来 ``_is_above(cube, plate, 0.05)`` 只要 xy 在盘心 5 cm 内、
+        z 比盘高就算成功 —— 那一场 final 里方块还在手上、比盘高 11 cm 也被判成功。
+        """
+        from teleoperation.simulation.tasks.basic import PickPlaceCube
+
+        task = object.__new__(PickPlaceCube)
+        task.objects = {"cube": 1, "plate": 2}
+        task.client = 3
+        plate = np.array([0.3213, 0.04, 0.8158])
+        rest_z = float(plate[2]) + 0.005 + 0.02
+        state = {"cube": plate + np.array([0.01, 0.0, 0.025]),
+                 "plate": plate, "speed": 0.0}
+
+        task.get_object_position = lambda name: state[name]
+
+        def base_velocity(_body, **_kwargs):
+            return [state["speed"], 0.0, 0.0], [0.0, 0.0, 0.0]
+
+        with patch.object(EVAL.p, "getBaseVelocity", side_effect=base_velocity):
+            self.assertTrue(task.resting_on_plate())
+            self.assertTrue(task.check_success())
+            state["cube"] = np.array([0.3313, 0.04, rest_z + 0.11])   # 举在盘上方
+            self.assertFalse(task.resting_on_plate())
+            state["cube"] = np.array([0.3313, 0.04, rest_z])
+            state["speed"] = 0.6                                      # 还在动
+            self.assertFalse(task.resting_on_plate())
+            state["speed"] = 0.0
+            state["cube"] = np.array([0.3313, 0.20, rest_z])          # 放到盘旁边
+            self.assertFalse(task.resting_on_plate())
+
+    def test_pickplace_camera_gate_requires_the_cube_released(self):
+        """相机入口：手里还焊着方块（举在盘上方）不算成功，必须已经松手。"""
+        policy = object.__new__(EVAL.CameraPolicy)
+        env = SimpleNamespace(task_name="pickplacecube")
+        policy.grasp_constraint = 99
+        allowed, reason = policy.success_allowed(env)
+        self.assertFalse(allowed)
+        self.assertIn("released", reason)
+        policy.grasp_constraint = None
+        self.assertTrue(policy.success_allowed(env)[0])
+        # 其它任务不受这条影响
+        policy.grasp_constraint = 99
+        self.assertTrue(policy.success_allowed(
+            SimpleNamespace(task_name="pickcube"))[0])
+
     def test_pottomato_accepts_tomato_anywhere_over_pot(self):
         from teleoperation.simulation.tasks.bimanual import PotTomato
 
