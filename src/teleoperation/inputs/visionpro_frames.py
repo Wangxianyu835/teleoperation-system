@@ -76,6 +76,33 @@ def _synthetic_arm(shoulder, wrist) -> np.ndarray:
     return np.stack([shoulder, elbow, shoulder + direction * distance])
 
 
+def _build_streamer(ip: str, timeout_s: float):
+    """带超时地建 ``VisionProStreamer``：AVP 连不上时 gRPC 会一直重试，必须自己掐断。"""
+    import threading
+
+    result: dict = {}
+
+    def work():
+        try:
+            from avp_stream import VisionProStreamer
+
+            result["streamer"] = VisionProStreamer(ip=ip)
+        except Exception as error:  # noqa: BLE001 - 交给下面统一报
+            result["error"] = error
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(max(1.0, float(timeout_s)))
+    if thread.is_alive():
+        raise RuntimeError(
+            f"连不上 Apple Vision Pro（{ip}，{timeout_s:.0f} s 超时）。按这个顺序查："
+            "① 头显上 Tracking Streamer 是否已点 Start；② AVP 和电脑是否同一个网络"
+            "（热点要允许设备互访）；③ 地址是否为 app 上显示的那个；④ 电脑防火墙是否放行 python.exe")
+    if "error" in result:
+        raise result["error"]
+    return result["streamer"]
+
+
 class VisionProFrameSource:
     """AVP → 任务流水线的帧源（接口与 ``CameraFrameSource`` / ``ReplayFrameSource`` 一致）。
 
@@ -95,9 +122,10 @@ class VisionProFrameSource:
             self._input = source
         else:
             if streamer is None:
-                from avp_stream import VisionProStreamer
+                import os
 
-                streamer = VisionProStreamer(ip=ip)
+                timeout_s = float(os.environ.get("VR_CONNECT_TIMEOUT_S", "20"))
+                streamer = _build_streamer(ip, timeout_s)
             self._streamer = streamer
             self._input = VisionProInput(ip=ip, side=self.side,
                                          streamer=streamer)
@@ -146,11 +174,16 @@ class VisionProFrameSource:
             raw_frame[side] = points
             raw_frame[f"world_{side}"] = points
             wrist = _wrist_position(wrists.get(side))
-            shoulder = (None if wrist is None else
-                        (head + SHOULDER_FROM_HEAD_M if head is not None
-                         else wrist + SHOULDER_FROM_WRIST_M))
-            arms[side] = (None if wrist is None or points is None
-                          else _synthetic_arm(shoulder, wrist))
+            elbow = self._elbow_position(observation, side)
+            if wrist is not None and elbow is not None:
+                # 真前臂：``forearmArm`` 就是肘，肩沿前臂反向延长（AVP 不给肩）。
+                arms[side] = _arm_from_forearm(wrist, elbow)
+            else:
+                shoulder = (None if wrist is None else
+                            (head + SHOULDER_FROM_HEAD_M if head is not None
+                             else wrist + SHOULDER_FROM_WRIST_M))
+                arms[side] = (None if wrist is None or points is None
+                              else _synthetic_arm(shoulder, wrist))
         missing = {side: "visionpro: hand not tracked in this frame"
                    for side in SIDES if raw_frame[side] is None}
         if missing:
@@ -177,6 +210,36 @@ class VisionProFrameSource:
         return None
 
     # -- 内部 ---------------------------------------------------------------
+    def _elbow_position(self, observation, side):
+        """前臂末端（肘）：实时取 ``*_arm`` 的 ``forearmArm``，回放取 metadata。"""
+        metadata = getattr(observation, "metadata", None) or {}
+        forearm = metadata.get(f"{side}_forearm_transforms")
+        if forearm is not None:
+            points = np.asarray(forearm, dtype=np.float64)
+            if points.shape[-2:] == (4, 4):
+                matrices = points.reshape(-1, 4, 4)
+                if len(matrices) >= 2:
+                    return matrices[-1][:3, 3].copy()
+                return matrices[0][:3, 3].copy()
+        if self._streamer is None:
+            return None
+        try:
+            latest = self._streamer.get_latest()
+        except Exception:
+            return None
+        if latest is None or not hasattr(latest, "get"):
+            return None
+        arm = latest.get(f"{side}_arm")
+        if arm is None:
+            return None
+        try:
+            matrices = np.asarray(arm, dtype=np.float64).reshape(-1, 4, 4)
+        except Exception:
+            return None
+        if len(matrices) < 2:
+            return None
+        return matrices[-1][:3, 3].copy()
+
     def _head_position(self, observation=None):
         """头显位置：回放时从 ``metadata['head_transform']`` 拿，实时从 streamer 拿。"""
         metadata = getattr(observation, "metadata", None) or {}
@@ -193,6 +256,20 @@ class VisionProFrameSource:
             return None
         value = latest.get("head") if hasattr(latest, "get") else None
         return matrix_translation(value) if value is not None else None
+
+
+def _arm_from_forearm(wrist, elbow) -> np.ndarray:
+    """腕、肘已知 → 肩沿「腕→肘」延长一条上臂长度（AVP 不给肩关节）。"""
+    wrist = np.asarray(wrist, dtype=np.float64)
+    elbow = np.asarray(elbow, dtype=np.float64)
+    forearm = elbow - wrist
+    length = float(np.linalg.norm(forearm))
+    if length < 1e-6:
+        return np.stack([wrist + np.array([0.0, 0.0, UPPER_ARM_M]),
+                         elbow, wrist])
+    direction = forearm / length
+    shoulder = elbow + direction * UPPER_ARM_M
+    return np.stack([shoulder, elbow, wrist])
 
 
 def _wrist_position(wrist):

@@ -25,16 +25,16 @@ MANIFEST_PATH = DEVTOOLS / "camera30_manifest.json"
 DEFAULT_ROBOT = "gr1_t2"
 
 
-def _output_root(robot: str) -> Path:
-    name = (
-        "camera30_20261128"
-        if robot == "h1_2"
-        else f"camera30_20261128_{robot}")
+def _output_root(robot: str, source: str = "camera") -> Path:
+    stem = "camera30_20261128" if source == "camera" else "vr30_20261207"
+    name = stem if robot == "h1_2" else f"{stem}_{robot}"
     return ROOT / "outputs" / "paper_eval" / name
 
 
-def _figure_root(robot: str) -> Path:
+def _figure_root(robot: str, source: str = "camera") -> Path:
     root = ROOT / "paper_figures"
+    if source != "camera":
+        return root / (f"vr_{robot}" if robot != "h1_2" else "vr_h1_2")
     return root if robot == "h1_2" else root / robot
 
 
@@ -162,11 +162,60 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def _run(number: int, force: bool = False, robot: str = DEFAULT_ROBOT) -> int:
+def task_command(entry: dict, *, robot: str, source: str, report: Path,
+                 telemetry: Path, figure_paths: dict, vr_ip=None,
+                 vr_h5=None, render: bool = True) -> list:
+    """拼出 ``task_eval.py`` 的命令行：相机列与 VR 列只差数据源那几个开关。"""
+    command = [
+        _worker_python(),
+        str(DEVTOOLS / "task_eval.py"),
+        "--task", entry["task"],
+        "--robot", robot,
+        "--policy", "camera",
+        "--side", entry["side"],
+        "--trials", "1",
+    ]
+    if source == "camera":
+        command += ["--camera-backend", "dshow"]
+    command += [
+        "--camera-hand-force", "600",
+        "--hand-smoothing", "0.50",
+        "--camera-arm-calibrate-mode", "track",
+        "--camera-startup-orientation-deg", "15",
+        "--camera-grasp-assist", "on",
+        "--max-sim-s", "120",
+        "--max-wall-s", "300",
+        "--allow-gui-mouse-picking",
+    ]
+    if render:
+        command.append("--render")
+        if source == "camera":
+            command.append("--preview")
+    if source == "vr":
+        command += (["--vr-h5", str(vr_h5)] if vr_h5
+                    else ["--vr-ip", str(vr_ip)])
+    command += [
+        "--snapshot-dir", str(figure_paths["final"]),
+        "--event-snapshot-dir", str(figure_paths["process"]),
+        "--camera-telemetry", str(telemetry),
+        "--json", str(report),
+    ]
+    return command
+
+
+def run_task(number: int, force: bool = False, robot: str = DEFAULT_ROBOT,
+             source: str = "camera", vr_ip: str = None,
+             vr_h5: str = None, render: bool = True) -> int:
+    """跑一个编号任务；``source="vr"`` 时数据采集换成 Apple Vision Pro。
+
+    相机列与 VR 列共用同一套判据、抓取逻辑、报告、图库，只有输入源不同。
+    """
+    if source == "vr" and not (vr_ip or vr_h5):
+        raise ValueError("VR source needs --vr-ip (live) or --vr-h5 (replay)")
     entry = _entry(number)
-    out_root = _output_root(robot)
+    out_root = _output_root(robot, source)
     state_dir = out_root / "_state"
-    figure_root = _figure_root(robot)
+    figure_root = _figure_root(robot, source)
     out_root.mkdir(parents=True, exist_ok=True)
     state_dir.mkdir(parents=True, exist_ok=True)
     figure_paths = prepare_task(entry, figure_root)
@@ -187,32 +236,13 @@ def _run(number: int, force: bool = False, robot: str = DEFAULT_ROBOT) -> int:
         f"vision_{int(entry['id']):02d}_{entry['task']}.json")
     telemetry = out_root / (
         f"telemetry_{int(entry['id']):02d}_{entry['task']}.jsonl")
-    command = [
-        _worker_python(),
-        str(DEVTOOLS / "task_eval.py"),
-        "--task", entry["task"],
-        "--robot", robot,
-        "--policy", "camera",
-        "--side", entry["side"],
-        "--trials", "1",
-        "--camera-backend", "dshow",
-        "--camera-hand-force", "600",
-        "--hand-smoothing", "0.50",
-        "--camera-arm-calibrate-mode", "track",
-        "--camera-startup-orientation-deg", "15",
-        "--camera-grasp-assist", "on",
-        "--max-sim-s", "120",
-        "--max-wall-s", "300",
-        "--allow-gui-mouse-picking",
-        "--render",
-        "--preview",
-        "--snapshot-dir", str(figure_paths["final"]),
-        "--event-snapshot-dir", str(figure_paths["process"]),
-        "--camera-telemetry", str(telemetry),
-        "--json", str(report),
-    ]
+    command = task_command(
+        entry, robot=robot, source=source, report=report,
+        telemetry=telemetry, figure_paths=figure_paths,
+        vr_ip=vr_ip, vr_h5=vr_h5, render=render)
 
-    lock_path = state_dir / "camera30.lock"
+    lock_path = state_dir / ("camera30.lock" if source == "camera"
+                             else "vr30.lock")
     lock = _open_run_lock(lock_path)
     try:
         lock.write(f"pid={os.getpid()} task={entry['id']}\n")
@@ -284,9 +314,18 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--force", action="store_true",
         help="debug only: ignore completed previous-task markers")
+    parser.add_argument(
+        "--source", choices=("camera", "vr"), default="camera",
+        help="camera = MediaPipe 单目视觉；vr = Apple Vision Pro")
+    parser.add_argument("--vr-ip", default=None,
+                        help="--source vr：Tracking Streamer 显示的 AVP 地址")
+    parser.add_argument("--vr-h5", default=None,
+                        help="--source vr：用 Vision Pro 录制文件回放")
     args = parser.parse_args(argv)
     try:
-        return _run(args.task_number, force=args.force, robot=args.robot)
+        return run_task(args.task_number, force=args.force, robot=args.robot,
+                        source=args.source, vr_ip=args.vr_ip,
+                        vr_h5=args.vr_h5)
     except (FileExistsError, RuntimeError, ValueError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         return 2
