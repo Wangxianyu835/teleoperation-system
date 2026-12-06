@@ -20,6 +20,7 @@ DEFAULT_FIGURE_ROOT = ROOT / "paper_figures"
 STAGE_DIRS = (
     Path("process") / "start",
     Path("process") / "grasp",
+    Path("process") / "lift",
     Path("process") / "release",
     Path("final"),
     Path("legacy"),
@@ -57,6 +58,7 @@ def _stage_counts(base: Path) -> dict[str, int]:
     return {
         "start": len(list((base / "process" / "start").glob("*.png"))),
         "grasp": len(list((base / "process" / "grasp").glob("*.png"))),
+        "lift": len(list((base / "process" / "lift").glob("*.png"))),
         "release": len(list((base / "process" / "release").glob("*.png"))),
         "final": len(list((base / "final").glob("*.png"))),
         "legacy": len(list((base / "legacy").glob("*.png"))),
@@ -86,6 +88,7 @@ def write_task_note(
 
 - `process/start/`：任务初始布置，{counts['start']} 张；
 - `process/grasp/`：真实接触建立抓取约束，{counts['grasp']} 张；
+- `process/lift/`：抓取建立后物体离台（「拿起来了」），{counts['lift']} 张；
 - `process/release/`：明确张手并释放物体，{counts['release']} 张；
 - `final/`：trial 结束状态，{counts['final']} 张；
 - `legacy/`：不能作为本次正式证据的旧测试图，{counts['legacy']} 张。
@@ -97,6 +100,9 @@ def write_task_note(
 
 **抓取过程。** 操作员通过 MediaPipe 和 Dex 重定向控制 {robot}；手指与物体
 形成真实接触后建立局部抓取约束。该图只证明抓取过程，不单独证明任务成功。
+
+**拿起过程。** 抓取约束建立后物体离开台面（高度超过 5 cm）时的状态：这一张才
+是「拿起来了」，`process/grasp/` 那张是接触/焊接的那一帧，物体还在台面上。
 
 **释放过程。** 操作员明确张手，持续确认后删除抓取约束，物体恢复独立物理
 状态。
@@ -148,6 +154,7 @@ def update_index(
             "status": state.get("status", "pending"),
             "start": counts["start"],
             "grasp": counts["grasp"],
+            "lift": counts["lift"],
             "release": counts["release"],
             "final": counts["final"],
             "legacy": counts["legacy"],
@@ -155,13 +162,13 @@ def update_index(
         })
 
     table = [
-        "| # | 任务 | 手别 | 策略 | 状态 | start | grasp | release | final | legacy |",
-        "|--:|---|---|---|---|--:|--:|--:|--:|--:|",
+        "| # | 任务 | 手别 | 策略 | 状态 | start | grasp | lift | release | final | legacy |",
+        "|--:|---|---|---|---|--:|--:|--:|--:|--:|--:|",
     ]
     table.extend(
         f"| {row['id']:02d} | [{row['task']}]({row['directory']}/README.md) | "
         f"{row['side']} | `{row['strategy']}` | {row['status']} | "
-        f"{row['start']} | {row['grasp']} | {row['release']} | "
+        f"{row['start']} | {row['grasp']} | {row['lift']} | {row['release']} | "
         f"{row['final']} | {row['legacy']} |"
         for row in rows)
 
@@ -184,6 +191,7 @@ paper_figures/
   task_NN_<task>/
     process/start/    任务开始
     process/grasp/    真实接触建立抓取约束
+    process/lift/     物体离台（「拿起来了」）
     process/release/  明确张手释放
     final/            trial 结束状态
     legacy/           不可作为当前正式证据的旧截图

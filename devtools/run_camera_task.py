@@ -116,8 +116,13 @@ def _archive_previous_trial(report: Path, telemetry: Path,
 
     figure_legacy = Path(figure_paths["legacy"])
     figure_legacy.mkdir(parents=True, exist_ok=True)
-    for stage in ("process/start", "process/grasp", "process/release", "final"):
-        for source in sorted(Path(figure_paths[stage]).glob("*.png")):
+    for stage in ("process/start", "process/grasp", "process/lift",
+                  "process/release", "final"):
+        # 老库（或测试里的固定 fixture）可能还没有 process/lift 这一格。
+        directory = figure_paths.get(stage)
+        if directory is None:
+            continue
+        for source in sorted(Path(directory).glob("*.png")):
             target = figure_legacy / (
                 f"{source.stem}.previous_{stamp}{source.suffix}")
             source.replace(target)

@@ -1652,6 +1652,36 @@ class CameraHandPolicyTests(unittest.TestCase):
         self.assertEqual(
             positions["ball"], EVAL.snapshot_focus_target(positions))
 
+    def test_lift_event_snapshot_is_taken_once_the_object_leaves_the_table(self):
+        """``process/lift/`` 拍在物体离台之后，而不是接触那一帧。
+
+        2026-12-06 现场：``process/grasp/`` 是在焊接建立那一帧拍的，物体还在台面上，
+        论文要的「拿起来了」那张缺失。这里按高度差（``LIFT_SNAPSHOT_M``）补一张。
+        """
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.event_snapshot_dir = Path("snapshots")
+        policy.event_snapshots = []
+        policy.frames = 500
+        policy.side = "right"
+        policy.grasped_object = "cube"
+        policy._grasp_attach_object_z = 0.83
+        policy._lift_snapshot_taken = False
+        env = SimpleNamespace(task_name="pickcube", robot_type="g1", client=7,
+                              task=SimpleNamespace(objects={"cube": 42}))
+        heights = iter([0.84, 0.86, 0.90, 0.95])
+        with patch.object(EVAL.p, "getBasePositionAndOrientation",
+                          side_effect=lambda *args, **kwargs: (
+                              [0.3, -0.1, next(heights)], [0, 0, 0, 1])), \
+                patch.object(EVAL, "snapshot", return_value=True) as shot:
+            for _ in range(4):
+                policy._maybe_capture_lift_snapshot(env)
+        # 0.84 还不到 5 cm（0.88），0.86 也不到；0.90 才离台 7 cm -> 拍一张。
+        shot.assert_called_once()
+        self.assertTrue(policy._lift_snapshot_taken)
+        self.assertEqual(1, len(policy.event_snapshots))
+        self.assertEqual("lift", policy.event_snapshots[0]["event"])
+        self.assertIn("lift", Path(policy.event_snapshots[0]["path"]).parent.name)
+
     def test_grasp_event_snapshot_is_saved_and_recorded(self):
         import tempfile
 
@@ -1688,6 +1718,8 @@ class CameraHandPolicyTests(unittest.TestCase):
                 "process\\start"))
             self.assertTrue(str(paths["process/grasp"]).endswith(
                 "process\\grasp"))
+            self.assertTrue(str(paths["process/lift"]).endswith(
+                "process\\lift"))
             self.assertTrue(str(paths["process/release"]).endswith(
                 "process\\release"))
             self.assertEqual("final", paths["final"].name)

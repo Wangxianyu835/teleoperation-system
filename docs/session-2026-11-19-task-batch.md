@@ -5769,3 +5769,42 @@ pytest tests/test_task_audit.py tests/test_arm_ik_multi_robot.py \
        tests/test_arm_realtime_bridge.py -q
 404 passed, 218 subtests passed in 97.96s
 ```
+
+### 8.30 过程图缺「拿起来了」那一张：新增 `process/lift/`（2026-12-06）
+
+现场要求核对已完成任务（01 pushcube / 02 pickcube / 03 pickplacecube）的过程图。
+审计结果（`paper_figures/g1/`，都取自最新一次成功的 run）：
+
+| 任务 | start | grasp | **lift** | release | final | 报告事件 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 01 pushcube | ✓ | ✓ f0812 | **✗** | ✓ f0912 | ✓ | grasp@812, release@912 都已落盘 |
+| 02 pickcube | ✓ | ✓ f0704 | **✗** | ✗（这一场没有松手） | ✓ | grasp@704 |
+| 03 pickplacecube | ✓ | ✓ f1329 | **✗** | ✓ f1470 | ✓ | grasp@1329, release@1470 |
+
+发现的问题：**`process/grasp/` 那张是「接触/焊接建立」的那一帧**，物体那时还躺在台面上；
+论文要的是「拿起来了」那张，三场都没有。另外 02 是 pick 任务、这一场没有松手，所以
+release 为空是正常的（它的 final 就是举起来的状态）。
+
+改法：
+
+- `task_eval` 新增 `LIFT_SNAPSHOT_M = 0.05` 与 `_maybe_capture_lift_snapshot()`：抓取建立
+  时记下物体高度，之后每帧比一次，**离台 ≥ 5 cm 拍一张 `lift`**，每个 trial 一张
+  （每个物体只在第一次离台时拍）。
+- `paper_figures.STAGE_DIRS` / `_stage_counts` / README 模板 / `update_index` 增加
+  `process/lift` 一格（图库表格多一列 `lift`）；`run_camera_task._archive_previous_trial`
+  也把这一格一起归档（老 fixture 缺这一格时跳过）。
+- 已用 `update_index` 重新生成 `paper_figures/g1/` 的 README 与 `figure_index.csv`
+  （三个任务当前 `lift=0`，重跑后才会补上）。
+
+要拿到这三张「拿起来」的图，重跑 01/02/03 即可（旧图会自动进 `legacy/`）：
+
+```text
+g1_task_01_pushcube.py / g1_task_02_pickcube.py / g1_task_03_pickplacecube.py
+```
+
+验证：
+
+```text
+pytest tests/test_task_audit.py -q  -> 146 passed（含 lift 事件与新图库目录的断言）
+python -m unittest discover -s tests -q -> 765 tests，只剩既有的 h5py 子进程失败
+```

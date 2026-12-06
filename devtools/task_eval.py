@@ -3192,6 +3192,12 @@ _ARM_CACHE: dict = {}
 CAMERA_NOMINAL_FPS = 20.0
 #: 一个摄像头帧对应多少个物理步（12 步 = 0.05 s 仿真，与 20 fps 的相机同节奏）
 CAMERA_SUBSTEPS = 12
+#: 抓起来多少米之后补一张「物体已经离台」的过程图（``process/lift/``）。
+#:
+#: 为什么需要（2026-12-06 现场）：``process/grasp/`` 那张是在**接触/焊接建立的那一帧**
+#: 拍的，那时物体还躺在台面上；论文要的是「拿起来了」那张。所以抓取建立后按高度再补一张，
+#: 每个 trial 一张（每个物体只拍第一次离台）。
+LIFT_SNAPSHOT_M = 0.05
 
 
 def camera_first_pass_orientation(hand_frame, orientation, robot=""):
@@ -4945,6 +4951,37 @@ class CameraPolicy:
                 physicsClientId=env.client)
         if self.tracking_started:
             self._update_grasp_assist(env)
+            self._maybe_capture_lift_snapshot(env)
+
+    def _maybe_capture_lift_snapshot(self, env) -> None:
+        """抓取建立之后再补一张「物体已经离台」的过程图（每个 trial 一张）。
+
+        ``process/grasp/`` 拍在接触/焊接建立的那一帧，物体那时还在台面上；
+        ``process/lift/`` 拍在它离台 ``LIFT_SNAPSHOT_M`` 之后，才是「拿起来了」。
+        """
+        if getattr(self, "_lift_snapshot_taken", False):
+            return
+        if getattr(self, "event_snapshot_dir", None) is None:
+            return
+        key = getattr(self, "grasped_object", None)
+        if not key:
+            return
+        body = getattr(getattr(env, "task", None), "objects", {}).get(key)
+        if body is None:
+            return
+        try:
+            position = p.getBasePositionAndOrientation(
+                body, physicsClientId=env.client)[0]
+        except p.error:
+            return
+        base_z = getattr(self, "_grasp_attach_object_z", None)
+        if base_z is None:
+            self._grasp_attach_object_z = float(position[2])
+            return
+        if float(position[2]) - float(base_z) < LIFT_SNAPSHOT_M:
+            return
+        self._lift_snapshot_taken = True
+        self._capture_event_snapshot(env, "lift", position)
 
     def _update_contact_grip(self, env) -> None:
         """Apply contact-aware finger compliance without attaching the object.
@@ -5966,6 +6003,13 @@ class CameraPolicy:
             childFrameOrientation=list(child_frame_orn),
             physicsClientId=env.client)
         self.grasped_object = key
+        #: 抓取建立那一刻物体的高度：``process/lift/`` 那张「拿起来了」的图按这个基准比。
+        try:
+            self._grasp_attach_object_z = float(p.getBasePositionAndOrientation(
+                body, physicsClientId=env.client)[0][2])
+        except p.error:
+            self._grasp_attach_object_z = None
+        self._lift_snapshot_taken = False
         self.grasp_constraint_parent_link = int(parent_link)
         self.grasp_constraint_anchor_world = (
             None if anchor_world is None else
