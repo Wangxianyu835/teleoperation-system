@@ -3532,8 +3532,20 @@ class SceneLayerTests(unittest.TestCase):
             self.assertEqual(
                 "camera_balltrashcan_initial", setup["position_source"])
             pot = EVAL.body_pose(env.client, env.task.objects["pot"])[0]
-            np.testing.assert_allclose(
-                pot[:2], EVAL.POTTOMATO_POT_CAMERA_XY_M, atol=1e-6)
+            # 锅先摆在固定 XY（和 balltrashcan 同一个位置）；腕够不到时会在摆场阶段
+            # 被「拉近」一次（2026-12-06 现场：g1 的锅在 0.501 m，残差 117 mm）。
+            pulled = report.get("camera_target_pulled_in") or {}
+            if pulled:
+                self.assertIn("pot", pulled["keys"])
+                self.assertGreater(abs(float(pulled["moved_m"])), 0.0)
+            else:
+                np.testing.assert_allclose(
+                    pot[:2], EVAL.POTTOMATO_POT_CAMERA_XY_M, atol=1e-6)
+            shoulder = np.asarray(arm["shoulder_m"], dtype=float)
+            self.assertLessEqual(
+                float(np.linalg.norm(np.asarray(pot[:2]) - shoulder[:2])),
+                float(arm["reach_m"]) + 0.03,
+                "锅必须落在腕可达半径里")
             self.assertAlmostEqual(
                 float(pot[2]),
                 float(report["bench_top_m"])

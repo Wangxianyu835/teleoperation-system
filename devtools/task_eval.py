@@ -1813,7 +1813,7 @@ class TaskScene:
         2026-12-06 现场第三次：任务 7 的桌子「离机器人很远」。实测那张桌子顶面是
         0.8107（对），但近沿 0.292 而水龙头底座在 x=0.229 —— 底座飘在桌沿外面，
         看起来桌子离机器人远、而且物体没有支撑。这里统一：
-        顶面 = 肩 − 0.18 m；近沿 = 0.29 m，但**有物体更靠前就跟着延长**到物体后面
+        顶面 = 肩 - 0.18 m；近沿 = 0.29 m，但**有物体更靠前就跟着延长**到物体后面
         （留 5 cm 支撑）。只动桌子；需要改高度时把物体一起带上，别让它们离开桌面。
         """
         table = self.task.objects.get(TABLE_KEY)
@@ -1869,6 +1869,7 @@ class TaskScene:
         limit = float(self.reach) - 0.02
         shoulder = np.asarray(self.shoulder, dtype=float)
         worst = 0.0
+        worst_key = None
         for key in keys:
             body = self.task.objects.get(key)
             if body is None:
@@ -1880,25 +1881,38 @@ class TaskScene:
             allowed = float(np.sqrt(max(0.0, limit * limit - vertical * vertical)))
             horizontal = float(np.hypot(position[0] - shoulder[0],
                                         position[1] - shoulder[1]))
-            worst = max(worst, horizontal - allowed)
-        if worst <= 0.0:
+            if horizontal - allowed > worst:
+                worst = float(horizontal - allowed)
+                worst_key = key
+        if worst <= 0.0 or worst_key is None:
             return {}
-        shift = -min(float(worst), float(max_shift_m))
+        # 沿「肩 → 目标」的方向拉，不只看 x：锅/桶可能横向也偏出去（任务 9 的锅在
+        # y=0.189，只拉 x 还有 112 mm 够不到）。
+        position = np.asarray(
+            body_pose(self.client, self.task.objects[worst_key])[0], dtype=float)
+        offset = position[:2] - shoulder[:2]
+        distance = float(np.linalg.norm(offset))
+        if distance <= 1e-9:
+            return {}
+        step = min(float(worst), float(max_shift_m))
+        delta = np.array([-(offset[0] / distance) * step,
+                          -(offset[1] / distance) * step, 0.0])
         for key in list(keys) + [TABLE_KEY]:
             body = self.task.objects.get(key)
             if body is None:
                 continue
-            move_body(self.client, body, np.array([shift, 0.0, 0.0]))
+            move_body(self.client, body, delta)
         if table is not None:
             # 桌子别伸进机器人身体里：目标可以贴到 0.25 m，桌沿留在 0.12 m 以外。
             low, _high = aabb(self.client, table)
             if float(low[0]) < TARGET_TABLE_MIN_EDGE_M:
                 move_body(self.client, table, np.array(
                     [TARGET_TABLE_MIN_EDGE_M - float(low[0]), 0.0, 0.0]))
-        details = {"moved_m": round(shift, 4), "keys": list(keys)}
+        details = {"moved_m": round(float(step), 4), "keys": list(keys),
+                   "delta_m": [round(float(v), 4) for v in delta]}
         self.report["camera_target_pulled_in"] = details
         print("[scene] camera target pulled in by %.3f m (%s)"
-              % (shift, ", ".join(keys)), flush=True)
+              % (float(step), ", ".join(keys)), flush=True)
         return details
 
     def _refresh_ik_reach(self, tolerance_mm: float = 15.0) -> None:
@@ -3180,16 +3194,19 @@ class TaskScene:
         if camera_ballmug_setup:
             self._place_ballmug_camera(side=side or "right")
             self._pull_target_into_reach(("mug",))
+        if camera_pottomato_setup:
+            self._place_pottomato_pot_camera()
+            # 锅是目标（番茄要放进去）：固定 XY 上的锅在 g1 上离得太远
+            # （0.501 m、残差 117 mm），摆场时和桌子一起往机器人这边挪。
+            self._pull_target_into_reach(("pot",), max_shift_m=0.32)
         if normalize_table:
             self._normalize_camera_table()
             # 桌子被夹到统一参数之后，落地支撑要跟着重建，别在桌子和支撑之间留缝。
             self._bench()
         if (camera_cup_stability or camera_balltrashcan_setup
-                or camera_ballmug_setup):
+                or camera_ballmug_setup or camera_pottomato_setup):
             # 预抓/固定位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
             self._refresh_ik_reach()
-        if camera_pottomato_setup:
-            self._place_pottomato_pot_camera()
         if camera_pottray_setup:
             self._place_pottray_tray_camera()
         self._in_reach()
@@ -3356,7 +3373,7 @@ _ARM_CACHE: dict = {}
 
 #: 腕部可达半径小于它就按「短臂」处理（g1 实测 0.266 m；h1_2 0.408 / gr1_t2 0.429）。
 #: 所有相机场景统一的桌面参数（2026-12-06 现场：30 个任务的桌距/桌高必须一致）。
-#: 顶面 = 肩 − 0.18 m；近沿 x = 0.29 m（有物体比这更靠前时，台面跟着延长到物体后面）。
+#: 顶面 = 肩 - 0.18 m；近沿 x = 0.29 m（有物体比这更靠前时，台面跟着延长到物体后面）。
 CAMERA_TABLE_DROP_M = 0.18
 CAMERA_TABLE_NEAR_EDGE_M = 0.29
 CAMERA_TABLE_OBJECT_MARGIN_M = 0.05
