@@ -31,6 +31,15 @@ IMAGE_HEIGHT = 480
 CAM_FPS = 30
 MIN_DET_CONF = 0.5
 MIN_TRK_CONF = 0.5
+#: 手部模型单独用更低的门槛（2026-12-06 现场：G1 用手控臂时 MediaPipe 整段丢手）。
+#:
+#: 现场反馈「相机、手掌、手臂一条直线的时候检测很差」，而同一场的手臂姿态点几乎没丢
+#: （``hand_invalid_frames`` 43%，`arm` 一直有效）。手掌朝着镜头/手指指着镜头时，
+#: MediaPipe 给的手部置信度会掉到 0.5 以下，于是一整段被判成「没有手」——
+#: 机器人那边就只剩姿态点在动，腕关节没有目标（见 ``arm_realtime.PALM_CARRY_S``）。
+#: 手部检测放低到 0.35 把这个边缘姿势收回来；姿态模型（身体）仍留在 0.5。
+MIN_HAND_DET_CONF = 0.35
+MIN_HAND_TRK_CONF = 0.35
 _RETAINED_FOR_PROCESS_EXIT = []
 
 
@@ -201,9 +210,9 @@ class MediaPipeCameraInput:
                     base_options=mp.tasks.BaseOptions(model_asset_path=model_path.name),
                     running_mode=mp.tasks.vision.RunningMode.VIDEO,
                     num_hands=2,
-                    min_hand_detection_confidence=MIN_DET_CONF,
-                    min_hand_presence_confidence=MIN_DET_CONF,
-                    min_tracking_confidence=MIN_TRK_CONF,
+                    min_hand_detection_confidence=MIN_HAND_DET_CONF,
+                    min_hand_presence_confidence=MIN_HAND_DET_CONF,
+                    min_tracking_confidence=MIN_HAND_TRK_CONF,
                 )
                 pose_options = None
                 if pose_path is not None:

@@ -5671,3 +5671,54 @@ hand_frame_source = hand_base, hand_frame_error_deg = 2.46   (掌框绝对口径
 pytest tests/test_task_audit.py tests/test_arm_ik_multi_robot.py -q
 209 passed, 197 subtests passed in 188.29s
 ```
+
+### 8.28 G1 用手控臂「时不时卡住」：整段丢手时掌框跟着前臂走（2026-12-06）
+
+现场：手控 G1 时「时不时卡住」，而且「相机、手掌、手臂一条直线的时候检测很差」，
+想把手摆到物体外面再收手包络，做不出来。
+
+那一场（`vision_01_pushcube.json`，11:30）的遥测把两件事分开了：
+
+| 读数 | 值 | 含义 |
+| --- | --- | --- |
+| `hand_invalid_frames` / `frames` | 614 / 1443（43%） | 手部关键点大量缺失 |
+| 丢手连续长度 | 最长 **167 / 147** 帧（≈7-8 s），且**没有一段少于 3 帧** | 不是抖动，是整段丢手 |
+| `target_world` 每帧位移（丢手时） | 4.16 mm/帧（手在时 6.27） | **手臂还在跟**（姿态点没丢） |
+| 丢手时 `hand_frame_target()` | None → 退回 `orientation_target()` → 也是 None | 姿态目标没有 → 腕关节保持上一帧角度 |
+
+所以「卡住」= 手臂照走、**腕关节冻住**，等手回来再跳一下。根因不在 IK，在
+「手没了就没有掌框」这一条。
+
+两处改动：
+
+1. **`PALM_CARRY_S`（`arm_realtime.py`，默认 5 s）**：手整个丢掉时，掌框不再冻在原地，
+   而是**跟着前臂一起转**：
+
+       F_now = W_now @ W_last^T @ F_last      （W = 前臂三点基，只用肩/肘/腕）
+
+   前臂三点基不需要手部关键点，所以手臂还在动的时候腕关节继续跟着你摆，只有绕前臂的
+   自转（旋前/旋后）保持最后一次看到的量。超过窗口就如实停（不无限抬一个看不见的手）。
+   `bridge.counts["palm_carried"]` 记这个状态的帧数，`run_arm_quickcheck.py` 的读数屏
+   也会打出来。肘平面退化（大臂前臂完全共线）或没有上一帧掌框时仍然退回原来的冻结行为。
+2. **手部模型门槛单独调低**（`inputs/mediapipe.py`，`MIN_HAND_DET_CONF = 0.35`）：
+   手掌朝镜头 / 手指指着镜头时 MediaPipe 的手部置信度常掉到 0.5 以下，整段判成没有手。
+   姿态模型（身体）仍是 0.5 —— 那一场 `arm` 一直有效，只有手丢了。
+
+回放验证（`--camera-input-npz outputs/tmp_probe/frames_hold3.npz`，右手只有 12% 的帧
+有手，正好是同一类现场）：
+
+```text
+改前：hand_frame_source = wrist_relative（掌框整段没有）
+改后：hand_frame_source = hand_base, hand_frame_error_deg = 0.98
+      bridge.counts.palm_carried = 55 / 500 帧
+```
+
+验证：
+
+```text
+pytest tests/test_arm_realtime_bridge.py tests/test_arm_ik_multi_robot.py \
+       tests/test_task_audit.py -q
+402 passed, 215 subtests passed in 101.56s
+pytest tests/test_mediapipe_input.py -q
+36 passed, 48 subtests passed
+```

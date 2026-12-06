@@ -137,6 +137,25 @@ MIN_PALM_SINE = 0.05
 #: 量不到旋前的基更接近事实：腕的目标本来是连续的。超过窗口才如实退回 ``three_point``
 #: （无限保持会让腕锁在旧姿态上不跟手）。
 PALM_HOLD_S = 0.5
+#: 手掌**整个消失**（不是掌面基退化）时，掌框还能被「抬着走」多久（秒）。
+#:
+#: 为什么需要（2026-12-06 现场：G1 用手控臂时不时「卡住」）：MediaPipe 的手部模型
+#: 在「相机-手掌-手臂一条直线」时经常整段丢手（实测那一场 43% 的帧 hand invalid，
+#: 最长连续 167 / 147 帧 ≈ 7-8 秒，且没有任何一帧的丢手少于 3 帧）。手丢了以后
+#: ``hand_frame_target()`` 变 None，相机侧只能退回 ``orientation_target()``
+#: （同一帧也算不出来）→ 姿态目标 None → 腕关节保持上一帧角度，而手臂还在跟着
+#: 姿态点走：屏幕上就是「手臂在动、手腕不动，然后突然跳一下」。
+#:
+#: ``PALM_HOLD_S`` 只管「掌面基退化但手还在」的短窗口；这里管的是「手整个不见了」。
+#: 做法不是把上一帧掌框冻住，而是让它**跟着前臂一起转**：
+#:
+#:     F_now = W_now @ W_last^T @ F_last        （W = 前臂三点基，都在操作者世界系）
+#:
+#: 前臂三点基只用肩/肘/腕三个点，手丢了照样有；于是手腕继续跟着你摆臂，只有绕前臂
+#: 的自转（旋前/旋后）保持最后一次看到的量 —— 比整只手腕冻住好，也不会在手掌回来
+#: 那一刻整段跳。超过这个窗口就如实停（不无限抬着一个看不见的手），由操作者把手
+#: 重新送进画面。
+PALM_CARRY_S = 5.0
 #: 中性掌面基的**可信度闸门**：样本帧数至少占标定帧的 ``PALM_MIN_SAMPLE_FRACTION``，
 #: 且这几帧彼此相对均值的最大夹角不得超过 ``PALM_MAX_SPREAD_DEG``。不合格就当没有
 #: （``orientation_palm`` 给 None，退回三点基），原因写进 ``neutral[side]["palm_note"]``。
@@ -1190,6 +1209,7 @@ class RealtimeArmBridge:
                  posture_gain: float = 1.0,
                  max_direction_rate_deg_s: float = MAX_DIRECTION_RATE_DEG_S,
                  frame_dt: float | None = None,
+                 palm_carry_s: float = PALM_CARRY_S,
                  anchors=None):
         self.sides = tuple(sides)
         for side in self.sides:
@@ -1285,6 +1305,14 @@ class RealtimeArmBridge:
         if float(palm_hold_s) < 0.0:
             raise ValueError("palm_hold_s must be >= 0 (0 turns the hold off)")
         self.palm_hold_s = float(palm_hold_s)
+        #: 手整个丢了以后，掌框跟着前臂抬着走的窗口（秒，见 ``PALM_CARRY_S``）。
+        if float(palm_carry_s) < 0.0:
+            raise ValueError("palm_carry_s must be >= 0 (0 turns the carry off)")
+        self.palm_carry_s = float(palm_carry_s)
+        #: 上一次拿到掌框时那一帧的**前臂三点基**（操作者世界系）；抬掌框要用它。
+        self._palm_carry_wrist = {side: None for side in self.sides}
+        #: 这一帧的前臂三点基（手丢了也要算，见 ``_carry_palm_frame``）。
+        self._last_wrist_frame = {side: None for side in self.sides}
         self.gains = {str(name): float(value) for name, value in (gains or {}).items()}
         self.max_travel_m = (None if max_travel_m is None else float(max_travel_m))
         if travel_mode not in TRAVEL_MODES:
@@ -1355,6 +1383,8 @@ class RealtimeArmBridge:
                        "oriented": {side: 0 for side in self.sides},
                        #: 掌面基这一帧丢了、沿用上一帧掌面旋转的帧数（见 ``PALM_HOLD_S``）。
                        "palm_held": {side: 0 for side in self.sides},
+                       #: 手掌丢了、掌框被前臂「抬着走」的帧数（见 ``PALM_CARRY_S``）。
+                       "palm_carried": {side: 0 for side in self.sides},
                        #: 运行中补采到「迟到基准」的次数（0/1；见 ``PALM_LATE_FRAMES``）。
                        "palm_late": {side: 0 for side in self.sides},
                        #: 姿态目标被限速削过的帧数（见 ``MAX_ORIENTATION_RATE_DEG_S``）。
@@ -1778,6 +1808,8 @@ class RealtimeArmBridge:
         for side in self.sides:
             inputs[side] = self._frame_inputs(side, arms.get(side), normalized.get(side),
                                               world.get(side))
+            self._last_wrist_frame[side] = wrist_orientation_frame(
+                inputs[side].get("arm"))
             frame = anatomical_hand_frame(
                 inputs[side].get("world_hand"), inputs[side].get("arm"), side)
             target_frame = (None if frame is None
@@ -1797,11 +1829,25 @@ class RealtimeArmBridge:
                         frame, dtype=np.float64).copy())
                 self._current_hand_frames[side] = target_frame
                 self._current_hand_frame_age[side] = 0.0
+                # 手掌这一帧在，记下当时的**前臂三点基**：手丢了以后用它把掌框
+                # 「抬着走」（见 PALM_CARRY_S）。
+                self._palm_carry_wrist[side] = self._last_wrist_frame[side]
             else:
                 previous_frame = self._current_hand_frames.get(side)
+                previous_world = self._current_hand_world_frames.get(side)
                 age = self._current_hand_frame_age.get(side, float("inf"))
                 age += self.frame_dt
-                if previous_frame is not None and age <= self.palm_hold_s:
+                carried = self._carry_palm_frame(side, previous_world)
+                if carried is not None and age <= self.palm_carry_s:
+                    frame = carried
+                    target_frame = (self.axis_map.matrix() @ frame
+                                    @ self._hand_roll_matrix)
+                    self._current_hand_world_frames[side] = np.asarray(
+                        frame, dtype=np.float64).copy()
+                    self._current_hand_frames[side] = target_frame
+                    self._current_hand_frame_age[side] = age
+                    self.counts["palm_carried"][side] += 1
+                elif previous_frame is not None and age <= self.palm_hold_s:
                     target_frame = previous_frame.copy()
                     self._current_hand_frame_age[side] = age
                 else:
@@ -1821,6 +1867,29 @@ class RealtimeArmBridge:
                 side: self._target_from_state(profile, side, states[side])
                 for side in self.sides}
         return targets
+
+    def _carry_palm_frame(self, side, previous_world_frame):
+        """把上一帧的掌框**跟着前臂**转到这一帧（手丢了时的接续；见 ``PALM_CARRY_S``）。
+
+        ``F_now = W_now @ W_last^T @ F_last``：两个三点基 W 都只用肩/肘/腕三个点，
+        所以手不在画面里也算得出来。给不出（没前臂 / 没上一帧）就 ``None``，
+        调用方照旧退回「冻结 / 没有姿态目标」。
+        """
+        if previous_world_frame is None:
+            return None
+        previous_wrist = self._palm_carry_wrist.get(side)
+        current_wrist = self._last_wrist_frame.get(side)
+        if previous_wrist is None or current_wrist is None:
+            return None
+        delta = np.asarray(current_wrist, dtype=np.float64) @ np.asarray(
+            previous_wrist, dtype=np.float64).T
+        carried = delta @ np.asarray(previous_world_frame, dtype=np.float64)
+        left, _singular, right_t = np.linalg.svd(carried)
+        carried = left @ right_t
+        if float(np.linalg.det(carried)) < 0.0:
+            left[:, -1] *= -1.0
+            carried = left @ right_t
+        return carried
 
     def _frame_inputs(self, side, arm, hand, world_hand) -> dict:
         """一帧一侧的原始输入：可用的 pose 手臂点 / 手部点，以及不可用时的原因。"""
@@ -3044,6 +3113,8 @@ class RealtimeArmBridge:
         self._last_direction = {}
         self._palm_hold = {side: None for side in self.sides}
         self._palm_late = {side: [] for side in self.sides}
+        self._palm_carry_wrist = {side: None for side in self.sides}
+        self._last_wrist_frame = {side: None for side in self.sides}
         self._arm_filter = AdaptiveArmPointFilter()
         self._hand_filter = AdaptiveRotationFilter()
         self._last_orientation = {}
@@ -3053,6 +3124,7 @@ class RealtimeArmBridge:
                        "fallback": {side: 0 for side in self.sides},
                        "oriented": {side: 0 for side in self.sides},
                        "palm_held": {side: 0 for side in self.sides},
+                       "palm_carried": {side: 0 for side in self.sides},
                        "palm_late": {side: 0 for side in self.sides},
                        "orientation_clamped": {side: 0 for side in self.sides},
                        "clamped": {side: 0 for side in self.sides},
