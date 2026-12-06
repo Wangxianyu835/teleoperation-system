@@ -1628,6 +1628,105 @@ class CameraHandPolicyTests(unittest.TestCase):
             policy.grasp_constraint_anchor_world,
             [0.29, 0.001, 0.002])
 
+    def test_a_single_fingertip_resting_on_the_cube_does_not_attach_it(self):
+        """一根食指搭在方块上不许把方块「吸」起来，必须拇指+食指都真的夹住。
+
+        2026-12-06 现场：三个手指没夹住，方块却跟着手走了。原因是 ``link_names``
+        对**所有**同名接触记账（不看优先级/深度），于是单指接触也能让
+        ``two_finger_grasp_contact_ready`` 成立，方块被焊在那一根指尖上。
+        """
+        policy = object.__new__(EVAL.CameraPolicy)
+        policy.grasp_assist_enabled = True
+        policy.manual_grasp = False
+        policy.side = "right"
+        policy.grasp_min_contacts = 2
+        policy.grasp_pinch_threshold = 0.35
+        policy.grasp_link = 2
+        policy.grasp_link_name = "right_hand_palm_link"
+        policy.grasp_assist_excluded = set()
+        policy.grasp_constraint = None
+        policy.grasped_object = None
+        policy.grasp_attach_count = 0
+        policy.grasp_release_count = 0
+        policy.grasp_attach_confirm_steps = 12
+        policy.grasp_release_confirm_steps = 1
+        policy.grasp_max_attach_gap_m = 0.12
+        policy.grasp_candidate_steps = 0
+        policy.grasp_candidate_key = None
+        policy.grasp_candidate_anchor_link = None
+        policy.grasp_candidate_anchor_world = None
+        policy.grasp_candidate_anchor_local = None
+        policy.grasp_candidate_anchor_object_local = None
+        policy.grasp_open_steps = 0
+        policy.grasp_rejected_distance = 0
+        policy.grasp_hold_targets = {}
+        policy.last_pinch = {"finger": "index", "strength": 0.8}
+        policy.last_hand = {"valid": True}
+        policy.contact_grip_active = False
+        policy.frames = 300
+        policy.event_snapshot_dir = None
+        policy._capture_event_snapshot = lambda *_a, **_k: None
+        env = SimpleNamespace(
+            client=3, robot_id=7, robot_type="g1", task_name="pickcube",
+            task=SimpleNamespace(objects={"cube": 11}))
+        policy.hand_names = []
+        policy.names = {}
+
+        def contact(link, point):
+            entry = [0] * 14
+            entry[3], entry[5], entry[8], entry[9] = link, point, -0.0005, 2.0
+            return entry
+
+        index_only = [contact(10, [0.28, 0.0, 0.0])]
+        pinch = [contact(10, [0.28, 0.0, 0.0]),
+                 contact(12, [0.26, 0.0, 0.0])]
+
+        def joint_info(_body, link, **_kwargs):
+            info = [0] * 17
+            info[12] = {
+                2: b"right_hand_palm_link",
+                10: b"right_hand_index_1_link",
+                12: b"right_hand_thumb_2_link"}[link]
+            return info
+
+        def link_state(_body, link, **_kwargs):
+            position = {2: (0.30, 0.0, 0.0), 10: (0.28, 0.0, 0.0),
+                        12: (0.26, 0.0, 0.0)}[link]
+            return [position, [0, 0, 0, 1], position, position,
+                    position, [0, 0, 0, 1], position]
+
+        with patch.object(EVAL.p, "getDynamicsInfo", return_value=(0.20,)), \
+                patch.object(EVAL.p, "getContactPoints",
+                             side_effect=lambda **_k: index_only), \
+                patch.object(EVAL.p, "getJointInfo", side_effect=joint_info), \
+                patch.object(EVAL.p, "getBasePositionAndOrientation",
+                             return_value=((0.28, 0.0, 0.0),
+                                           (0.0, 0.0, 0.0, 1.0))), \
+                patch.object(EVAL.p, "getLinkState", side_effect=link_state), \
+                patch.object(EVAL.p, "invertTransform",
+                             side_effect=lambda position, _o, **_k: (
+                                 tuple(-np.asarray(position, dtype=np.float64)),
+                                 [0, 0, 0, 1])), \
+                patch.object(EVAL.p, "multiplyTransforms",
+                             side_effect=lambda p_, _o, local, _lo, **_k: (
+                                 (np.asarray(p_, dtype=np.float64)
+                                  + np.asarray(local, dtype=np.float64)).tolist(),
+                                 [0, 0, 0, 1])), \
+                patch.object(EVAL.p, "createConstraint",
+                             return_value=99) as create, \
+                patch.object(EVAL.p, "setCollisionFilterPair"):
+            for _ in range(4 * EVAL.BALL_GRASP_WELD_CONFIRM_STEPS):
+                policy._update_grasp_assist(env)
+            create.assert_not_called()
+            self.assertIsNone(policy.grasp_constraint)
+            # 拇指也真的接触之后才允许焊接（这时才像「手指夹住」）。
+            index_only[:] = pinch
+            for _ in range(2 * EVAL.BALL_GRASP_WELD_CONFIRM_STEPS):
+                policy._update_grasp_assist(env)
+        self.assertEqual(99, policy.grasp_constraint)
+        self.assertIn(policy.grasp_constraint_parent_name,
+                      ("right_hand_index_1_link", "right_hand_thumb_2_link"))
+
     def test_pottomato_accepts_tomato_anywhere_over_pot(self):
         from teleoperation.simulation.tasks.bimanual import PotTomato
 

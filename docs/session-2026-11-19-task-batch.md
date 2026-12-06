@@ -5808,3 +5808,37 @@ g1_task_01_pushcube.py / g1_task_02_pickcube.py / g1_task_03_pickplacecube.py
 pytest tests/test_task_audit.py -q  -> 146 passed（含 lift 事件与新图库目录的断言）
 python -m unittest discover -s tests -q -> 765 tests，只剩既有的 h5py 子进程失败
 ```
+
+### 8.31 目标盘够不到 + 单指接触把物体「吸」起来（2026-12-06）
+
+现场两条反馈：
+
+**(1) `pickplacecube` 的目标盘离桌边太远，G1 的手很难够到。**
+那一场 report 里 `ik_reach.plate.residual_mm = 131`（容差 15），盘心 x=0.414 —— 而 G1
+的腕部可达半径实测只有 **0.266 m**（h1_2 0.408、gr1_t2 0.429）。`_separate_pickplace_camera`
+把盘固定在「肩 + 0.38 m」，这个常数是照 H1-2 的臂长量的。
+改法：新增 `SHORT_ARM_REACH_M = 0.30`，腕部可达半径低于它的机器人（只有 g1）按比例
+往里收（cube `0.80 × reach`、plate `0.88 × reach`），长臂两台完全保留原常数。
+实测 g1 的盘从 x=0.414 收到 **0.321**，`plate` IK 残差 **131 → 23.9 mm**；h1_2 的盘
+位置与残差（1.6 mm）逐字不变。
+
+**(2) 三个手指没夹住，物体却被「吸」起来了。**
+`_update_grasp_assist` 里焊接触发的判据是「接触 link 名里同时出现 thumb 与 index」，
+但 `link_names` 对同名接触**不看优先级/深度**一律记账 —— 于是一根食指指尖搭在方块顶上
+（只有 1 个够格的接触）也能让判据成立，方块被焊在那一根指尖上，屏幕上就是「吸」。
+那一场 telemetry 的焊接帧：parent = `right_hand_index_1_link`，anchor 在方块顶面。
+改法：`CONTACT_WELD_OBJECTS`（cube / ball / cup）再要求
+**至少 2 个够格当锚点的接触**（`len(contact_links) >= 2`）才允许焊接；单指点触直接跳过。
+名字判据保持原样（不改 cup/ball 的既有触发条件）。
+
+验证：
+
+```text
+pytest tests/test_task_audit.py -q  -> 148 passed
+    test_a_single_fingertip_resting_on_the_cube_does_not_attach_it:
+      单指接触 4×6 帧不焊接；补上拇指接触后 2×6 帧焊接
+python -m unittest discover -s tests -q -> 766 tests，只剩既有的 h5py 子进程失败
+```
+
+一个副作用要知道：更严的判据意味着**必须真的把拇指也合上**才会吸附，操作上需要多合一点；
+如果某场怎么都吸不住，先看 `grasp_candidate_steps` / `grasp_rejected_distance`。

@@ -1876,13 +1876,23 @@ class TaskScene:
         side = "right" if side == "both" else side
         sign = -1.0 if side == "right" else 1.0
         shoulder = np.asarray(self.shoulder, dtype=np.float64)
+        # 前伸量要跟这台机器人自己的臂长走：H1-2 / GR1-T2 的腕够得着 0.38 m，
+        # G1 只有 0.266 m（实测 0.38 m 处目标盘 IK 残差 131 mm，手很难够到；
+        # 2026-12-06 现场「盘子离桌边太远」）。长臂两台保持原常数，短臂按比例往里收。
+        reach = float(self.reach or 0.0)
+        if 0.0 < reach < SHORT_ARM_REACH_M:
+            cube_forward = 0.80 * reach
+            plate_forward = 0.88 * reach
+        else:
+            cube_forward = 0.32
+            plate_forward = 0.38
         cube_wanted = np.array([
-            float(shoulder[0] + 0.32),
+            float(shoulder[0] + cube_forward),
             float(shoulder[1] + sign * 0.10),
             float(body_pose(self.client, cube)[0][2]),
         ])
         plate_wanted = np.array([
-            float(shoulder[0] + 0.38),
+            float(shoulder[0] + plate_forward),
             float(shoulder[1] - sign * 0.04),
             float(body_pose(self.client, plate)[0][2]),
         ])
@@ -3188,6 +3198,9 @@ _ARM_CACHE: dict = {}
 
 
 
+#: 腕部可达半径小于它就按「短臂」处理（g1 实测 0.266 m；h1_2 0.408 / gr1_t2 0.429）。
+#: 短臂机器人的 ``pickplacecube`` 目标盘要按比例往里收，否则腕根本够不到盘心。
+SHORT_ARM_REACH_M = 0.30
 #: 摄像头帧率的名义值（`frame_dt` 拿不到真实间隔时才用）：媒体管道实测 19-21 fps
 CAMERA_NOMINAL_FPS = 20.0
 #: 一个摄像头帧对应多少个物理步（12 步 = 0.05 s 仿真，与 20 fps 的相机同节奏）
@@ -5821,15 +5834,14 @@ class CameraPolicy:
                         physicsClientId=env.client)[12]
                     name = (raw.decode("utf-8", errors="ignore")
                             if isinstance(raw, bytes) else str(raw))
-                    lower = name.lower()
                     expected_side = getattr(self, "side", None)
                     if (expected_side is not None
                             and contact_link_side(name) != expected_side):
                         continue
                     contact_ready = (
-                        "thumb" in lower
-                        or "index" in lower
-                        or "middle" in lower)
+                        "thumb" in name.lower()
+                        or "index" in name.lower()
+                        or "middle" in name.lower())
                     if contact_ready or key in CONTACT_WELD_OBJECTS:
                         link_names.append(name)
                     priority = (
@@ -5857,6 +5869,12 @@ class CameraPolicy:
                 if not contacts_ready:
                     continue
                 if not contact_links:
+                    continue
+                if (key in CONTACT_WELD_OBJECTS
+                        and len(contact_links) < 2):
+                    # 至少两个**够格当锚点**的接触才允许焊接：一根指尖搭在物体上
+                    # 就把它吸起来，屏幕上看起来不像是手抓的（2026-12-06 现场：
+                    # 三个手指没夹住，方块却跟着手走了）。
                     continue
                 priority = (
                     (lambda name: anchor_priority(name))
