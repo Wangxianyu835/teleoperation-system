@@ -1,0 +1,18 @@
+{
+  "task_id": 7,
+  "task": "ballbimanual",
+  "robot": "g1",
+  "status": "failed",
+  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_g1\\vision_07_ballbimanual.json",
+  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_g1\\telemetry_07_ballbimanual.jsonl",
+  "error": "RuntimeError: Task did not produce a complete report (exit=1)",
+  "image_counts": {
+    "start": 1,
+    "grasp": 0,
+    "lift": 0,
+    "release": 0,
+    "final": 0,
+    "legacy": 0
+  },
+  "updated": "2026-12-06 16:02:45"
+}
