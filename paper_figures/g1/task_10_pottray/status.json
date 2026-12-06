@@ -8,11 +8,11 @@
   "error": "RuntimeError: Task did not produce a complete report (exit=1)",
   "image_counts": {
     "start": 1,
-    "grasp": 0,
+    "grasp": 1,
     "lift": 0,
-    "release": 0,
+    "release": 1,
     "final": 0,
-    "legacy": 0
+    "legacy": 1
   },
-  "updated": "2026-12-06 16:46:27"
+  "updated": "2026-12-06 17:05:00"
 }
