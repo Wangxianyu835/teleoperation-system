@@ -7242,16 +7242,32 @@ def build_actions(policy: str, env, path: str = None, steps: int = None,
     if policy == "camera":
         # VR 接口：数据采集层换成 Apple Vision Pro，下游（重定向/IK/抓取/判据/报告）不变。
         vr_ip = options.pop("vr_ip", None)
-        if vr_ip:
+        vr_h5 = options.pop("vr_h5", None)
+        if vr_ip or vr_h5:
             from teleoperation.inputs.visionpro_frames import VisionProFrameSource
 
-            options["source"] = VisionProFrameSource(
-                ip=str(vr_ip), side=str(options.get("side") or "right"))
+            side = str(options.get("side") or "right")
+            # 手部归一化口径必须和摄像头链路一致（palm-length window 契约），
+            # 否则 dex 手模型会拒收（coordinate_alignment 不匹配）。
+            from teleoperation.contracts.native_coordinates import PALM_LENGTH_PROFILE
+
+            profile = PALM_LENGTH_PROFILE
+            if vr_h5:
+                from teleoperation.inputs.visionpro import VisionProReplayInput
+
+                options["source"] = VisionProFrameSource(
+                    side=side, hand_input_profile=profile,
+                    source=VisionProReplayInput(
+                        str(vr_h5), side=("both" if side == "both" else side)))
+            else:
+                options["source"] = VisionProFrameSource(
+                    ip=str(vr_ip), side=side, hand_input_profile=profile)
         live = (DualCameraPolicy(env, **options)
                 if options.get("side") == "both"
                 else CameraPolicy(env, **options))
         return live, dict({"policy": "camera",
-                           "source": "visionpro" if vr_ip else "mediapipe_pose"},
+                           "source": ("visionpro" if (vr_ip or vr_h5)
+                                      else "mediapipe_pose")},
                           **live.meta())
     if policy == "scripted":
         from task_scripted import ScriptedPolicy
@@ -8195,6 +8211,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="OpenCV 摄像头后端；Windows 默认 DirectShow")
     parser.add_argument("--camera-input-npz", default=None,
                         help="--policy camera 用录制帧代替摄像头做可复现回放")
+    parser.add_argument("--vr-h5", default=None,
+                        help="用 Vision Pro 录制文件代替摄像头（VR 回放，不需要 AVP）")
     parser.add_argument("--vr-ip", default=None,
                         help="用 Apple Vision Pro 代替摄像头（VR 接口）：填 AVP 的 IP。"
                              "数据采集层换成 avp_stream，下游重定向/IK/判据完全不变")
@@ -8391,7 +8409,7 @@ def main(argv=None) -> int:
                    "camera_height": args.camera_height,
                    "camera_backend": args.camera_backend,
                    "input_npz": args.camera_input_npz,
-                   "vr_ip": args.vr_ip,
+                   "vr_ip": args.vr_ip, "vr_h5": args.vr_h5,
                    "telemetry_path": args.camera_telemetry,
                    "substeps": args.substeps, "calibrate_frames": args.calibrate_frames,
                    "arm_calibrate_mode": args.camera_arm_calibrate_mode,

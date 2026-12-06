@@ -30,6 +30,14 @@ FOREARM_M = 0.24
 SHOULDER_FROM_HEAD_M = np.array([0.0, -0.20, 0.05])
 #: 没有头显数据时，肩相对手腕的兜底偏移（米）：从手腕往上、往身后放。
 SHOULDER_FROM_WRIST_M = np.array([-0.28, 0.22, 0.0])
+#: AVP 的 25 关节（腕 + 五指×5）→ MediaPipe 的 21 点。
+#:
+#: AVP 每根手指多一个 ``*Metacarpal``（掌骨），MediaPipe 的 21 点没有它；拇指两边都是
+#: 4 节，直接 1:1。顺序：腕、拇指 1-4、然后食指/中指/无名/小指各跳过掌骨。
+AVP25_TO_MEDIAPIPE21 = np.array(
+    [0, 1, 2, 3, 4,
+     6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 21, 22, 23, 24],
+    dtype=int)
 
 
 def matrix_translation(matrix) -> np.ndarray | None:
@@ -76,16 +84,23 @@ class VisionProFrameSource:
     """
 
     def __init__(self, ip: str = None, side: str = "both", streamer=None,
-                 hand_input_profile=None):
+                 hand_input_profile=None, source=None):
         from teleoperation.inputs.visionpro import VisionProInput
 
-        if streamer is None:
-            from avp_stream import VisionProStreamer
-
-            streamer = VisionProStreamer(ip=ip)
-        self._streamer = streamer
         self.side = side if side in SIDES else "both"
-        self._input = VisionProInput(ip=ip, side=self.side, streamer=streamer)
+        if source is not None:
+            # 回放/测试：直接注入一个 ``next_observation()`` 对象
+            # （``VisionProReplayInput`` 或假 streamer）。
+            self._streamer = None
+            self._input = source
+        else:
+            if streamer is None:
+                from avp_stream import VisionProStreamer
+
+                streamer = VisionProStreamer(ip=ip)
+            self._streamer = streamer
+            self._input = VisionProInput(ip=ip, side=self.side,
+                                         streamer=streamer)
         from teleoperation.simulation.realtime_teleop import _camera_hand_pipeline
 
         self.hand_input_profile = hand_input_profile
@@ -100,12 +115,18 @@ class VisionProFrameSource:
 
     # -- 一帧 ---------------------------------------------------------------
     def next_frame(self):
-        observation = self._input.next_observation()
+        try:
+            observation = self._input.next_observation()
+        except StopIteration:
+            self.exhausted = True
+            self.last_raw_frame = None
+            self._arms = None
+            return None
         if observation is None:
             self.last_raw_frame = None
             self._arms = None
             return None
-        head = self._head_position()
+        head = self._head_position(observation)
         wrists = getattr(observation, "wrists", None) or {}
         arms = {}
         raw_frame = {
@@ -156,8 +177,14 @@ class VisionProFrameSource:
         return None
 
     # -- 内部 ---------------------------------------------------------------
-    def _head_position(self):
-        latest = None
+    def _head_position(self, observation=None):
+        """头显位置：回放时从 ``metadata['head_transform']`` 拿，实时从 streamer 拿。"""
+        metadata = getattr(observation, "metadata", None) or {}
+        matrix = metadata.get("head_transform")
+        if matrix is not None:
+            return matrix_translation(matrix)
+        if self._streamer is None:
+            return None
         try:
             latest = self._streamer.get_latest()
         except Exception:
@@ -189,12 +216,15 @@ def _hand_points(observation, side):
     try:
         from teleoperation.inputs.hand_adapters import VisionProMetricAdapter
 
+        # RawHandFrame 要求左右两侧的键都在（缺的一侧写 None），只给一侧会 KeyError。
         frame = RawHandFrame(
-            hands={side: np.asarray(value, dtype=np.float64)},
+            hands={name: (None if hands.get(name) is None
+                          else np.asarray(hands[name], dtype=np.float64))
+                   for name in SIDES},
             timestamp=float(getattr(observation, "timestamp", 0.0) or 0.0),
             source="visionpro",
             metadata={"units": "m", "source_scale": 1.0},
-            geometry_encoding={side: "transforms25"})
+            geometry_encoding={name: "transforms25" for name in SIDES})
         adapted = VisionProMetricAdapter().adapt(frame)
     except Exception:
         return None
@@ -202,6 +232,9 @@ def _hand_points(observation, side):
     if points is None:
         return None
     points = np.asarray(points, dtype=np.float64)
+    if points.shape == (25, 3):
+        # 适配器给的是 AVP 的 25 关节（掌面坐标、米制）；任务流水线要 MediaPipe 的 21 点。
+        points = points[AVP25_TO_MEDIAPIPE21]
     return points if points.shape == (21, 3) and np.isfinite(points).all() else None
 
 
