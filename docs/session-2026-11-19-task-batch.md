@@ -5885,3 +5885,42 @@ python -m unittest discover -s tests    -> 768 tests，只剩既有的 h5py 子�
 python devtools/task_eval.py --verify --robot g1 --task pickplacecube -> trig OK / verdict OK
 ```
 
+### 8.33 台面参数统一：测试 4/5 和 1/2/3 用同一张桌子（2026-12-06）
+
+现场两条反馈：
+
+- **测试 4（uprearcup）的桌子比 123 高很多。** 原因是 `CAMERA_WORKSPACE_PROFILES` 里给
+  uprearcup 单独写了 `table_top_m = 1.114`（相机布局按 `layout_drop = 肩 − table_top` 算，
+  于是台面停在**肩高** 0.991 m），而 01/02/03 走的是「台面 = 肩 − 0.18 m」（0.8107 m）。
+  删掉这份特例后，uprearcup 也是 0.8107 m，近沿 0.29 m、前伸 0.38 m，与方块任务一致。
+- **测试 5（balltrashcan）的桌面离机器人太远。** 实测球在 x=0.396 m、IK 残差 93 mm
+  （g1 腕可达 0.266 m），根本抓不到。根因是 `_place_balltrashcan_camera` 写死了 H1-2 的
+  link 名（`R_hand_base_link` / `R_thumb_distal` …），在 g1 上 `len(positions) != len(wanted)`
+  直接 `return {}` —— 球**从来没被摆到预抓位置**。改成共用 `_hand_pinch_region`
+  （`allow_lowercase_palm=True`，GR1-T2 的小写掌心名仍然认），并让桶跟着球一起挪。
+
+顺带两处配套改动：
+
+- 杯子同理：uprearcup 以前没有「放到预抓位置」这一步，杯子停在肩前 0.38 m（残差 102 mm）。
+  现在 `_place_uprearcup_camera_grasp` 在**腕够不着时**才把它挪到掌心→指尖的预抓位置，
+  桌子跟着往回让（h1_2 / gr1_t2 本来就够得着，不动）。
+- 新增 `_refresh_ik_reach()`：预抓位置落定后重新量一次 IK 残差，report 里不留布局阶段的
+  旧数据（写在 `ik_reach_after_placement`）。
+
+实测（g1，同一套相机参数，`--max-sim-s 3` 只跑布局）：
+
+| 任务 | 台面顶 | 表近沿 | 物体位置 | IK 残差 |
+| --- | --- | --- | --- | --- |
+| 01 pushcube | 0.8107 | 0.29 | cube 0.274 | 6.9 mm（无变化） |
+| 02 pickcube | 0.8107 | 0.29 | cube 0.240 | 无变化 |
+| 03 pickplacecube | 0.8107 | 0.29 | cube 0.208 / plate 0.321 | 4.6 / 23.9 mm（无变化） |
+| 04 uprearcup | **0.8107**（原 0.9907） | 0.29 | cup **0.218**（原 0.414） | **22.2**（原 102） |
+| 05 balltrashcan | 0.8107 | 0.29 | ball **0.208** / can 0.305（原 0.396 / 0.432） | **23.9 / 4.0**（原 92.6 / 105.8） |
+
+验证：
+
+```text
+pytest tests/test_task_audit.py -q -> 150 passed, 8 subtests
+python -m unittest discover -s tests -q -> 766 tests，只剩既有的 h5py 子进程失败
+```
+

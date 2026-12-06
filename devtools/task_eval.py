@@ -248,17 +248,12 @@ SCENE_RIGID_PAIRS = {
 SCENE_MODE = {}
 #: Per-task camera workspaces.  Height and robot drop stay equal to the shared
 #: cube workspace; a task may only extend its support surface when needed.
-#: ``uprearcup`` previously used a 0.89 m table and a 3 cm robot drop, which
-#: forced a 222-degree shoulder excursion versus 72-88 degrees for the cubes.
-#: Its task criterion only requires the cup to finish upright above z=0.42.
-CAMERA_WORKSPACE_PROFILES = {
-    "uprearcup": {
-        "robot_drop_m": 0.0,
-        "table_top_m": 1.114,
-        "layout_forward_m": 0.38,
-        "layout_table_min_x_m": 0.08,
-    },
-}
+#:
+#: 2026-12-06 现场：``uprearcup`` 原来单独把台面定在 1.114 m（比 01/02/03 的
+#: 「肩下 0.18 m」高 18 cm），现场反馈「测试 4 的桌子比 123 高很多，参数要一致」。
+#: 相机布局走 ``_layout_for_arm`` 之后不需要这份特例：删掉就回到方块任务同一条规则
+#: ——台面顶 = 肩 - 0.18 m、近沿 x = 0.29 m、前伸 0.38 m。
+CAMERA_WORKSPACE_PROFILES = {}
 #: 这些 verdict 是"已定性、已交回任务作者"的排除项，不算"不可评测"（退出码不受影响）
 EXCLUDED_VERDICTS = ("CRITERIA_INVALID", "CRITERIA_ABSOLUTE", "SCENE_UNSUPPORTED")
 # ---------------------------------------------------------------------------
@@ -1786,6 +1781,32 @@ class TaskScene:
         """
         return [key for key in self.task.objects if key != TABLE_KEY]
 
+    def _refresh_ik_reach(self, tolerance_mm: float = 15.0) -> None:
+        """预抓位置落定后重新量一次 IK 残差（否则 report 里还是旧位置的数据）。"""
+        entry = self.report.get("ik_reach") or {}
+        objects = entry.get("objects") or {}
+        if not objects or self.robot_id is None or not self.robot:
+            return
+        ik = self._ik_solver()
+        refreshed = {}
+        for key in list(objects):
+            body = self.task.objects.get(key)
+            if body is None:
+                continue
+            point = body_pose(self.client, body)[0]
+            residual, side = self._ik_residual_mm(ik, point)
+            refreshed[key] = {"residual_mm": round(float(residual), 1),
+                              "side": side}
+        if not refreshed:
+            return
+        entry["objects"] = refreshed
+        tolerance = float(entry.get("tolerance_mm", tolerance_mm))
+        entry["ok"] = all(item.get("residual_mm", 1e9) <= tolerance
+                          for item in refreshed.values())
+        entry["source"] = "after_camera_placement"
+        self.report["ik_reach"] = entry
+        self.report["ik_reach_after_placement"] = refreshed
+
     def _layout_for_arm(self, forward: float = 0.26, drop: float = 0.22,
                         lateral: float = 0.02, spread: float = 0.12,
                         side_bias: float = 0.0,
@@ -2214,6 +2235,14 @@ class TaskScene:
             0.5 * (palm[1] + fingertip_center[1]),
             self._table_top() + 0.04,
         ])
+        table = self.task.objects.get(TABLE_KEY)
+        if table is not None:
+            low, _high = aabb(self.client, table)
+            support_edge = float(target[0] - 0.055)
+            if float(low[0]) > support_edge:
+                move_body(self.client, table,
+                          np.array([support_edge - float(low[0]), 0.0, 0.0]))
+                self.report["camera_cup_table_edge_m"] = round(support_edge, 4)
         current, orientation = body_pose(self.client, cup)
         move_body(self.client, cup, target - current)
         details = {
@@ -2275,39 +2304,31 @@ class TaskScene:
         if ball is None or can is None or self.robot_id is None:
             return {}
         side = "right" if side == "both" else side
-        prefix = "R_" if side == "right" else "L_"
-        wanted = {
-            (prefix + "hand_base_link").lower(),
-            (prefix + "thumb_distal").lower(),
-            (prefix + "index_intermediate").lower(),
-            (prefix + "middle_intermediate").lower(),
-        }
-        positions = {}
-        orientations = {}
-        for index in range(p.getNumJoints(self.robot_id, physicsClientId=self.client)):
-            info = p.getJointInfo(self.robot_id, index,
-                                  physicsClientId=self.client)
-            link_name = info[12].decode("utf-8", errors="ignore").lower()
-            link = int(index)
-            if link < 0 or link_name not in wanted:
-                continue
-            state = p.getLinkState(
-                self.robot_id, link, computeForwardKinematics=True,
-                physicsClientId=self.client)
-            positions[link_name] = np.asarray(state[4], dtype=np.float64)
-            orientations[link_name] = np.asarray(state[5], dtype=np.float64)
-        if len(positions) != len(wanted):
+        # 用共享的 pinch 区查询（同时认 H1-2 的 ``R_thumb_distal``、GR1-T2 的小写
+        # ``r_hand_base_link`` 和 G1 的 ``right_hand_thumb_2_link``）。以前这里写死
+        # H1-2 的 link 名，G1 上 ``len(positions) != len(wanted)`` 直接 return {}，
+        # 球根本没被摆到预抓位置，留在布局给它的 x=0.396 m（g1 腕只到 0.266 m，抓不到）。
+        region = self._hand_pinch_region(side, allow_lowercase_palm=True)
+        if region is None:
             return {}
-        palm = positions[(prefix + "hand_base_link").lower()]
-        fingertip_center = (
-            positions[(prefix + "thumb_distal").lower()]
-            + positions[(prefix + "index_intermediate").lower()]
-            + positions[(prefix + "middle_intermediate").lower()]) / 3.0
+        palm, fingertip_center = region
+        orientations = {}
         target = np.array([
             palm[0] + 0.90 * (fingertip_center[0] - palm[0]),
             0.5 * (palm[1] + fingertip_center[1]),
             self._table_top() + 0.02,
         ])
+        # 球必须落在腕够得着的带里：预抓点如果超出舒适半径，就沿肩→球方向拉回来，
+        # 桌子跟着球走（2026-12-06 现场：球被放到 0.396 m，而 g1 腕只到 0.266 m）。
+        if self.shoulder is not None and self.reach:
+            comfort = 0.80 * float(self.reach)
+            centre = np.asarray(self.shoulder[:2], dtype=float)
+            offset = target[:2].astype(float) - centre
+            distance = float(np.linalg.norm(offset))
+            if distance > comfort and distance > 1e-9:
+                target[:2] = centre + offset * (comfort / distance)
+                self.report["camera_ball_pull_in_m"] = round(
+                    distance - comfort, 4)
         collision_shell = None
         table = self.task.objects.get(TABLE_KEY)
         table_edge_margin = None
@@ -2315,7 +2336,13 @@ class TaskScene:
             low, high = aabb(self.client, table)
             margin = BALL_TABLE_EDGE_MARGIN_M
             table_edge_margin = margin
-            target[0] = min(max(target[0], float(low[0]) + margin),
+            support_margin = 0.03
+            support_edge = float(target[0] - support_margin)
+            if float(low[0]) > support_edge:
+                move_body(self.client, table,
+                          np.array([support_edge - float(low[0]), 0.0, 0.0]))
+                low, high = aabb(self.client, table)
+            target[0] = min(max(target[0], float(low[0]) + support_margin),
                             float(high[0]) - margin)
             target[1] = min(max(target[1], float(low[1]) + margin),
                             float(high[1]) - margin)
@@ -2325,7 +2352,13 @@ class TaskScene:
                 move_body(self.client, table,
                           np.array([support_edge - float(low[0]), 0.0, 0.0]))
         current, orientation = body_pose(self.client, ball)
-        move_body(self.client, ball, target - current)
+        ball_delta = np.asarray(target, dtype=float) - np.asarray(
+            current, dtype=float)
+        move_body(self.client, ball, ball_delta)
+        # 桶跟着球一起挪，保持「球在桶前」的相对布置：球被拉回 0.19 m 时只挪球会
+        # 把球和桶拉成 0.3 m 远（2026-12-06 现场的任务 5 就变成这样）。
+        move_body(self.client, can,
+                  np.array([float(ball_delta[0]), float(ball_delta[1]), 0.0]))
         collision_shell = add_sphere_collision_shell(
             self.client, ball, padding_m=BALL_COLLISION_PADDING_M)
         if collision_shell is not None:
@@ -3049,8 +3082,19 @@ class TaskScene:
             self._place_pickplace_cube_camera_grasp(side=side or "right")
         elif camera_cube_pre_grasp:
             self._place_pickplace_cube_camera_grasp(side=side or "right")
+        if camera_cup_stability:
+            # 杯子放到「掌心→指尖」的预抓位置（和 pickplace 的方块同一条规则），
+            # 但只在布局给出的位置腕够不着时才做：g1 的腕只有 0.266 m，杯子被布局
+            # 放在肩前 0.38 m（残差 102 mm）；h1_2 / gr1_t2 本来就够得着，不动。
+            cup_entry = ((self.report.get("ik_reach") or {}).get(
+                "objects") or {}).get("cup") or {}
+            if float(cup_entry.get("residual_mm") or 0.0) > 15.0:
+                self._place_uprearcup_camera_grasp(side=side or "right")
         if camera_balltrashcan_setup:
             self._place_balltrashcan_camera(side=side or "right")
+        if camera_cup_stability or camera_balltrashcan_setup:
+            # 预抓位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
+            self._refresh_ik_reach()
         if camera_ballmug_setup:
             self._place_ballmug_camera(side=side or "right")
         if camera_pottomato_setup:

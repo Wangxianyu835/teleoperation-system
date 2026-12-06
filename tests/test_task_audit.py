@@ -4148,8 +4148,10 @@ class SceneLayerTests(unittest.TestCase):
         try:
             env.reset(randomize=False)
             arm = EVAL.measure_arm("h1_2")
+            # 2026-12-06：uprearcup 不再有单独的 workspace profile —— 台面和
+            # 01/02/03 同一条规则（顶面 = 肩 - 0.18 m，近沿 0.29 m，前伸 0.38 m）。
             workspace = EVAL.camera_workspace_profile("uprearcup")
-            self.assertEqual(0.0, workspace["robot_drop_m"])
+            self.assertEqual({}, workspace)
             shoulder = np.asarray(arm["shoulder_m"], dtype=float).copy()
             scene = EVAL.TaskScene(
                 env.client, env.task, robot="h1_2",
@@ -4157,14 +4159,12 @@ class SceneLayerTests(unittest.TestCase):
                 name="uprearcup", robot_id=env.robot_id)
             report = scene.prepare(
                 120, ik_workspace=True, side="right", hold_robot=True,
-                layout_forward=workspace["layout_forward_m"],
-                layout_drop=float(shoulder[2]) - workspace["table_top_m"],
+                layout_forward=0.38, layout_drop=0.18,
                 layout_lateral=0.15, layout_side_bias=-0.06,
-                layout_table_min_x=workspace["layout_table_min_x_m"],
-                camera_cup_stability=True)
+                layout_table_min_x=0.29, camera_cup_stability=True)
             self.assertTrue(report["ik_reach"]["ok"], report["ik_reach"])
             _low, high = EVAL.aabb(env.client, env.task.objects["table"])
-            self.assertAlmostEqual(workspace["table_top_m"], float(high[2]),
+            self.assertAlmostEqual(float(shoulder[2]) - 0.18, float(high[2]),
                                    delta=0.01)
             settings = report["camera_cup_stability"]
             self.assertEqual(0.0, settings["rollingFriction"])
