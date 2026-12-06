@@ -117,6 +117,21 @@ BALL_CONTACT_PRELOAD_STEP_RAD = 0.0005
 BALL_CONTACT_BACKOFF_STEP_RAD = 0.002
 BALL_CONTACT_DEPTH_BACKOFF_STEP_RAD = 0.004
 BALL_CONTACT_DEPTH_LIMIT_M = 0.001
+#: 「这根手指确实压在物体上」的证据深度（米）：只用于 cube 的 thumb+index 判据，
+#: 不用于锚点。夹紧时接触常压进几毫米，用 1 mm 的锚点闸门当证据会让「夹住了却不焊」。
+GRASP_SUPPORT_DEPTH_M = 0.008
+#: 焊接触发的**锚点**允许的压入深度（米）：球沿用 1 mm（球会压扁、太深就是穿模），
+#: 方块/杯子给 4 mm —— 600 N 指力下真实夹住常压进几毫米，1 mm 会漏掉一半的抓取。
+GRASP_ANCHOR_DEPTH_M = {"cube": 0.006, "cup": 0.004}
+#: cube 焊接是否要求「拇指和食指都真的压在物体上」（判据见 ``support_names``）。
+#: 关掉 = 回到旧行为：只要同名接触里有 thumb+index 就焊（一根指尖搭着也会吸住）。
+#: 现场若觉得「很难夹住」，把这一个开关关掉即可，不用改逻辑。
+CUBE_REQUIRE_BOTH_FINGERS = True
+
+
+def anchor_depth_limit_m(key) -> float:
+    """这一类物体允许的锚点压入深度（米）；没列出的沿用球的 1 mm。"""
+    return float(GRASP_ANCHOR_DEPTH_M.get(str(key), BALL_CONTACT_DEPTH_LIMIT_M))
 BALL_CONTACT_FORCE_FILTER_ALPHA = 0.18
 BALL_CONTACT_FORCE_DECAY = 0.82
 BALL_CONTACT_SERVO_DECIMATION = 1
@@ -124,6 +139,8 @@ BALL_CONTACT_ENGAGE_HOLD_UPDATES = 8
 BALL_CONTACT_MOTOR_FORCE_N = 6.0
 BALL_RING_MOTOR_FORCE_N = 2.0
 BALL_GRASP_WELD_CONFIRM_STEPS = 6
+#: 方块焊接前的连续稳定接触帧数（比球少：方块夹住后会被两个平垫挤出去）。
+CUBE_GRASP_WELD_CONFIRM_STEPS = 3
 BALL_GRASP_ANCHOR_DRIFT_M = 0.006
 RELEASED_COLLISION_HOLD_STEPS = 48
 BALL_PINKY_MOTOR_FORCE_N = 3.0
@@ -661,6 +678,10 @@ def grasp_anchor_link_valid(link_name, task_name=None) -> bool:
 
 def fast_grasp_confirm_steps(task_name, key, default_steps):
     """Small round objects and Task 10's pot latch before contact bounces."""
+    if key == "cube":
+        # 方块夹住的一瞬间就会从两个平垫之间被挤出去：3 帧（约 0.15 s）就焊，
+        # 别等 6 帧（0.3 s）——现场「很容易把物体弹开」就是等太久被挤走了。
+        return CUBE_GRASP_WELD_CONFIRM_STEPS
     if key in CONTACT_WELD_OBJECTS or key == "tomato":
         return BALL_GRASP_WELD_CONFIRM_STEPS
     if task_name == "pottray" and key == "pot":
@@ -5821,10 +5842,12 @@ class CameraPolicy:
             object_anchor_local = None
             contact_links = []
             link_names = []
+            support_names = []
             if not getattr(self, "manual_grasp", False):
                 anchor_priority = (
                     cup_grasp_anchor_priority if key == "cup"
                     else ball_grasp_anchor_priority)
+                anchor_depth = anchor_depth_limit_m(key)
                 for contact in contacts:
                     link = int(contact[3])
                     if link < 0:
@@ -5852,29 +5875,36 @@ class CameraPolicy:
                         2 if key in CONTACT_WELD_OBJECTS
                         else grasp_min_link_priority(
                             str(getattr(env, "task_name", "")), key))
-                    if (priority >= minimum_priority
-                            and contact_penetration_m(contact)
-                            <= BALL_CONTACT_DEPTH_LIMIT_M):
+                    if priority < minimum_priority:
+                        continue
+                    penetration = contact_penetration_m(contact)
+                    if penetration <= GRASP_SUPPORT_DEPTH_M:
+                        # 「这根手指确实压在物体上」的证据：深度放宽到 8 mm。
+                        # 夹紧时接触常压进几毫米，用 1 mm 的锚点闸门当证据会让
+                        # 「明明夹住了却不焊」（2026-12-06 现场）。
+                        support_names.append(name)
+                    if penetration <= anchor_depth:
                         contact_links.append((
                             max(0.0, float(contact[9])), link, name,
                             np.asarray(contact[5], dtype=np.float64)))
+                # cube 的「两根手指都搭上了」用 support（放宽深度）判定：单指搭在
+                # 顶部时 thumb+index 判据不成立，物体不会被吸在一根指尖上。
+                # ball / cup 维持原来的名字口径，不改那两类任务的触发。
+                ready_names = (
+                    support_names
+                    if key == "cube" and CUBE_REQUIRE_BOTH_FINGERS
+                    else link_names)
                 contacts_ready = ((
-                    two_finger_grasp_contact_ready(link_names)
+                    two_finger_grasp_contact_ready(ready_names)
                     if key == "cube"
-                    else cup_grasp_contact_ready(link_names)
+                    else cup_grasp_contact_ready(ready_names)
                     if key == "cup"
-                    else ball_grasp_assist_contact_ready(link_names))
+                    else ball_grasp_assist_contact_ready(ready_names))
                     if key in CONTACT_WELD_OBJECTS
                     else len(contact_links) >= self.grasp_min_contacts)
                 if not contacts_ready:
                     continue
                 if not contact_links:
-                    continue
-                if (key in CONTACT_WELD_OBJECTS
-                        and len(contact_links) < 2):
-                    # 至少两个**够格当锚点**的接触才允许焊接：一根指尖搭在物体上
-                    # 就把它吸起来，屏幕上看起来不像是手抓的（2026-12-06 现场：
-                    # 三个手指没夹住，方块却跟着手走了）。
                     continue
                 priority = (
                     (lambda name: anchor_priority(name))

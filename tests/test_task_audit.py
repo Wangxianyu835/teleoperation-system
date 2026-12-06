@@ -1672,11 +1672,13 @@ class CameraHandPolicyTests(unittest.TestCase):
         policy.hand_names = []
         policy.names = {}
 
-        def contact(link, point):
+        def contact(link, point, penetration_mm=3.0):
             entry = [0] * 14
-            entry[3], entry[5], entry[8], entry[9] = link, point, -0.0005, 2.0
+            entry[3], entry[5] = link, point
+            entry[8], entry[9] = -penetration_mm / 1000.0, 2.0
             return entry
 
+        # 真夹住时接触常压进几毫米（600 N 指力），用 1 mm 当判据会「夹住了却不焊」。
         index_only = [contact(10, [0.28, 0.0, 0.0])]
         pinch = [contact(10, [0.28, 0.0, 0.0]),
                  contact(12, [0.26, 0.0, 0.0])]

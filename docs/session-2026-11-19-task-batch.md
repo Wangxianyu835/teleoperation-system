@@ -5827,9 +5827,23 @@ python -m unittest discover -s tests -q -> 765 tests，只剩既有的 h5py 子�
 但 `link_names` 对同名接触**不看优先级/深度**一律记账 —— 于是一根食指指尖搭在方块顶上
 （只有 1 个够格的接触）也能让判据成立，方块被焊在那一根指尖上，屏幕上就是「吸」。
 那一场 telemetry 的焊接帧：parent = `right_hand_index_1_link`，anchor 在方块顶面。
-改法：`CONTACT_WELD_OBJECTS`（cube / ball / cup）再要求
-**至少 2 个够格当锚点的接触**（`len(contact_links) >= 2`）才允许焊接；单指点触直接跳过。
-名字判据保持原样（不改 cup/ball 的既有触发条件）。
+
+第一版改法（要求 ≥2 个「≤1 mm 压入」的锚点接触）**收得太紧**：现场反馈「很难夹住、
+很容易把物体弹开，两个手指夹住也不焊」。原因就是那个 1 mm 闸门 —— 600 N 指力下真实
+夹住时接触常压进好几毫米，两条接触同时都 ≤1 mm 的情况很罕见。
+
+最终改法（三条一起）：
+
+- `GRASP_SUPPORT_DEPTH_M = 8 mm`：判「这根手指确实压在物体上」用这个宽松深度；
+- `GRASP_ANCHOR_DEPTH_M = {cube: 6 mm, cup: 4 mm}`（球仍 1 mm，球会压扁）：
+  焊接锚点允许的压入深度，按物体分；
+- cube 的 thumb+index 判据改用**够格当锚点（优先级 ≥2）的接触**（`support_names`），
+  不再用「所有同名接触」；ball / cup 的名字口径保持原样不动；
+- `CUBE_GRASP_WELD_CONFIRM_STEPS = 3`（球仍是 6）：方块夹住后容易被两个平垫挤出去，
+  3 帧（≈0.15 s）就焊，别等 0.3 s。
+
+净效果：单指搭在方块上不焊（要拇指也真的压上）；真夹住时（哪怕压进 3–6 mm）照旧
+可靠焊接，而且焊得更早。
 
 验证：
 
