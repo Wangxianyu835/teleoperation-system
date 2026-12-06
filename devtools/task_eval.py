@@ -1477,6 +1477,16 @@ class TaskScene:
         table = self.task.objects.get(TABLE_KEY)
         if table is None:
             return
+        # 重摆一次（相机布局会把桌子挪走）：先把上一次的支撑删掉，否则旧的支撑留在
+        # 原地、和桌子之间露出一道缝，看起来就是「桌子离机器人很远」（2026-12-06 现场）。
+        for old in list(getattr(self, "_bench_bodies", ())):
+            try:
+                p.removeBody(old, physicsClientId=self.client)
+            except p.error:
+                pass
+            if old in self.extra_bodies:
+                self.extra_bodies.remove(old)
+        self._bench_bodies = []
         lo, hi = aabb(self.client, table)
         top = float(hi[2])
         left = max(float(lo[0]), BENCH_MIN_X)
@@ -1495,6 +1505,7 @@ class TaskScene:
                                  baseVisualShapeIndex=vis, basePosition=centre,
                                  physicsClientId=self.client)
         self.extra_bodies.append(body)
+        self._bench_bodies.append(body)
         self.report["bench_top_m"] = round(top, 4)
 
     def _rest_on_table(self) -> None:
@@ -1795,6 +1806,55 @@ class TaskScene:
         这条任务永远做不完（实测 target 在 y=+0.30 处 IK 残差 642 mm）。
         """
         return [key for key in self.task.objects if key != TABLE_KEY]
+
+    def _normalize_camera_table(self) -> dict:
+        """把这张桌子夹到统一的相机参数上（30 个任务一张桌子）。
+
+        2026-12-06 现场第三次：任务 7 的桌子「离机器人很远」。实测那张桌子顶面是
+        0.8107（对），但近沿 0.292 而水龙头底座在 x=0.229 —— 底座飘在桌沿外面，
+        看起来桌子离机器人远、而且物体没有支撑。这里统一：
+        顶面 = 肩 − 0.18 m；近沿 = 0.29 m，但**有物体更靠前就跟着延长**到物体后面
+        （留 5 cm 支撑）。只动桌子；需要改高度时把物体一起带上，别让它们离开桌面。
+        """
+        table = self.task.objects.get(TABLE_KEY)
+        if table is None or self.shoulder is None:
+            return {}
+        low, high = aabb(self.client, table)
+        keys = [key for key in self.task.objects if key != TABLE_KEY]
+        object_min_x = None
+        for key in keys:
+            body = self.task.objects.get(key)
+            if body is None:
+                continue
+            x = float(body_pose(self.client, body)[0][0])
+            object_min_x = x if object_min_x is None else min(object_min_x, x)
+        want_near = float(CAMERA_TABLE_NEAR_EDGE_M)
+        if object_min_x is not None:
+            want_near = min(want_near,
+                            float(object_min_x) - CAMERA_TABLE_OBJECT_MARGIN_M)
+        dx = want_near - float(low[0])
+        dz = (float(self.shoulder[2]) - CAMERA_TABLE_DROP_M) - float(high[2])
+        if abs(dz) > 1e-3:
+            for key in keys:
+                body = self.task.objects.get(key)
+                if body is not None:
+                    move_body(self.client, body, np.array([0.0, 0.0, dz]))
+        if abs(dx) > 1e-3 or abs(dz) > 1e-3:
+            move_body(self.client, table, np.array([dx, 0.0, dz]))
+        details = {
+            "near_edge_m": round(want_near, 4),
+            "top_m": round(float(high[2] + dz), 4),
+            "dx_m": round(dx, 4),
+            "dz_m": round(dz, 4),
+            "object_min_x_m": (None if object_min_x is None
+                               else round(float(object_min_x), 4)),
+        }
+        self.report["camera_table_normalized"] = details
+        if abs(dx) > 1e-3 or abs(dz) > 1e-3:
+            print("[scene] camera table normalized: near edge %.3f m, top %.3f m"
+                  " (dx %+.3f, dz %+.3f)"
+                  % (want_near, float(high[2] + dz), dx, dz), flush=True)
+        return details
 
     def _pull_target_into_reach(self, keys, max_shift_m: float = 0.22) -> dict:
         """目标物体也要够得着：整组（目标 + 桌子）在摆场时往机器人这边挪一次。
@@ -3020,6 +3080,7 @@ class TaskScene:
                 layout_lateral: float = 0.02,
                 layout_side_bias: float = 0.0,
                 layout_table_min_x: float = 0.24,
+                normalize_table: bool = False,
                 camera_pickplace_spacing: bool = False,
                 camera_cube_pre_grasp: bool = False,
                 camera_cup_stability: bool = False,
@@ -3119,6 +3180,10 @@ class TaskScene:
         if camera_ballmug_setup:
             self._place_ballmug_camera(side=side or "right")
             self._pull_target_into_reach(("mug",))
+        if normalize_table:
+            self._normalize_camera_table()
+            # 桌子被夹到统一参数之后，落地支撑要跟着重建，别在桌子和支撑之间留缝。
+            self._bench()
         if (camera_cup_stability or camera_balltrashcan_setup
                 or camera_ballmug_setup):
             # 预抓/固定位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
@@ -3290,6 +3355,11 @@ _ARM_CACHE: dict = {}
 
 
 #: 腕部可达半径小于它就按「短臂」处理（g1 实测 0.266 m；h1_2 0.408 / gr1_t2 0.429）。
+#: 所有相机场景统一的桌面参数（2026-12-06 现场：30 个任务的桌距/桌高必须一致）。
+#: 顶面 = 肩 − 0.18 m；近沿 x = 0.29 m（有物体比这更靠前时，台面跟着延长到物体后面）。
+CAMERA_TABLE_DROP_M = 0.18
+CAMERA_TABLE_NEAR_EDGE_M = 0.29
+CAMERA_TABLE_OBJECT_MARGIN_M = 0.05
 #: 目标物体被拉近之后，桌子的近沿至少留在这里（米），免得台面切进机器人身体。
 TARGET_TABLE_MIN_EDGE_M = 0.12
 #: 短臂机器人的 ``pickplacecube`` 目标盘要按比例往里收，否则腕根本够不到盘心。
@@ -7753,6 +7823,7 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                                  float(workspace.get(
                                                      "layout_table_min_x_m", 0.29))
                                                  if policy == "camera" else 0.24),
+                                             normalize_table=(policy == "camera"),
                                              camera_pickplace_spacing=(
                                                  policy == "camera"
                                                  and task_name == "pickplacecube"),
