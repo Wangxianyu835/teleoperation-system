@@ -1,0 +1,19 @@
+-r requirements-dev.txt
+-r requirements-retargeting-camera.txt
+-r requirements-retargeting-tools.txt
+-r requirements-retargeting-training.txt
+
+numpy==1.26.4
+scipy==1.13.1
+h5py==3.16.0
+torch==2.15.0
+torchvision==0.29.2
+opencv-contrib-python==4.11.0.86
+mediapipe==0.10.35
+
+./vendor/avp_stream-2.51+opencvcontrib1-py3-none-any.whl
+aiortc==1.15.0
+av==17.1.0
+grpcio==1.84.0
+grpcio-tools==1.84.0
+mujoco==3.15.0

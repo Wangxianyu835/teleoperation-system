@@ -21,7 +21,10 @@ env/
 ENV/
 
 # ---------- IDE / 编辑器 ----------
-.idea/
+# Keep the shared VR run configurations in version control.
+.idea/*
+!.idea/runConfigurations/
+!.idea/runConfigurations/*.xml
 .vscode/
 *.swp
 *.swo

@@ -2,8 +2,6 @@ from __future__ import annotations
 import numpy as np
 from teleoperation.contracts.constants import *
 MEDIAPIPE_HAND_KEYPOINTS = 21
-VISIONPRO_SOURCE = "visionpro"
-MEDIAPIPE_APPROX_SOURCE = "mediapipe_approx"
 def wrist_relative(points: np.ndarray, scale_factor: float = 1.0) -> np.ndarray:
     """
     将关键点坐标转换为相对于腕部（索引 0）的偏移量，并可选缩放。
@@ -94,6 +92,11 @@ def mediapipe21_to_hand25(points: np.ndarray, scale_factor: float = 1.0) -> np.n
     返回:
         形状 (25, 3) 的数组，坐标已相对腕部并缩放
     """
+    return wrist_relative(expand_hand21_to25(points), scale_factor=scale_factor)
+
+
+def expand_hand21_to25(points: np.ndarray) -> np.ndarray:
+    """Change topology only; preserve input origin, axes and units."""
     mp_points = np.asarray(points, dtype=np.float32)
     if mp_points.shape != (MEDIAPIPE_HAND_KEYPOINTS, HAND_COORDS):
         raise ValueError(
@@ -118,8 +121,7 @@ def mediapipe21_to_hand25(points: np.ndarray, scale_factor: float = 1.0) -> np.n
     _copy_finger_with_palm_root(out, mp_points, out_start=15, mp_start=13) # 无名指
     _copy_finger_with_palm_root(out, mp_points, out_start=20, mp_start=17) # 小指
 
-    # 最后进行手腕相对化并应用缩放
-    return wrist_relative(out, scale_factor=scale_factor)
+    return out
 
 
 def _copy_finger_with_palm_root(
@@ -164,32 +166,3 @@ def visionpro_fingers_to_points(fingers: list | np.ndarray, side: str = "left") 
         coordinates.append([x, y, z])
 
     return np.asarray(coordinates, dtype=np.float32)
-
-
-def expand_hand21_to25(points: np.ndarray) -> np.ndarray:
-    """Change topology only; preserve input origin, axes and units."""
-    mp_points = np.asarray(points, dtype=np.float32)
-    if mp_points.shape != (MEDIAPIPE_HAND_KEYPOINTS, HAND_COORDS):
-        raise ValueError(
-            f"MediaPipe hand must have shape "
-            f"({MEDIAPIPE_HAND_KEYPOINTS}, {HAND_COORDS}), got {mp_points.shape}"
-        )
-
-    # 初始化输出数组 (25, 3)
-    out = np.zeros((HAND_KEYPOINTS, HAND_COORDS), dtype=np.float32)
-
-    # 索引 0：腕部直接复制
-    out[0] = mp_points[0]
-
-    # 拇指（索引 1-4）保持不变，因为项目拓扑中拇指没有新增掌根点
-    out[1:5] = mp_points[1:5]
-
-    # 对于其他四根手指，每根手指前插入一个掌根点，然后复制该手指的 4 个关节
-    # 手指起始索引：食指 (5)，中指 (9)，无名指 (13)，小指 (17)
-    # 输出起始索引：食指 (5)，中指 (10)，无名指 (15)，小指 (20)
-    _copy_finger_with_palm_root(out, mp_points, out_start=5, mp_start=5)   # 食指
-    _copy_finger_with_palm_root(out, mp_points, out_start=10, mp_start=9)  # 中指
-    _copy_finger_with_palm_root(out, mp_points, out_start=15, mp_start=13) # 无名指
-    _copy_finger_with_palm_root(out, mp_points, out_start=20, mp_start=17) # 小指
-
-    return out
