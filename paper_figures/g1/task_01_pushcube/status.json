@@ -5,13 +5,13 @@
   "status": "failed",
   "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_g1\\vision_01_pushcube.json",
   "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_g1\\telemetry_01_pushcube.jsonl",
-  "error": "RuntimeError: Task did not produce a complete report (exit=1)",
+  "error": null,
   "image_counts": {
     "start": 1,
-    "grasp": 0,
-    "release": 0,
+    "grasp": 1,
+    "release": 1,
     "final": 0,
-    "legacy": 23
+    "legacy": 25
   },
-  "updated": "2026-12-05 16:11:18"
+  "updated": "2026-12-06 11:30:38"
 }
