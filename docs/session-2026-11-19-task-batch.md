@@ -5953,3 +5953,40 @@ pytest tests/test_task_audit.py tests/test_native_hand_pinch.py -q -> 162 passed
 python -m unittest discover -s tests -q -> 768 tests，只剩既有的 h5py 子进程失败
 ```
 
+### 8.35 任务 6 的球根本没在手里 + 目标物体不再挪（2026-12-06）
+
+任务 6（ballmug）现场：「三个手指捏住小球很难焊上」「完全握拳时手指把所有空间压实了、
+没有包络」。查 15:14 那一场的 report：
+
+```text
+success False，attach 0，contact_grip_count 2，ball [0.4519, -0.1668] —— 腕可达 0.266 m
+```
+
+球在 x=0.452 m，**根本不在手能到的地方**：手指合拢时眼前没有东西，所以「全压实、没包络」，
+自然也就焊不上。根因和 8.33 的任务 5 一模一样 —— `_place_ballmug_camera` 写死了 H1-2 的
+link 名（`R_hand_base_link` / `R_thumb_distal` …），g1 上 `len(positions) != len(wanted)`
+直接 `return {}`，球留在布局给的 0.45 m。
+
+改法：
+
+- `_place_ballmug_camera` 改用共享的 `_hand_pinch_region(side, allow_lowercase_palm=True)`，
+  球被放到「掌心→指尖」的预抓位置；桌子跟着球走（球不再被桌沿推回远处）。
+- **目标物体位置不动**（现场：「固定目标垃圾桶位置不动，不止场景 6，其他场景一样」）：
+  `_place_balltrashcan_camera` / `_place_ballmug_camera` 不再做「往左 10 cm、往前 6 cm /
+  3 cm」的美化位移，也不再让桶跟着球一起挪；目标只负责摆到桌面上。
+- `_refresh_ik_reach()` 挪到所有相机摆放之后统一跑，并按物体已知的 `side` 复算
+  （否则球类物体在 report 里会留下 140 mm 的假残差）。
+
+实测（g1，`--max-sim-s 3` 只看布局）：
+
+| 任务 | 球位置 | 球 IK 残差 | 目标位置（固定） |
+| --- | --- | --- | --- |
+| 05 balltrashcan | 0.396 → **0.208** | 93 → **12.6 mm** | trashcan 0.432（不再挪） |
+| 06 ballmug | 0.452 → **0.218** | — → **12.9 mm** | mug 0.376（不再挪） |
+
+**已知取舍**：目标固定之后，g1 的腕到目标还有 70–105 mm（垃圾桶 104.7 / 杯子 70.5），
+也就是「手够不到桶口正上方」。如果实际投放还是困难，可以把**桌子+目标整组**在摆场时
+一起往机器人这边挪一次（目标相对桌面的位置不变，运行中不动），说一声我改。
+
+验证：`pytest tests/test_task_audit.py -q` -> 150 passed, 8 subtests。
+

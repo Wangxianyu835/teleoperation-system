@@ -1796,7 +1796,8 @@ class TaskScene:
             if body is None:
                 continue
             point = body_pose(self.client, body)[0]
-            residual, side = self._ik_residual_mm(ik, point)
+            known_side = (objects.get(key) or {}).get("side")
+            residual, side = self._ik_residual_mm(ik, point, side=known_side)
             refreshed[key] = {"residual_mm": round(float(residual), 1),
                               "side": side}
         if not refreshed:
@@ -2357,10 +2358,6 @@ class TaskScene:
         ball_delta = np.asarray(target, dtype=float) - np.asarray(
             current, dtype=float)
         move_body(self.client, ball, ball_delta)
-        # 桶跟着球一起挪，保持「球在桶前」的相对布置：球被拉回 0.19 m 时只挪球会
-        # 把球和桶拉成 0.3 m 远（2026-12-06 现场的任务 5 就变成这样）。
-        move_body(self.client, can,
-                  np.array([float(ball_delta[0]), float(ball_delta[1]), 0.0]))
         collision_shell = add_sphere_collision_shell(
             self.client, ball, padding_m=BALL_COLLISION_PADDING_M)
         if collision_shell is not None:
@@ -2376,26 +2373,15 @@ class TaskScene:
             activationState=p.ACTIVATION_STATE_WAKE_UP,
             physicsClientId=self.client)
         can_position, can_orientation = body_pose(self.client, can)
-        requested_left_shift = 0.10
-        requested_forward_shift = 0.06
+        # 目标（垃圾桶）位置不动：只把它摆到桌面上（2026-12-06 现场：
+        # 「固定目标垃圾桶位置不动，不止场景 6，其他场景一样」）。以前这里会往左/往前
+        # 各挪 10 cm / 6 cm，再加上「桶跟着球一起挪」，同一个目标每场位置都不同。
         previous_can_y = float(can_position[1])
         previous_can_x = float(can_position[0])
-        target_can_y = previous_can_y + requested_left_shift
-        target_can_x = previous_can_x + requested_forward_shift
-        if table is not None:
-            low, high = aabb(self.client, table)
-            margin = 0.09
-            target_can_y = min(
-                max(target_can_y, float(low[1]) + margin),
-                float(high[1]) - margin)
-            target_can_x = min(
-                max(target_can_x, float(low[0]) + margin),
-                float(high[0]) - margin)
-        can_position = np.asarray(can_position, dtype=np.float64).copy()
-        can_position[0] = target_can_x
-        can_position[1] = target_can_y
-        actual_left_shift = float(target_can_y - previous_can_y)
-        actual_forward_shift = float(target_can_x - previous_can_x)
+        target_can_y = previous_can_y
+        target_can_x = previous_can_x
+        actual_left_shift = 0.0
+        actual_forward_shift = 0.0
         # Tangential wall panels around a 67 mm inner radius.  The 60 mm ball
         # keeps ample clearance while the task still requires it to fall inside.
         wall_half = [0.008, 0.032, 0.0675]
@@ -2597,32 +2583,12 @@ class TaskScene:
         if ball is None or mug is None or self.robot_id is None:
             return {}
         side = "right" if side == "both" else side
-        prefix = "R_" if side == "right" else "L_"
-        wanted = {
-            (prefix + "hand_base_link").lower(),
-            (prefix + "thumb_distal").lower(),
-            (prefix + "index_intermediate").lower(),
-            (prefix + "middle_intermediate").lower(),
-        }
-        positions = {}
-        for index in range(p.getNumJoints(
-                self.robot_id, physicsClientId=self.client)):
-            info = p.getJointInfo(
-                self.robot_id, index, physicsClientId=self.client)
-            link_name = info[12].decode("utf-8", errors="ignore").lower()
-            if link_name not in wanted:
-                continue
-            positions[link_name] = np.asarray(p.getLinkState(
-                self.robot_id, int(index), computeForwardKinematics=True,
-                physicsClientId=self.client)[4], dtype=np.float64)
-        if len(positions) != len(wanted):
+        # 共享的 pinch 区查询（认 H1-2 / GR1-T2 的小写名和 G1 的数字名）。以前写死
+        # H1-2 的 link 名，G1 上直接 return {}，球留在布局给的 x=0.45 m，够不着。
+        region = self._hand_pinch_region(side, allow_lowercase_palm=True)
+        if region is None:
             return {}
-
-        palm = positions[(prefix + "hand_base_link").lower()]
-        fingertip_center = (
-            positions[(prefix + "thumb_distal").lower()]
-            + positions[(prefix + "index_intermediate").lower()]
-            + positions[(prefix + "middle_intermediate").lower()]) / 3.0
+        palm, fingertip_center = region
         target = np.array([
             palm[0] + 0.90 * (fingertip_center[0] - palm[0]),
             0.5 * (palm[1] + fingertip_center[1]),
@@ -2633,8 +2599,14 @@ class TaskScene:
         if table is not None:
             low, high = aabb(self.client, table)
             table_edge_margin = BALL_TABLE_EDGE_MARGIN_M
+            support_margin = 0.03
+            support_edge = float(target[0] - support_margin)
+            if float(low[0]) > support_edge:
+                move_body(self.client, table,
+                          np.array([support_edge - float(low[0]), 0.0, 0.0]))
+                low, high = aabb(self.client, table)
             target[0] = min(
-                max(target[0], float(low[0]) + table_edge_margin),
+                max(target[0], float(low[0]) + support_margin),
                 float(high[0]) - table_edge_margin)
             target[1] = min(
                 max(target[1], float(low[1]) + table_edge_margin),
@@ -2659,21 +2631,14 @@ class TaskScene:
             physicsClientId=self.client)
 
         mug_position, _mug_orientation = body_pose(self.client, mug)
-        requested_side_shift = 0.10
-        requested_forward_shift = 0.03
-        previous_mug_x = float(mug_position[0])
-        previous_mug_y = float(mug_position[1])
-        target_mug_x = previous_mug_x + requested_forward_shift
-        target_mug_y = previous_mug_y + requested_side_shift
+        # 目标（杯子）位置不动：只把它摆到桌面上（2026-12-06 现场：
+        # 「固定目标位置不动，不止场景 6，其他场景一样」）。以前这里还会往前/往左
+        # 各挪 3 cm / 10 cm，目标位置每场都不一样。
+        target_mug_x = float(mug_position[0])
+        target_mug_y = float(mug_position[1])
         target_mug_z = float(mug_position[2])
         if table is not None:
-            low, high = aabb(self.client, table)
-            target_mug_x = min(
-                max(target_mug_x, float(low[0]) + 0.09),
-                float(high[0]) - 0.09)
-            target_mug_y = min(
-                max(target_mug_y, float(low[1]) + 0.09),
-                float(high[1]) - 0.09)
+            _low, high = aabb(self.client, table)
             target_mug_z = float(high[2]) + 0.05
         p.resetBasePositionAndOrientation(
             mug, [target_mug_x, target_mug_y, target_mug_z],
@@ -2690,10 +2655,8 @@ class TaskScene:
             "mug_position_m": [target_mug_x, target_mug_y, target_mug_z],
             "mug_upright": True,
             "mug_fixed": True,
-            "mug_side_shift_m": round(
-                target_mug_y - previous_mug_y, 4),
-            "mug_forward_shift_m": round(
-                target_mug_x - previous_mug_x, 4),
+            "mug_side_shift_m": 0.0,
+            "mug_forward_shift_m": 0.0,
             "grasp_pose": "true_fist",
             "ball_collision_shell": collision_shell,
             "table_edge_margin_m": table_edge_margin,
@@ -3094,11 +3057,12 @@ class TaskScene:
                 self._place_uprearcup_camera_grasp(side=side or "right")
         if camera_balltrashcan_setup:
             self._place_balltrashcan_camera(side=side or "right")
-        if camera_cup_stability or camera_balltrashcan_setup:
-            # 预抓位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
-            self._refresh_ik_reach()
         if camera_ballmug_setup:
             self._place_ballmug_camera(side=side or "right")
+        if (camera_cup_stability or camera_balltrashcan_setup
+                or camera_ballmug_setup):
+            # 预抓/固定位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
+            self._refresh_ik_reach()
         if camera_pottomato_setup:
             self._place_pottomato_pot_camera()
         if camera_pottray_setup:

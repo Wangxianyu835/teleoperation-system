@@ -3391,9 +3391,9 @@ class SceneLayerTests(unittest.TestCase):
             self.assertEqual(
                 EVAL.BALL_TABLE_EDGE_MARGIN_M,
                 setup["table_edge_margin_m"])
-            self.assertGreaterEqual(setup["trashcan_left_shift_m"], 0.08)
-            self.assertGreaterEqual(
-                setup["trashcan_forward_shift_m"], 0.05)
+            # 2026-12-06：目标（垃圾桶）位置不动 —— 不再有「往左/往前挪」的美化位移。
+            self.assertEqual(0.0, setup["trashcan_left_shift_m"])
+            self.assertEqual(0.0, setup["trashcan_forward_shift_m"])
             low, _high = EVAL.aabb(env.client, env.task.objects["table"])
             self.assertGreaterEqual(
                 float(ball[0]) - float(low[0]),
