@@ -36,7 +36,7 @@ Vision-Based 列**
 | 7 | ballbimanual / ballbimanual | 0% / — | OK 26.1 s | OK 53.7 s | OK 62.4 s |
 | 8 | potbimanual / potbimanual | 40% / 26.34 s | —（无正式报告） | ⚠ OK 6.3 s | ⚠ OK 8.3 s |
 | 9 | pottomato**plate** / pottomato | 10% / 53.34 s | FAIL（40.8 s） | OK 18.3 s | — |
-| 10 | **penbrushpot** / pottray | 0% / — | OK 67.6 s | **FAIL** | OK 42.2 s |
+| 10 | **penbrushpot** / pottray | 0% / — | OK 67.6 s | **FAIL**（运行未产出完整报告，`exit=1`） | OK 42.2 s |
 
 ⚠ = 判据满足但**没有抓取**（`grasp_attach_count = 0`），是本项目布局把锅摆进判据区域造成的
 "场景性成功"，不能算操作成功；正式统计里应剔除或重跑。
