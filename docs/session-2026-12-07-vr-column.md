@@ -476,6 +476,22 @@ wrist yaw travel     51.0 deg
 即位置/旋转目标已经到达腕部，剩余问题集中在“操作者掌面轴到机器人可见手掌轴”
 的符号或轴向约定，而不是手臂 IK。
 
+### 单 G1 近景翻腕 A/B
+
+为看清翻腕方向，三机器人工具增加：
+
+- `--robot g1`：只加载一台并自动拉近视角；
+- 青色/黄色掌面三轴：目标与实际；
+- `--hand-roll 0|180`：只切换掌面滚转符号。
+
+分别运行 12 秒纯翻腕：
+
+- `outputs/vr_arm_quickcheck/vr_wrist_g1_roll180_20261207.json`
+- `outputs/vr_arm_quickcheck/vr_wrist_g1_roll0_20261207.json`
+
+两组腕位置误差都只有约 `0–6 mm`，说明腕目标在物理上被准确兑现；需要根据
+现场青/黄掌面轴是否同向，决定最终 `hand_roll` 符号。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`

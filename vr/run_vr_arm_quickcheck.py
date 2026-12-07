@@ -133,11 +133,12 @@ def _draw_arm_debug(scene, driver, bridge, targets, side, stats):
         actual_wrist = np.asarray(actual["wrist"], dtype=np.float64)
         entry = stats.setdefault((robot, side), {
             "upper": [], "fore": [], "elbow_mm": [], "wrist_mm": [],
-            "target_z": [], "actual_z": []})
+            "target_z": [], "actual_z": [], "hand_axes": []})
         entry["wrist_mm"].append(
             1000.0 * float(np.linalg.norm(actual_wrist - target_wrist)))
         entry["target_z"].append(float(target_wrist[2]))
         entry["actual_z"].append(float(actual_wrist[2]))
+        entry["hand_axes"].append(float(adapter.hand_frame_error_deg(side)))
 
         if target.elbow is None:
             mark = 0.025
@@ -170,6 +171,19 @@ def _draw_arm_debug(scene, driver, bridge, targets, side, stats):
         _set_text(store, (robot, side, "actual_text"), "robot elbow",
                   actual_elbow + np.array([0.0, 0.0, -0.035]),
                   [1.0, 0.9, 0.0])
+
+        hand_target = adapter.last_hand_frame_base.get(side)
+        hand_actual = adapter.hand_geometry_base(side)
+        if hand_target is not None and hand_actual is not None:
+            for key, frame, color in (("target_palm", hand_target, [0.0, 0.9, 1.0]),
+                                      ("actual_palm", hand_actual, [1.0, 0.9, 0.0])):
+                for index, axis_color in enumerate((
+                        color, [0.9, 0.2, 0.9], color)):
+                    axis = np.asarray(frame, dtype=np.float64)[:, index]
+                    axis /= max(np.linalg.norm(axis), 1e-9)
+                    _set_line(store, (robot, side, key, index),
+                              actual_wrist, actual_wrist + 0.12 * axis,
+                              axis_color, width=4 if index == 2 else 2)
 
         upper_error = direction_error_deg(target_elbow - actual_shoulder,
                                           actual_elbow - actual_shoulder)
@@ -209,12 +223,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="paper = Unitree-style absolute head-relative wrist")
     parser.add_argument("--hand-roll", type=float, default=180.0,
                         help="roll about the finger axis before native-hand mapping")
+    parser.add_argument("--robot", action="append", choices=ROBOTS,
+                        help="run only this robot (repeatable)")
     parser.add_argument("--report", type=Path, default=None)
     return parser
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    robots = tuple(dict.fromkeys(args.robot or ROBOTS))
     sides = ("left", "right") if args.side == "both" else (args.side,)
     from teleoperation.applications.three_robot_scene import ThreeRobotHandScene
     from teleoperation.inputs.visionpro_frames import VisionProFrameSource
@@ -225,7 +242,15 @@ def main(argv=None) -> int:
     report_path = (args.report or
                    ROOT / "outputs" / "vr_arm_quickcheck" /
                    f"vr_arm_{time.strftime('%Y%m%d_%H%M%S')}.json")
-    scene = ThreeRobotHandScene(sides=sides, gui=True, steps_per_frame=4)
+    scene = ThreeRobotHandScene(
+        sides=sides, gui=True, steps_per_frame=4, robot_types=robots)
+    if scene.gui and len(robots) == 1:
+        from teleoperation.applications.three_robot_scene import LAYOUT_X
+
+        scene.p.resetDebugVisualizerCamera(
+            cameraDistance=1.8, cameraYaw=90.0, cameraPitch=-10.0,
+            cameraTargetPosition=[LAYOUT_X[robots[0]], 0.0, 0.85],
+            physicsClientId=scene.cid)
     source = None
     stats = {}
     processed = 0
@@ -235,13 +260,13 @@ def main(argv=None) -> int:
     robot_origins = {}
     try:
         driver = ArmSceneDriver(
-            scene, sides=sides, robots=ROBOTS, ik_mode="pose",
+            scene, sides=sides, robots=robots, ik_mode="pose",
             rest_poses="current", lock_others=True,
             orientation_scope="wrist", wrist_joint_step_deg=20.0,
             ik_solver="paper")
         links, anchors = _bridge_inputs(driver)
         bridge = RealtimeArmBridge(
-            [profile_for(robot) for robot in ROBOTS], sides=sides,
+            [profile_for(robot) for robot in robots], sides=sides,
             robot_links=links, anchors=anchors, map_mode=args.arm_map,
             orientation="on", orientation_mode="hand_base",
             hand_roll_deg=args.hand_roll, calibration_frames=args.calibrate_frames,
@@ -275,9 +300,11 @@ def main(argv=None) -> int:
                 if args.target_mode == "paper":
                     raw_positions = {
                         robot: source.paper_wrist_position(side, robot)
-                        for robot in ROBOTS}
+                        for robot in robots}
                     if not bridge.calibrating:
-                        for robot in ROBOTS:
+                        for robot in robots:
+                            if robot not in raw_positions:
+                                continue
                             key = (robot, side)
                             if key not in paper_origins and raw_positions[robot] is not None:
                                 paper_origins[key] = raw_positions[robot]
@@ -287,12 +314,12 @@ def main(argv=None) -> int:
                         robot: aligned_paper_target(
                             raw_positions[robot], paper_origins.get((robot, side)),
                             robot_origins.get((robot, side)))
-                        for robot in ROBOTS}
+                        for robot in robots}
                 else:
                     positions = {
-                        robot: targets[robot][side].position for robot in ROBOTS
+                        robot: targets[robot][side].position for robot in robots
                         if targets[robot][side].position is not None}
-                if (len(positions) == len(ROBOTS)
+                if (len(positions) == len(robots)
                         and all(position is not None
                                 for position in positions.values())):
                     hand_frame = (None if args.target_mode == "paper"
@@ -308,15 +335,17 @@ def main(argv=None) -> int:
                 print("[vr-arm] cal=ok; move the elbow now", flush=True)
             if processed % 30 == 0:
                 parts = []
-                for robot in ROBOTS:
+                for robot in robots:
                     entry = stats.get((robot, sides[0]), {})
                     upper_now = _last(entry.get("upper", []))
                     elbow_now = _last(entry.get("elbow_mm", []))
                     wrist_now = _last(entry.get("wrist_mm", []))
+                    hand_now = _last(entry.get("hand_axes", []))
                     parts.append(
                         f"{robot}: upper={upper_now if upper_now is None else round(upper_now, 1)}deg "
                         f"elbow={elbow_now if elbow_now is None else round(elbow_now, 0)}mm "
-                        f"wrist={wrist_now if wrist_now is None else round(wrist_now, 0)}mm")
+                        f"wrist={wrist_now if wrist_now is None else round(wrist_now, 0)}mm "
+                        f"hand={hand_now if hand_now is None else round(hand_now, 1)}deg")
                 print(f"[vr-arm] frame {processed}: " + " | ".join(parts), flush=True)
         if processed:
             posture_summary = driver.posture_summary()
@@ -327,7 +356,7 @@ def main(argv=None) -> int:
 
     payload = {
         "source": "visionpro",
-        "robots": list(ROBOTS),
+        "robots": list(robots),
         "sides": list(sides),
         "arm_map": args.arm_map,
         "target_mode": ("paper_aligned" if args.target_mode == "paper"
@@ -344,6 +373,7 @@ def main(argv=None) -> int:
                                round(max(values["target_z"]), 4)],
                 "actual_z_m": [round(min(values["actual_z"]), 4),
                                round(max(values["actual_z"]), 4)],
+                "hand_axes_error_deg": _stats(values["hand_axes"]),
             }
             for (robot, side), values in sorted(stats.items())
         },
