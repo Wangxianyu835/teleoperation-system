@@ -5064,12 +5064,12 @@ class CameraPolicy:
             hand_frame, capture_frame, ball_capture_hold)
         if grasp_settle_hold and settle_frame is not None:
             hand_frame = np.asarray(settle_frame, dtype=np.float64).copy()
-        vr_relative_palm = bool(
-            getattr(self.source, "is_visionpro", False))
-        if self.wrist_pose and vr_relative_palm:
-            orientation = self.bridge.orientation_target()[self.side]
-            orientation_frame = "neutral"
-        elif self.wrist_pose and hand_frame is not None:
+        # VR now feeds the same 21-point palm frame as MediaPipe, so it must use
+        # the same absolute visible-palm (hand_base) target.  The old VR-only
+        # neutral-relative wrist path kept the EE at the robot's load-time world
+        # orientation, so a horizontal forearm left the palm vertical instead of
+        # coaxial with the arm (2026-12-08 field report).
+        if self.wrist_pose and hand_frame is not None:
             orientation = self.adapter.hand_target_orientation(
                 self.side, hand_frame, source="base")
         elif self.wrist_pose:
@@ -5084,8 +5084,7 @@ class CameraPolicy:
         # elbow branch, while threshold-based switching adds task-dependent
         # branch chatter.
         hand_orientation_in_first_pass = (
-            not vr_relative_palm
-            and hand_frame is not None and self.env.robot_type == "g1")
+            hand_frame is not None and self.env.robot_type == "g1")
         solve_orientation = camera_first_pass_orientation(
             hand_frame, orientation, self.env.robot_type)
         arm_state_before = {
