@@ -71,7 +71,10 @@ def _record(source, seconds: float, label: str) -> np.ndarray:
     print(f"  {label} ... 保持不动 {seconds:.1f} s", flush=True)
     deadline = time.monotonic() + seconds
     samples = []
+    give_up = time.monotonic() + max(8.0, seconds * 4.0)
     while time.monotonic() < deadline:
+        if not samples and time.monotonic() > give_up:
+            break
         observation = source._input.next_observation()
         if observation is None:
             time.sleep(0.01)
@@ -88,7 +91,9 @@ def _record(source, seconds: float, label: str) -> np.ndarray:
             continue
         samples.append(np.asarray(wrist.position, dtype=np.float64) - head)
     if not samples:
-        raise RuntimeError("没有采到数据：确认 Tracking Streamer 在推流、右手被跟踪")
+        raise RuntimeError(
+            f"{label}: 8 秒内没有收到腕/头数据。连上了但没帧 —— 在头显上把 "
+            "Tracking Streamer 停止后重新 Start，再立刻重跑本命令。")
     values = np.asarray(samples, dtype=np.float64)
     print(f"  {label}: {len(samples)} 帧，均值 {np.round(values.mean(axis=0), 3).tolist()}",
           flush=True)
@@ -107,13 +112,29 @@ def main(argv=None) -> int:
 
     sys.path.insert(0, str(ROOT / "src"))
     from teleoperation.inputs.visionpro import VisionProInput
+    from teleoperation.inputs.visionpro_frames import _build_streamer, is_local_ipv4
 
-    source = VisionProInput(ip=args.ip, side="right")
+    if not is_local_ipv4(args.ip):
+        print(f"[ERROR] 「{args.ip}」不是合法 IP（形如 172.20.10.10）", flush=True)
+        return 2
+    try:
+        streamer = _build_streamer(args.ip, float(
+            __import__("os").environ.get("VR_CONNECT_TIMEOUT_S", "20")))
+    except RuntimeError as error:
+        print(f"[ERROR] {error}", flush=True)
+        return 2
+    source = VisionProInput(ip=args.ip, side="right", streamer=streamer)
     print("标定开始：只做三个动作，每个保持 2 秒左右。", flush=True)
     try:
         forward = _record(source, args.seconds, "① 手臂伸直朝前")
         up = _record(source, args.seconds, "② 抬手到肩高以上（屈肘 90°）")
         right = _record(source, args.seconds, "③ 手臂向右侧平举")
+    except RuntimeError as error:
+        print(f"[ERROR] {error}", flush=True)
+        close = getattr(source, "close", None)
+        if callable(close):
+            close()
+        return 2
     finally:
         close = getattr(source, "close", None)
         if callable(close):
