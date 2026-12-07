@@ -518,6 +518,34 @@ solution rejected         = 1 frame
 因此“AVP 没给旋转”和“G1 腕关节没收到旋转”都已排除。若可视手掌仍不翻转，
 下一步只检查 G1 手部可视网格和 `hand_frame_local` mount，不再改输入或 IK。
 
+### 腕旋转改为中性相对量
+
+现场观察进一步发现：绝对腕旋转会让 G1 先折约 90 度，再叠加操作者翻腕。
+原因是 AVP/Unitree 初始腕约定与当前 PyBullet G1 加载姿态不同，不能直接发送
+绝对腕旋转。
+
+现在 `VisionProFrameSource.wrist_orientation()` 在首帧记录 AVP 腕姿态零点，
+输出：
+
+```text
+R_relative = R_avp_neutral^T @ R_avp_now
+```
+
+`CameraPolicy` 用 `orientation_frame="neutral"` 把它乘到 G1 自己的中性腕姿态上。
+
+现场 12 秒纯翻腕结果：
+
+```text
+direct_wrist_orientation = True
+wrist roll travel        = 61.0 deg
+wrist pitch travel       = 109.3 deg
+wrist yaw travel         = 108.2 deg
+solution rejected        = 2 frames
+```
+
+相比绝对腕姿态，roll 不再直接顶到 `±1.972 rad` 限位；现场是否消除“先折 90 度”
+还需操作者确认。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`

@@ -139,6 +139,32 @@ class OperatorAxesTests(unittest.TestCase):
         np.testing.assert_allclose(rotation, expected)
         np.testing.assert_allclose(Rotation.from_matrix(rotation).as_matrix(), expected)
 
+    def test_source_wrist_orientation_is_relative_to_its_first_pose(self):
+        from scipy.spatial.transform import Rotation
+
+        wrist = _wrist(0.2)
+        latest = FakeLatest(
+            head=np.eye(4), left_wrist=None, right_wrist=wrist,
+            left_fingers=None, right_fingers=None)
+
+        class Streamer:
+            def get_latest(self):
+                return latest
+
+        source = VisionProFrameSource(side="right", streamer=Streamer())
+        source.next_frame()
+        initial = source.wrist_orientation("right")
+        self.assertIsNotNone(initial)
+        self.assertAlmostEqual(
+            float(Rotation.from_quat(initial).magnitude()), 0.0, places=6)
+
+        moved = np.eye(4)
+        moved[:3, :3] = Rotation.from_euler("x", 90, degrees=True).as_matrix()
+        latest["right_wrist"] = moved
+        source.next_frame()
+        relative = Rotation.from_quat(source.wrist_orientation("right"))
+        self.assertAlmostEqual(float(relative.magnitude()), np.pi / 3, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

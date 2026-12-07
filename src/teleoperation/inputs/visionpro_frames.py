@@ -206,6 +206,7 @@ class VisionProFrameSource:
         self._arms = None
         self._paper_head = None
         self._paper_wrists = {}
+        self._wrist_orientation_base = {}
         self._start_time = time.time()
 
     # -- 一帧 ---------------------------------------------------------------
@@ -316,18 +317,20 @@ class VisionProFrameSource:
             _active_up_axis(), robot_type)
 
     def wrist_orientation(self, side):
-        """AVP wrist rotation in the robot wrist-link convention (xyzw)."""
+        """Wrist rotation relative to its calibrated neutral pose (xyzw)."""
         matrix = self._paper_wrists.get(side)
         if matrix is None:
             return None
         rotation = paper_wrist_rotation(matrix, _active_up_axis(), side)
         if rotation is None:
             return None
+        base = self._wrist_orientation_base.setdefault(side, rotation.copy())
+        relative = base.T @ rotation
         from teleoperation.retargeting.arm.wrist_targets import (
             rotation_matrix_to_quaternion,
         )
 
-        return rotation_matrix_to_quaternion(rotation)
+        return rotation_matrix_to_quaternion(relative)
 
     # -- 内部 ---------------------------------------------------------------
     def _elbow_position(self, observation, side):

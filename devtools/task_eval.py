@@ -5030,6 +5030,7 @@ class CameraPolicy:
                         and hasattr(self.source, "wrist_orientation") else None)
         if self.wrist_pose and direct_wrist is not None:
             orientation = direct_wrist
+            orientation_frame = "neutral"
         elif self.wrist_pose and hand_frame is not None:
             orientation = self.adapter.hand_target_orientation(
                 self.side, hand_frame, source="base")
