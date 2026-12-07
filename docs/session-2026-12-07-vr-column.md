@@ -40,6 +40,20 @@ $py="E:\cache\envs\teleop-pin\python.exe"
 
 修改前 checkpoint：`checkpoint-20261207-1538-vr-axis-up`。
 
+### 录制回放冒烟
+
+```powershell
+& $py vr\run_vr_quickcheck.py --vr-h5 outputs\tmp_probe\fake_vr.h5 --task pickcube --robot g1 --seconds 5 --no-window
+```
+
+结果：退出码 `0`，数据链路完成 `61` 帧、`tracking=True`、
+`joint_travel=2.104 rad`，报告为
+`outputs/vr_quickcheck/vr_check_pickcube_20261207_154020.json`。
+
+这份文件是 `synthetic=True` 的固定夹具，腕点没有现场三段动作，且缺少
+真实肩部几何，所以 `wrist res=190.96 mm / IK residual=156.45 mm` 不能用于
+判断本次修复优劣，只能证明换轴后 VR 回放入口仍能走通。
+
 ### 现场数据入口
 
 两次尝试以下命令均因 AVP 20 秒无数据而超时，退出码 `1`：
