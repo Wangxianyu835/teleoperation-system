@@ -61,6 +61,29 @@ def _bridge_inputs(driver):
     return links, anchors
 
 
+def _solve_and_apply(driver, side, positions, elbows, hand_frame, bend_deg):
+    """Match the production order: H1/GR1 position-first, G1 combined."""
+    reports = {}
+    for robot, adapter in driver.ik.items():
+        hand_orientation = adapter.hand_target_orientation(
+            side, hand_frame, source="base") if hand_frame is not None else None
+        if robot == "g1":
+            values = adapter.solve(
+                side, positions[robot], source="base", elbow=elbows.get(robot),
+                orientation=hand_orientation, orientation_frame="absolute",
+                posture=adapter.posture_from_bend(side, bend_deg))
+        else:
+            values = adapter.solve(
+                side, positions[robot], source="base", elbow=elbows.get(robot),
+                posture=adapter.posture_from_bend(side, bend_deg))
+            if hand_orientation is not None:
+                values = adapter.refine_orientation(
+                    side, positions[robot], hand_orientation, source="base",
+                    orientation_frame="absolute", arm_values=values)
+        reports[robot] = {"joints": values}
+    driver.apply_solutions(side, reports)
+
+
 def _set_line(store, key, start, end, color, width=3):
     p = store["p"]
     kwargs = dict(lineColorRGB=color, lineWidth=width, lifeTime=0,
@@ -214,10 +237,9 @@ def main(argv=None) -> int:
                     robot: targets[robot][side].elbow for robot in ROBOTS
                     if targets[robot][side].elbow is not None}
                 if len(positions) == len(ROBOTS):
-                    driver.apply_each(
-                        side, positions, source="base", elbows=elbows,
-                        elbow_bend_deg=bend[side],
-                        hand_frame=hand_frames[side])
+                    _solve_and_apply(
+                        driver, side, positions, elbows, hand_frames[side],
+                        bend[side])
                 _draw_arm_debug(scene, driver, bridge, targets, side, stats)
             scene.step()
             processed += 1
@@ -246,6 +268,7 @@ def main(argv=None) -> int:
         "robots": list(ROBOTS),
         "sides": list(sides),
         "frames": processed,
+        "posture": driver.posture_summary() if processed else {},
         "metrics": {
             f"{robot}/{side}": {
                 "upper_direction_deg": _stats(values["upper"]),
