@@ -1,10 +1,15 @@
 """VR 列批跑脚本的纯逻辑测试（不起仿真、不连头显）。"""
 
+import importlib.util
+import json
+import os
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+TASK_ENTRIES = ROOT / "devtools" / "task_entries"
+MANIFEST_PATH = ROOT / "devtools" / "camera30_manifest.json"
 sys.path.insert(0, str(ROOT / "vr"))
 sys.path.insert(0, str(ROOT / "devtools"))
 
@@ -107,6 +112,72 @@ class VRArmQuickcheckTests(unittest.TestCase):
         target = run_vr_arm_quickcheck.aligned_paper_target(
             [0.30, 1.00, 0.50], [0.20, 0.90, 0.40], [0.16, -0.10, 0.82])
         np.testing.assert_allclose(target, [0.26, 0.0, 0.92])
+
+
+class VREntryTests(unittest.TestCase):
+    """The 3x30 VR entries must mirror the MediaPipe task manifest."""
+
+    @staticmethod
+    def _entry_common():
+        path = TASK_ENTRIES / "_entry_common.py"
+        spec = importlib.util.spec_from_file_location(
+            "_vr_entry_common_test", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_three_robot_sets_cover_every_manifest_task(self):
+        entries = json.loads(
+            MANIFEST_PATH.read_text(encoding="utf-8"))["tasks"]
+        for prefix, runner in (("vr_task_", "run_vr"),
+                               ("vr_h1_2_task_", "run_vr_h1_2"),
+                               ("vr_gr1_t2_task_", "run_vr_gr1_t2")):
+            wrappers = sorted(TASK_ENTRIES.glob(prefix + "*.py"))
+            self.assertEqual(30, len(wrappers), prefix)
+            for entry in entries:
+                path = TASK_ENTRIES / (
+                    prefix + f"{entry['id']:02d}_{entry['task']}.py")
+                self.assertTrue(path.is_file(), path.name)
+                self.assertEqual(
+                    f"from _entry_common import {runner}\n\n"
+                    f"{runner}({entry['id']})\n",
+                    path.read_text(encoding="utf-8"))
+
+    def test_command_line_entry_selects_visionpro_and_g1(self):
+        module = self._entry_common()
+        module._vr_config = lambda: {}
+        calls = []
+        module.main = lambda argv: calls.append(argv) or 0
+        with self.assertRaises(SystemExit) as stopped:
+            module.run_vr(9)
+        self.assertEqual(0, stopped.exception.code)
+        argv = calls[0]
+        self.assertEqual("vr", argv[argv.index("--source") + 1])
+        self.assertEqual("g1", argv[argv.index("--robot") + 1])
+        self.assertIn("--vr-ip", argv)
+
+    def test_vr_h5_overrides_the_live_ip(self):
+        module = self._entry_common()
+        calls = []
+        module.main = lambda argv: calls.append(argv) or 0
+        previous = os.environ.get("VR_H5")
+        os.environ["VR_H5"] = "fake.h5"
+        try:
+            with self.assertRaises(SystemExit):
+                module.run_vr(1)
+        finally:
+            if previous is None:
+                os.environ.pop("VR_H5", None)
+            else:
+                os.environ["VR_H5"] = previous
+        argv = calls[0]
+        self.assertIn("--vr-h5", argv)
+        self.assertNotIn("--vr-ip", argv)
+
+    def test_central_vr_entry_files_exist(self):
+        self.assertTrue((ROOT / "devtools" / "run_vr_task.ps1").is_file())
+        self.assertTrue((ROOT / "devtools" / "vr30_config.json").is_file())
+        self.assertTrue((TASK_ENTRIES / "README-vr-30-tasks.md").is_file())
 
 
 if __name__ == "__main__":

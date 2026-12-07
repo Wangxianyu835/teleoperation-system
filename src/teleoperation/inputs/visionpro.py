@@ -108,18 +108,35 @@ class VisionProReplayInput:
         hands = {"left": None, "right": None}
         wrists = {}
         timestamp = float(self._file["timestamps"][index])
+        metadata = {"side": self.side, "frame_id": index}
+        head = self._file.get("head_transform")
+        if head is not None and index < head.shape[0]:
+            metadata["head_transform"] = np.asarray(head[index], dtype=np.float64)
         for side in self.sides:
             valid = self._file.get(side + "_valid")
             if valid is None or bool(valid[index]):
                 hands[side] = self._file[side + "_hand_transforms"][index]
             wrist = self._file.get(side + "_wrist_transform")
+            wrist_matrix = None if wrist is None else np.asarray(
+                wrist[index], dtype=np.float64)
             # Legacy captures only have the hand mask, including frozen-tail
             # rejection. Use it conservatively until a separate wrist mask exists.
             wrist_valid = self._file.get(side + "_wrist_valid", valid)
-            wrists[side] = vr_wrist(None if wrist is None else wrist[index], timestamp,
-                                    tracked=True if wrist_valid is None else bool(wrist_valid[index]))
+            wrists[side] = vr_wrist(
+                None if wrist is None else wrist[index], timestamp,
+                tracked=True if wrist_valid is None else bool(wrist_valid[index]))
+            # The recorded forearm transforms are wrist-local; compose them with
+            # the wrist so ``_elbow_position`` receives a world elbow (the live
+            # path gets the world skeleton directly).
+            forearm = self._file.get(side + "_forearm_transforms")
+            if (forearm is not None and wrist_matrix is not None
+                    and index < forearm.shape[0]):
+                local = np.asarray(forearm[index], dtype=np.float64)
+                if local.ndim == 3 and local.shape[-2:] == (4, 4):
+                    metadata[side + "_forearm_transforms"] = np.einsum(
+                        "ij,njk->nik", wrist_matrix, local)
         return RawHandFrame(hands, timestamp, "visionpro",
-                            {"side": self.side, "frame_id": index},
+                            metadata,
                             {side: "transforms25" for side in self.sides}, wrists=wrists)
 
     def close(self):

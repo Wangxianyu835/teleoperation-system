@@ -7313,8 +7313,14 @@ def build_actions(policy: str, env, path: str = None, steps: int = None,
         live = (DualCameraPolicy(env, **options)
                 if options.get("side") == "both"
                 else CameraPolicy(env, **options))
+        # ``evaluate_task`` builds the Vision Pro source before calling this
+        # function and may have popped ``vr_ip``/``vr_h5`` already; trust the
+        # source object's own flag so the report is not mislabelled as MediaPipe.
+        from_visionpro = bool(
+            vr_ip or vr_h5
+            or getattr(options.get("source"), "is_visionpro", False))
         return live, dict({"policy": "camera",
-                           "source": ("visionpro" if (vr_ip or vr_h5)
+                           "source": ("visionpro" if from_visionpro
                                       else "mediapipe_pose")},
                           **live.meta())
     if policy == "scripted":

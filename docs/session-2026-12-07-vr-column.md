@@ -973,3 +973,78 @@ pytest tests -q
 - 回退点：改动前 `checkpoint-20261208-0012-before-vr-live-head-frame`、
   `checkpoint-20261208-0026-before-vr-absolute-palm`；现场确认后的 good tag
   `checkpoint-20261208-0030-vr-arm-and-palm-aligned-good`。
+
+## 2026-12-08 00:30-00:55：VR 3×30 免参数任务入口
+
+### 目标
+
+把 `devtools/task_entries` 的 MediaPipe 3×30 直接运行入口镜像到 VR：任务清单、
+侧别、抓取策略、判据、抓取逻辑、报告/图库目录全部沿用相机列，只把数据源换成
+`--source vr`，**参数与 MediaPipe 列逐项相同**。
+
+### 新增/改动
+
+| 文件 | 内容 |
+|---|---|
+| `devtools/task_entries/vr_task_NN_*.py` × 30 | 默认 G1，免参数直接运行 |
+| `devtools/task_entries/vr_h1_2_task_NN_*.py` × 30 | H1-2 |
+| `devtools/task_entries/vr_gr1_t2_task_NN_*.py` × 30 | GR1-T2 |
+| `devtools/task_entries/run_vr_NN_*.cmd` × 30 | Windows 双击（默认 G1） |
+| `devtools/run_vr_task.ps1` | 中央入口：`-TaskNumber`、`-Robot`、`-VrIp`、`-VrH5`、`-Force` |
+| `devtools/vr30_config.json` | 一处改 IP / 默认机器人 |
+| `devtools/task_entries/README-vr-30-tasks.md` | 现场使用说明 |
+| `devtools/task_entries/_entry_common.py` | `run_vr` / `run_vr_h1_2` / `run_vr_gr1_t2` |
+| `src/teleoperation/inputs/visionpro.py` | 回放补 `head_transform` 与世界系肘点 |
+| `devtools/task_eval.py` | VR 报告 `source` 不再误写成 `mediapipe_pose` |
+| `tests/test_vr_runner.py` | 新增 4 条入口回归 |
+
+入口默认机器人是 **G1**（VR 现场验证机型）；`vr_h1_2_*` / `vr_gr1_t2_*` 覆盖另外两台。
+IP 读取顺序：`VR_H5`（回放）→ `VR_IP` → `vr30_config.json` → `172.20.10.10`。
+
+### 验证
+
+```text
+# 1) 直接运行入口（回放，无头显）
+$env:VR_H5="...\outputs\tmp_probe\fake_vr.h5"
+& $py devtools\task_entries\vr_task_01_pushcube.py
+-> === TASK 01 COMPLETE: failed ===   exit 0
+-> vision_01_pushcube.json / telemetry_01_pushcube_right.jsonl / _state/.done
+-> trial.source = "visionpro"（修复前误写 mediapipe_pose）
+
+# 2) 中央 PowerShell 入口
+powershell -File devtools\run_vr_task.ps1 -TaskNumber 2 -VrH5 ...\fake_vr.h5 -Force
+-> === TASK 02 COMPLETE: failed ===   exit 0
+
+# 3) 批量入口
+& $py vr\run_vr_all.py --vr-h5 ...\fake_vr.h5 --robots g1 --tasks 3 --force --headless
+-> === TASK 03 COMPLETE: failed === + 汇总表，exit 0
+
+# 4) 任务/抓取链路（G1，无头显，脚本策略）
+& $py devtools\task_eval.py --task pushcube --robot g1 --policy scripted --trials 1
+-> [OK] pushcube/g1 trial 0: success at 5.09 s
+```
+
+`g1 + pickcube + scripted` 失败在 `grasp MISSED cube: hand gap 0.112 m > tol 0.100 m`：
+脚本航点是按 H1-2 臂长调的，G1 手臂更短；这不是 VR 代码问题，现场由操作者用手
+对准后判据仍以任务本体为准。
+
+### 测试
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+36 passed   （原 32 + 新增 4 条 VR 入口回归）
+py_compile devtools/task_eval.py src/teleoperation/inputs/visionpro.py \
+           devtools/task_entries/_entry_common.py tests/test_vr_runner.py    exit 0
+git diff --check                                                             exit 0
+devtools/check_gbk_safe.py --strict                                          [OK]
+```
+
+### 如实声明
+
+- 回放用的是 `synthetic=True` 的 `fake_vr.h5`，只能证明「入口 → VR 数据源 →
+  重定向/IK → 判据 → 报告/遥测/图库」链路通，**不能证明 VR 能抓住物体**；
+  VR 抓取成功率必须等明天头显实测。
+- 回放 trial 的 `success=false` 是合成手没有真实闭合/接触，不是链路失败。
+- 现场正式命令仍以 `docs` 里的 G1 右臂入口为准；30 任务批量先用
+  `vr\run_vr_all.py --robots g1 --tasks 1-3` 试水，再全量。
+
