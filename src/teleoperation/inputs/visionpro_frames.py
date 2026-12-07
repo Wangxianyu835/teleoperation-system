@@ -34,9 +34,19 @@ AVP_TO_MEDIAPIPE = np.array([[-1.0, 0.0, 0.0],
                              [0.0, 0.0, 1.0],
                              [0.0, -1.0, 0.0]])
 #: 现场翻转用：``VR_AXIS_MODE=identity`` 关掉变换，``=flip`` 把前后/上下同时反向。
+#: Y 向上（OpenXR 默认：x 右 / y 上 / z 后）→ MediaPipe pose 系。
+#: 与 Z-up 的差别只在「不再交换 Y/Z」：前 = -Z 已对上，上 = +Y 已对上，X 仍取反。
+YUP_TO_MEDIAPIPE = np.array([[-1.0, 0.0, 0.0],
+                             [0.0, 1.0, 0.0],
+                             [0.0, 0.0, 1.0]])
+
+#: 第一帧自动识别出的「上」轴（``y`` / ``z``），由 VisionProFrameSource 写入。
+_ACTIVE_AXIS: dict = {}
+
 AXIS_MODES = {
     # 默认：X 取反（佩戴者右手 = 画面左侧）+ 前→-Z + 上→+Y
     "avp": AVP_TO_MEDIAPIPE,
+    "yup": YUP_TO_MEDIAPIPE,
     # 不取反 X（左撇子/站到机器人背后时用）
     "mirror": np.array([[1.0, 0.0, 0.0],
                         [0.0, 0.0, 1.0],
@@ -212,6 +222,18 @@ class VisionProFrameSource:
             },
         }
         head_matrix = _head_frame(observation)
+        if "up" not in _ACTIVE_AXIS:
+            head_value = self._head_position(observation)
+            first_wrist = next(
+                (_wrist_position(wrists.get(side)) for side in SIDES
+                 if wrists.get(side) is not None), None)
+            axis = detect_up_axis(head_value, first_wrist)
+            if axis is not None:
+                _ACTIVE_AXIS["up"] = axis
+                print("[vr] AVP 坐标：%s 向上（%s）"
+                      % (axis.upper(),
+                         "OpenXR 口径" if axis == "y" else "Z-up 口径"),
+                      flush=True)
         for side in SIDES:
             # 手部点：默认保留真实朝向（腕部旋转需要它）。
             canonical = _hand_points(observation, side)
@@ -343,11 +365,32 @@ def _arm_source() -> str:
     return str(os.environ.get("VR_ARM_SOURCE", "head")).strip().lower()
 
 
+def detect_up_axis(head, wrist):
+    """腕在头下方 0.15-0.95 m：哪一轴符合，哪一轴就是「上」。
+
+    2026-12-07 实测两次会话拿到两种约定（上午 Z 向上，换热点后 Y 向上 = OpenXR 口径），
+    硬编码必然一半时间是错的，所以在第一帧上量一次。
+    """
+    if head is None or wrist is None:
+        return None
+    delta = np.asarray(head, dtype=np.float64) - np.asarray(wrist, dtype=np.float64)
+    if not np.isfinite(delta).all():
+        return None
+    for index, name in enumerate(("x", "y", "z")):
+        if 0.15 <= float(delta[index]) <= 0.95:
+            return name
+    return None
+
+
 def _axis_matrix() -> np.ndarray:
     import os
 
-    mode = str(os.environ.get("VR_AXIS_MODE", "avp")).strip().lower()
-    return AXIS_MODES.get(mode, AVP_TO_MEDIAPIPE)
+    mode = os.environ.get("VR_AXIS_MODE")
+    if mode:
+        return AXIS_MODES.get(str(mode).strip().lower(), AVP_TO_MEDIAPIPE)
+    if _ACTIVE_AXIS.get("up") == "y":
+        return YUP_TO_MEDIAPIPE
+    return AVP_TO_MEDIAPIPE
 
 
 def _to_mediapipe(point):

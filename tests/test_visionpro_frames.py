@@ -99,3 +99,28 @@ class VisionProFrameSourceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class UpAxisDetectionTests(unittest.TestCase):
+    """2026-12-07 两次会话拿到两种约定，必须在第一帧上量出来。"""
+
+    def test_z_up_stream(self):
+        from teleoperation.inputs.visionpro_frames import detect_up_axis
+
+        # 上午那组：腕 [0.063, 0.323, 0.873]，头在 z=1.6
+        self.assertEqual("z", detect_up_axis([0.0, 0.0, 1.6],
+                                             [0.063, 0.323, 0.873]))
+
+    def test_openxr_y_up_stream(self):
+        from teleoperation.inputs.visionpro_frames import detect_up_axis
+
+        # 换热点后那组：腕 [-0.121, 1.137, -0.356]，头在 y=1.55
+        self.assertEqual("y", detect_up_axis([0.0, 1.55, 0.0],
+                                             [-0.121, 1.137, -0.356]))
+
+    def test_missing_or_absurd_input_returns_none(self):
+        from teleoperation.inputs.visionpro_frames import detect_up_axis
+
+        self.assertIsNone(detect_up_axis(None, [0, 0, 0]))
+        self.assertIsNone(detect_up_axis([0, 0, 0], None))
+        # 腕比头还高：哪一轴都不在窗口里
+        self.assertIsNone(detect_up_axis([0, 0, 1.6], [0, 0, 2.6]))
