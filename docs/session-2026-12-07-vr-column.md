@@ -382,6 +382,33 @@ target = robot_neutral_wrist + (paper_wrist_now - paper_wrist_neutral)
 论文式绝对腕位置的剩余问题必须先把 televuer/Unitree waist 坐标与
 本项目 PyBullet 基座坐标严格对齐，不能直接使用固定 `0.45 m` 偏移冒充完成。
 
+## 16:34：撤销下游改动，恢复“只替换输入源”的架构
+
+上一轮已经偏离边界：VR 与 MediaPipe 只应替换帧源，桥接、肘目标、姿态、
+IK 和限速必须完全相同。为此：
+
+- `devtools/task_eval.py` 已完整恢复到 `a599c5f`；
+- 固定肩移、VR wrist-only IK 等下游实验全部撤销；
+- 相机与 VR 现在走同一个 `CameraPolicy`；
+- VR 仍只通过 `VisionProFrameSource.next_frame()/arms()` 提供输入。
+
+保留的 VR 侧内容：
+
+- 坐标约定与手性测试；
+- 三机器人空场景诊断工具；
+- `--target-mode paper` 独立 A/B；
+- 实时/回放帧源适配及测试。
+
+这一步后的测试：
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+27 passed
+```
+
+正式 G1 回归窗口因 Tracking Streamer 再次停流，20 秒无数据，未形成新的
+trial 报告。当前结论只以代码边界和单元测试为准，等待下一次现场直臂上举验证。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`
