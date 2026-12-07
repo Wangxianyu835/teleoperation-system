@@ -5,7 +5,8 @@ import unittest
 import numpy as np
 
 from teleoperation.inputs.visionpro_frames import (
-    FOREARM_M, UPPER_ARM_M, VisionProFrameSource, _synthetic_arm)
+    FOREARM_M, UPPER_ARM_M, VisionProFrameSource, _synthetic_arm,
+    is_local_ipv4)
 
 
 class FakeLatest(dict):
@@ -31,6 +32,24 @@ class FakeStreamer:
 
     def get_latest(self):
         return self.payload
+
+
+class AddressValidationTests(unittest.TestCase):
+    """填错 IP 格式必须在连网之前就报错（否则会被当成房间码走跨网）。"""
+
+    def test_ipv4_is_accepted(self):
+        self.assertTrue(is_local_ipv4("172.20.10.10"))
+        self.assertTrue(is_local_ipv4("192.168.1.100"))
+
+    def test_placeholders_and_room_codes_are_rejected(self):
+        self.assertFalse(is_local_ipv4("192.168.x.x"))
+        self.assertFalse(is_local_ipv4("ABC-1234"))
+        self.assertFalse(is_local_ipv4(""))
+        self.assertFalse(is_local_ipv4("1.2.3.256"))
+
+    def test_source_refuses_a_non_ip_address(self):
+        with self.assertRaises(ValueError):
+            VisionProFrameSource(ip="192.168.x.x", side="right")
 
 
 class SyntheticArmTests(unittest.TestCase):

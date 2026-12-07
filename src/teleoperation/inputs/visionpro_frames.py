@@ -76,6 +76,22 @@ def _synthetic_arm(shoulder, wrist) -> np.ndarray:
     return np.stack([shoulder, elbow, shoulder + direction * distance])
 
 
+def is_local_ipv4(text: str) -> bool:
+    """``192.168.1.100`` 这类同网段地址。
+
+    为什么必须挡：``avp_stream`` 用「像不像 IP」来选连接模式 —— 不是 IP 就当**房间码**走
+    跨网 WebRTC，于是填错格式（例如把占位符 ``192.168.x.x`` 直接粘进去）会静默去连信令
+    服务器，卡住几十秒还看不出原因（2026-12-07 现场踩过）。
+    """
+    parts = str(text or "").strip().split(".")
+    if len(parts) != 4:
+        return False
+    for part in parts:
+        if not part.isdigit() or not 0 <= int(part) <= 255:
+            return False
+    return True
+
+
 def _build_streamer(ip: str, timeout_s: float):
     """带超时地建 ``VisionProStreamer``：AVP 连不上时 gRPC 会一直重试，必须自己掐断。"""
     import threading
@@ -124,6 +140,11 @@ class VisionProFrameSource:
             if streamer is None:
                 import os
 
+                if ip is not None and not is_local_ipv4(ip):
+                    raise ValueError(
+                        f"「{ip}」不是合法的同网段 IP（形如 172.20.10.10）。"
+                        "avp_stream 会把不是 IP 的字符串当成房间码走跨网 WebRTC，"
+                        "于是去连信令服务器并卡住。请填 Tracking Streamer 上显示的地址。")
                 timeout_s = float(os.environ.get("VR_CONNECT_TIMEOUT_S", "20"))
                 streamer = _build_streamer(ip, timeout_s)
             self._streamer = streamer
