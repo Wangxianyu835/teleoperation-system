@@ -1,6 +1,5 @@
 """Unified robot control and replay application boundary."""
 from pathlib import Path
-import sys
 from time import monotonic_ns
 import numpy as np
 from teleoperation.robots.control_spec import resolve_robot_targets
@@ -45,11 +44,6 @@ def preflight(args):
     ta_record = getattr(args, 'ta_record', None)
     ta_paths = _ta_paths(args)
     ta_enabled = bool(ta_can or ta_replay)
-    if getattr(args, 'task', None) and (
-            len(targets) != 1 or args.source != 'ffg' or args.parts != 'both'
-            or args.side == 'left' or not ta_enabled):
-        raise ValueError('--task requires one native robot, --source ffg, --parts both, '
-                         '--side both or right, and an LTA input')
     if getattr(args, 'ta_calibration_action', None) and not (ta_can and ta_record and not ta_paths):
         raise ValueError('--ta-calibration-action requires guided --ta-can recording without --ta-map')
     if args.source == 'ffg':
@@ -189,11 +183,6 @@ def run(args):
                      calibration=calibration if n=='tron2a_l21' else None,geometry=args.geometry,
                      solve_arms=not use_ta,execution_config=ta_execution.get(n))
                   for i,(n,s) in enumerate(specs.items())}
-        task = None
-        if getattr(args, 'task', None) == 'pushcube':
-            from teleoperation.simulation.tasks.live_pushcube import LivePushCube
-            task = LivePushCube(backends[targets[0]])
-            print('[pushcube] 用右手将橙色方块向前推到蓝色圆点上。', file=sys.stderr, flush=True)
         camera_arms = None
         if args.source == 'camera' and args.parts != 'hands':
             from .mediapipe_robot_arms import CameraArmControllers
@@ -281,17 +270,13 @@ def run(args):
                                       ta_origin_ns=ta_origin_ns)
                 batch=session.next_batch(raw,count,seconds,new_observation=raw is not None,**ta_options)
                 dt=1/30 if previous is None else (stamp-previous if replaying else seconds-last_seconds)
-                steps = max(1,min(24,round(min(dt,.1)*240)))
-                try:receipt=session.submit(batch,steps=steps)
+                try:receipt=session.submit(batch,steps=max(1,min(24,round(min(dt,.1)*240))))
                 except BaseException:
                     if writer is not None and session.output.last_receipt is not None and session.output.last_receipt.frame_id==count:
                         writer.append(batch,session.output.last_receipt)
                     raise
                 if writer is not None:writer.append(batch,receipt)
                 previous=stamp; last_seconds=seconds; count+=1
-                if task is not None and task.observe(steps * group.time_step):
-                    print('[pushcube] 任务成功。关闭窗口或按 Ctrl+C 保存本轮结果。',
-                          file=sys.stderr, flush=True)
                 if args.fps and not (replaying and args.headless):time.sleep(max(0.,1/args.fps-(time.perf_counter()-tick)))
         except KeyboardInterrupt:
             if writer is not None:writer.abort('keyboard interrupt')
@@ -303,8 +288,6 @@ def run(args):
                 'grasp_intent':session.grasp_intent_summary()}
         if camera_arms is not None:
             report['arms'] = camera_arms.summary()
-        if task is not None:
-            report['task'] = task.summary()
         if ffg_hand is not None:
             report['ffg'] = ffg_hand.summary()
         if ta_source is not None:
@@ -322,8 +305,6 @@ def run(args):
             if session.ta_arms is not None:
                 report['arms'] = session.ta_arms.summary()
         if writer is not None:
-            if task is not None:
-                writer.set_metadata('task', report['task'])
             writer.set_metadata('grasp_intent', report['grasp_intent'])
             writer.set_metadata('arm_mode', report['arm_mode'])
             writer.set_metadata('hands', report['hands'])

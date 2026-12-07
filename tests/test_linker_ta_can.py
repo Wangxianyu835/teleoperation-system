@@ -27,73 +27,18 @@ def block(values):
     return b"".join(value.to_bytes(2, "big", signed=True) for value in values)
 
 
-def make_poll(stamp, *, left=None, right=None, right_pitch=0):
+def make_poll(stamp, *, left=None, right=None):
     frames = []
     for first, angle in ((0x65, left), (0x67, right)):
         if angle is not None:
-            pitch = right_pitch if first == 0x67 else 0
             frames.extend([
                 [first + 1, stamp + 1, block([0, 0, 0]).hex() + "00"],
-                [first, stamp + 2, block([pitch, 0, 0, angle]).hex()],
+                [first, stamp + 2, block([0, 0, 0, angle]).hex()],
             ])
     return json.dumps(dict(request_ns=stamp, finished_ns=stamp + 3, frames=frames))
 
 
 class LinkerTACANTests(unittest.TestCase):
-    @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
-    def test_live_pushcube_uses_lta_motion_and_reports_the_physics_result(self):
-        class OpenGloves:
-            def start(self):
-                self.seq = 0
-
-            def latest(self):
-                self.seq += 1
-                return {side: sample(side, time.monotonic_ns(), self.seq, 0.)
-                        for side in ("left", "right")}
-
-            def close(self):
-                pass
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            profile = json.loads((ROOT / "configs/lta/h1_2-dual-elbow-hanging.json").read_text())
-            for side in ("left", "right"):
-                for row in profile[side]:
-                    if row.get("enabled", True):
-                        row["source_zero_rad"] = 0.
-            profile["right"].append({
-                "source": "joint51", "target": "right_shoulder_pitch_joint",
-                "source_zero_rad": 0., "gain": -1.,
-            })
-            mapping = root / "map.json"
-            mapping.write_text(json.dumps(profile), encoding="utf-8")
-            lta = root / "ta.jsonl"
-            lta.write_text("\n".join(
-                make_poll(frame * 33_333_333, left=0, right=0,
-                          right_pitch=round(372 * min(1, max(0, frame - 8) / 48)))
-                for frame in range(96)
-            ), encoding="utf-8")
-            report_path = root / "report.json"
-            args = ["robot", "control", "--robot", "h1_2", "--task", "pushcube", "--source", "ffg",
-                    "--headless", "--frames", "95", "--fps", "0", "--ta-replay", str(lta),
-                    "--ta-map", "h1_2", str(mapping), "--report", str(report_path)]
-            for side, port in (("left", "COM10"), ("right", "COM11")):
-                local = root / f"{side}.json"
-                local.write_text(json.dumps(calibration(side)), encoding="utf-8")
-                args.extend([f"--{side}-port", port, f"--{side}-calibration", str(local)])
-            stamps = iter(range(0, 96 * 33_333_333, 33_333_333))
-            with (patch("teleoperation.inputs.ffg.LiveFFG", return_value=OpenGloves()),
-                  patch("teleoperation.applications.robot_control.monotonic_ns",
-                        side_effect=lambda: next(stamps)),
-                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
-                self.assertEqual(main(args), 0)
-            report = json.loads(report_path.read_text(encoding="utf-8"))
-            self.assertEqual(report["physics_frames"], 95)
-            self.assertEqual(report["task"]["name"], "pushcube")
-            self.assertTrue(report["task"]["success"])
-            self.assertGreater(report["task"]["completion_s"], 0.35)
-            self.assertLessEqual(report["task"]["final_distance_xy_m"], 0.045)
-
     @unittest.skipUnless(importlib.util.find_spec("pybullet"), "PyBullet is required")
     def test_guided_recording_waits_for_selected_side_and_prompts_for_selected_action(self):
         class CAN:
