@@ -20,6 +20,8 @@ def configure(parser, *, replay=False):
     parser.add_argument('--parts', choices=('both','arms','hands'), default='both')
     parser.add_argument('--side', choices=('both','left','right'), default='both')
     parser.add_argument('--source', choices=('camera','visionpro','ffg'), default='camera')
+    parser.add_argument('--task', choices=('pushcube',),
+                        help='Run a live PyBullet task with a single native robot, LTA and FFG')
     parser.add_argument('--backend', choices=('nn','dex'), default='dex')
     parser.add_argument('--preview', action='store_true')
     parser.add_argument('--grasp-intent', choices=('off','pinch-fist'), default='off')
