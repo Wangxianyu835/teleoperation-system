@@ -1,12 +1,30 @@
-"""VR 列（Apple Vision Pro）的跑法 —— 明天早上照这个顺序点。
+# VR 列（Apple Vision Pro）的跑法
 
-三个脚本
---------
+## 队友从这里开始（三步）
+
+```powershell
+cd <你的仓库目录>
+git fetch origin feat/vision-30task-g1-20261206
+git checkout feat/vision-30task-g1-20261206
+.\vr\start.ps1 -Ip <Tracking Streamer 显示的地址>
+```
+
+`start.ps1` 自己拼 `PYTHONPATH`、校验参数、调用下面的脚本 —— 不用记环境变量。
+没有头显时用录制回放验证代码链路：`.\vr\start.ps1 -H5 outputs\tmp_probe\fake_vr.h5 -NoWindow`。
+
+| 命令 | 用途 |
+|---|---|
+| `.\vr\start.ps1 -Ip <IP>` | 看效果：开窗口 + 一屏读数（默认 g1 / pickcube / 15 s） |
+| `.\vr\start.ps1 -Ip <IP> -Action task -TaskNumber 1` | 跑一个任务，产出报告 + 遥测 + 图库 |
+| `.\vr\start.ps1 -Ip <IP> -Action all -Robots g1 h1_2 gr1_t2 -Headless` | 3 台 × 30 个任务批量（断点续跑） |
+
+## 三个底层脚本
+
 | 脚本 | 用途 |
 |---|---|
-| `vr\\run_vr_quickcheck.py` | **先看效果**：AVP 驱动一个任务，开窗口 + 一屏读数（帧率/手有效率/腕残差/关节行程/抓取次数） |
-| `vr\\run_vr_task.py` | 跑**一个**编号任务的 VR 版本，产出报告 + 遥测 + 图库，和相机列完全分开 |
-| `vr\\run_vr_all.py` | **3 台机器人 × 30 个任务**批量跑，断点续跑，跑完出汇总表 |
+| `vr\run_vr_quickcheck.py` | **先看效果**：AVP 驱动一个任务，开窗口 + 一屏读数（帧率/手有效率/腕残差/关节行程/抓取次数） |
+| `vr\run_vr_task.py` | 跑**一个**编号任务的 VR 版本，产出报告 + 遥测 + 图库，和相机列完全分开 |
+| `vr\run_vr_all.py` | **3 台机器人 × 30 个任务**批量跑，断点续跑，跑完出汇总表 |
 
 和相机列的区别只有一个：数据采集换成 Apple Vision Pro。判据、抓取、报告、图库全部复用。
 
