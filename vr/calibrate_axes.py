@@ -130,6 +130,21 @@ class _Canvas:
             self.p = None
 
 
+def _wait_enter(prompt: str, enabled: bool) -> None:
+    if not enabled:
+        return
+    try:
+        input(prompt)
+    except EOFError:
+        pass
+
+
+def _countdown(seconds: int = 3) -> None:
+    for value in range(seconds, 0, -1):
+        print(f"     {value} ...", flush=True)
+        time.sleep(1.0)
+
+
 def _record(source, seconds: float, label: str) -> np.ndarray:
     """采集一段时间里「腕 - 肩」的平均向量（三个姿势各给一个方向）。"""
     print(f"  {label} ... 保持不动 {seconds:.1f} s", flush=True)
@@ -175,6 +190,8 @@ def main(argv=None) -> int:
     parser.add_argument("--output", type=Path, default=OUT_PATH)
     parser.add_argument("--no-window", action="store_true",
                         help="不开 pybullet 窗口（只看终端）")
+    parser.add_argument("--no-input", action="store_true",
+                        help="不等回车、不倒数（脚本化用）")
     args = parser.parse_args(argv)
 
     import sys
@@ -194,10 +211,24 @@ def main(argv=None) -> int:
     _CANVAS = _Canvas(enabled=not args.no_window)
     print("窗口里：蓝=头、黄=肩、绿=腕；标题会显示当前姿势和剩余秒数。", flush=True)
     print("标定开始：只做三个动作，每个保持 2 秒左右。", flush=True)
+    interactive = not args.no_input
+    poses = [
+        ("① 手臂伸直朝前", "右手向前平伸，手掌朝下"),
+        ("② 抬手到肩高以上（屈肘 90°）", "手保持在肩前，把小臂往上抬成 90 度"),
+        ("③ 手臂向右侧平举", "手臂向右侧打开，掌心朝下"),
+    ]
+    vectors = []
     try:
-        forward = _record(source, args.seconds, "① 手臂伸直朝前")
-        up = _record(source, args.seconds, "② 抬手到肩高以上（屈肘 90°）")
-        right = _record(source, args.seconds, "③ 手臂向右侧平举")
+        for index, (label, hint) in enumerate(poses):
+            print("", flush=True)
+            print(f"姿势 {label}：{hint}", flush=True)
+            _wait_enter("  摆好姿势后按【回车】开始采集（3 秒倒计时）… ",
+                        interactive)
+            _countdown(3)
+            vector = _record(source, args.seconds, label)
+            vectors.append(vector)
+            print(f"  采到方向 = {np.round(vector, 3).tolist()}", flush=True)
+        forward, up, right = vectors
     except RuntimeError as error:
         print(f"[ERROR] {error}", flush=True)
         source.release()
@@ -207,7 +238,7 @@ def main(argv=None) -> int:
         if _CANVAS is not None:
             _CANVAS.close()
 
-    matrix = solve_matrix(forward, up - forward, right - forward)
+    matrix = solve_matrix(forward, up, right)
     arm = float(np.linalg.norm(forward)) * 2.0      # 粗略：伸直手臂长度 ≈ 2×腕到头
     payload = {
         "matrix": [[float(value) for value in row] for row in matrix],
