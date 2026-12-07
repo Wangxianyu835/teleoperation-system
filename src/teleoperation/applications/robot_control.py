@@ -3,6 +3,7 @@ from pathlib import Path
 from time import monotonic_ns
 import numpy as np
 from teleoperation.robots.control_spec import resolve_robot_targets
+from .lta_capture_guide import TACaptureGuide, print_capture
 
 
 def _ffg_side_values(args, suffix):
@@ -16,60 +17,6 @@ def _ta_paths(args):
     if len(paths) != len(pairs):
         raise ValueError('Provide only one LTA mapping per robot')
     return paths
-
-
-class _TACaptureGuide:
-    """Prompt at real-time stage boundaries while the CAN worker records."""
-
-    def __init__(self, side, waiting_since_ns, action):
-        self.sides = ('left', 'right') if side == 'both' else (side,)
-        self.action = action
-        self.side = side
-        if action == 'shoulder-pitch':
-            arm = {'left': '左臂', 'right': '右臂', 'both': '双臂'}[side]
-            title = f'{arm}肩前抬'
-            move_out = f'从肩膀慢慢向前抬起{arm}，约 20–30 度，保持肘弯曲程度和手腕姿势。'
-            move_back = f'慢慢放下{arm}，回到开始时的自然下垂姿势。'
-        else:
-            elbow = {'left': '左肘', 'right': '右肘', 'both': '双肘'}[side]
-            title = elbow
-            move_out = f'慢慢弯曲{elbow}，肩膀和手腕尽量保持不动。'
-            move_back = f'慢慢伸回{elbow}，回到开始时的姿势。'
-        self.stages = (
-            (2, '保持起始姿势，肩、肘、腕都先别动。'),
-            (2, move_out),
-            (2, move_back),
-            (2, move_out),
-            (2, move_back),
-            (1, '保持起始姿势，直到终端提示录制完成。'),
-        )
-        self.waiting_since_ns = waiting_since_ns
-        self.stage_starts_ns = []
-        self.deadline_ns = waiting_since_ns
-        self.complete = False
-        self._print(f'准备录制{title}。请摆好起始姿势，等待 CAN 数据和动作提示。')
-
-    def advance(self, samples, now_ns):
-        if not self.stage_starts_ns and not all(
-                side in samples and not samples[side].fault_mask for side in self.sides):
-            if now_ns - self.waiting_since_ns >= 15_000_000_000:
-                raise RuntimeError('15 秒内未收到所选侧的有效 LTA CAN 数据。请检查供电和 CAN 连接。')
-            return
-        if now_ns < self.deadline_ns:
-            return
-        index = len(self.stage_starts_ns)
-        if index == len(self.stages):
-            self.complete = True
-            return
-        duration, instruction = self.stages[index]
-        self.stage_starts_ns.append(now_ns)
-        self.deadline_ns = now_ns + duration * 1_000_000_000
-        self._print(f'[{index + 1}/{len(self.stages)}] {instruction}（{duration} 秒）')
-
-    @staticmethod
-    def _print(message):
-        import sys
-        print(f'[LTA] {message}', file=sys.stderr, flush=True)
 
 
 def preflight(args):
@@ -282,7 +229,8 @@ def run(args):
                 resources.callback(ta_source.close)
             ta_origin_ns = monotonic_ns()
             if args.ta_record and not ta_mappers:
-                ta_guide = _TACaptureGuide(args.side, ta_origin_ns, args.ta_calibration_action or 'elbow')
+                ta_guide = TACaptureGuide(args.side, ta_origin_ns, args.ta_calibration_action or 'elbow',
+                                           max_age_ms=args.ta_age_ms)
             if args.ta_can:
                 ta_source.start()
         from .camera_preview import open_control_preview
@@ -353,7 +301,7 @@ def run(args):
                     'complete': ta_guide.complete, 'stage_starts_ns': ta_guide.stage_starts_ns,
                 }
                 status = '录制完成' if ta_guide.complete else '已停止录制，动作提示尚未走完'
-                ta_guide._print(f'{status}。文件已保存到 {args.ta_record.resolve()}')
+                print_capture(f'{status}。文件已保存到 {args.ta_record.resolve()}')
             if session.ta_arms is not None:
                 report['arms'] = session.ta_arms.summary()
         if writer is not None:

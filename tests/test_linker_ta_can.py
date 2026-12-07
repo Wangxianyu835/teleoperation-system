@@ -51,8 +51,8 @@ class LinkerTACANTests(unittest.TestCase):
             def latest(self, now_ns):
                 if now_ns < 4_000_000_000:
                     other_side = "right" if self.side == "left" else "left"
-                    return {other_side: SimpleNamespace(fault_mask=0)}
-                return {self.side: SimpleNamespace(fault_mask=None)}
+                    return {other_side: SimpleNamespace(fault_mask=0, host_time_ns=now_ns)}
+                return {self.side: SimpleNamespace(fault_mask=None, host_time_ns=now_ns)}
 
             def close(self):
                 pass
@@ -264,7 +264,7 @@ class LinkerTACANTests(unittest.TestCase):
             ), encoding="utf-8")
             recording = root / "commands.h5"
             args = ["robot", "control", "--source", "ffg", "--robots", *TARGETS, "--parts", "both",
-                    "--headless", "--frames", "20", "--fps", "30", "--ta-replay", str(lta),
+                    "--headless", "--frames", "20", "--fps", "0", "--ta-replay", str(lta),
                     "--record-results", str(recording)]
             for model in TARGETS:
                 profile = json.loads((ROOT / "configs" / "lta" / f"{model}.example.json").read_text())
@@ -280,7 +280,10 @@ class LinkerTACANTests(unittest.TestCase):
                 args.extend([f"--{side}-port", port, f"--{side}-calibration", str(local)])
 
             stdout = io.StringIO()
+            clock = iter(range(0, 21 * 33_000_000, 33_000_000))
             with (patch("teleoperation.inputs.ffg.LiveFFG", return_value=Gloves()),
+                  patch("teleoperation.applications.robot_control.monotonic_ns",
+                        side_effect=lambda: next(clock)),
                   patch.object(RobotOutput, "submit", new=record_actual), redirect_stdout(stdout)):
                 self.assertEqual(main(args), 0)
             report = json.loads(stdout.getvalue())

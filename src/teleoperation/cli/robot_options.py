@@ -3,6 +3,7 @@ from pathlib import Path
 from teleoperation.contracts.constants import ROBOT_TARGETS
 from teleoperation.paths import DEFAULT_POSE_ASSET
 from .hand_command_options import add_hand_command_arguments
+from teleoperation.applications.lta_capture_guide import MOTION_BY_ACTION
 
 
 def configure(parser, *, replay=False):
@@ -39,7 +40,7 @@ def configure(parser, *, replay=False):
                         help='Calibrated LTA axis bindings, one file per selected robot')
     parser.add_argument('--ta-record', type=Path,
                         help='Record raw LTA CAN polls to JSONL. Omit axis maps for a guided capture')
-    parser.add_argument('--ta-calibration-action', choices=('elbow', 'shoulder-pitch'),
+    parser.add_argument('--ta-calibration-action', choices=tuple(MOTION_BY_ACTION),
                         help='Movement prompted during a guided LTA capture (default: elbow)')
     parser.add_argument('--ta-age-ms', type=float, default=100.)
     parser.add_argument('--ta-rate-hz', type=float, default=60.)

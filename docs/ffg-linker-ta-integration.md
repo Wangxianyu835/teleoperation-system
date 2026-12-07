@@ -13,6 +13,35 @@ $canChannel = Read-Host '适配器通道'
 
 把后端和通道换成实际适配器所用的配置。设备用经典 CAN 1 Mbps。SocketCAN 的接口速率须由系统配置。每个控制会话只由一个客户端查询位置。 [python-can 适配器列表](https://python-can.readthedocs.io/en/stable/interfaces.html)
 
+### 一次录完左右臂的 14 个动作
+
+```powershell
+python -m teleoperation robot calibrate-ta --ta-can $canInterface $canChannel `
+  --output-dir outputs/lta-calibration-session
+```
+
+按提示摆好姿势后输入 `q` 并回车。每次只录当前动作，包括两次去程和回程。第一次还会多采两秒双臂自然下垂姿势，作为所有轴共同的映射参考。每项录制保存为独立 CAN JSONL。动作幅度、两次动作方向、其他轴的变化和回位偏差都会检查。未通过时，终端会给出原因，再按 `q` 重录同一项。
+
+新会话可加 `--remaining`，复用已验收的左右肘方向，从左肩前抬开始。按 Ctrl+C 退出后，用以下命令继续首个待录动作。
+
+```powershell
+python -m teleoperation robot calibrate-ta --ta-can $canInterface $canChannel `
+  --resume outputs/lta-calibration-session
+```
+
+录制结果和轴向信息在会话目录的 `session.json`。下面以 H1-2 左肩前抬为例，先生成单轴回放配置并运行终端输出的回放命令。比较 LTA 和 PyBullet 的抬臂方向。如果方向相反，用 `-1` 重新生成后再回放。通过后用同样的倍率确认，更新会话目录中的 `h1_2-calibrated.json`。启动实时仿真时把该文件传给对应的 `--ta-map`。GR1-T2 和 G1 用各自的型号和映射检查。
+
+```powershell
+python -m teleoperation robot calibrate-ta --resume outputs/lta-calibration-session `
+  --review h1_2 left shoulder-pitch 1
+python -m teleoperation robot calibrate-ta --resume outputs/lta-calibration-session `
+  --confirm h1_2 left shoulder-pitch 1
+```
+
+在 PowerShell 执行终端输出的回放命令时，`$python` 应指向当前使用的 Python。动作名称依次为 `elbow`、`shoulder-pitch`、`shoulder-roll`、`shoulder-yaw`、`forearm-twist`、`wrist-pitch`、`wrist-deviation`。
+
+### 单项录制
+
 先做一段左肘录制。终端收到左臂数据后会提示保持起始姿势两秒，再提示缓慢弯肘、伸回各两次，最后请你静止一秒并自动结束。全程约十一秒。录制包含原始报文、主机时间和解码后的角度。
 
 ```powershell

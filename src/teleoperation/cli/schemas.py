@@ -582,3 +582,17 @@ def robot_control(parser):
 def robot_replay(parser):
     from .robot_options import configure
     configure(parser,replay=True)
+
+
+def robot_calibrate_ta(parser):
+    location = parser.add_mutually_exclusive_group(required=True)
+    location.add_argument("--output-dir", type=Path, help="Start a new calibration session")
+    location.add_argument("--resume", type=Path, help="Open an existing calibration session")
+    parser.add_argument("--ta-can", nargs=2, metavar=("INTERFACE", "CHANNEL"))
+    parser.add_argument("--remaining", action="store_true", help="Reuse the existing dual-elbow mappings")
+    review = parser.add_mutually_exclusive_group()
+    review.add_argument("--review", nargs=4, metavar=("ROBOT", "SIDE", "ACTION", "GAIN"),
+                        help="Generate an isolated axis mapping for PyBullet replay")
+    review.add_argument("--confirm", nargs=4, metavar=("ROBOT", "SIDE", "ACTION", "GAIN"),
+                        help="Save a mapping after checking its replay")
+    parser.set_defaults(_handler="teleoperation.applications.lta_calibration:run")

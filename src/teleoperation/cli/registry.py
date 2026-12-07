@@ -2,6 +2,7 @@
 
 COMMANDS = (
     ('robot', 'control', 'robot_control', 'teleoperation.applications.robot_control:run'),
+    ('robot', 'calibrate-ta', 'robot_calibrate_ta', 'teleoperation.applications.lta_calibration:run'),
     ('robot', 'replay', 'robot_replay', 'teleoperation.applications.robot_control:replay'),
     ('hand', 'control', 'hand_control', 'teleoperation.applications.hand_control:run'),
     ('hand', 'list-models', 'hand_list_models', 'teleoperation.applications.hand_control:list_models'),
