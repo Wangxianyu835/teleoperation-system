@@ -65,6 +65,8 @@ def _solve_and_apply(driver, side, positions, elbows, hand_frame, bend_deg):
     """Match the production order: H1/GR1 position-first, G1 combined."""
     reports = {}
     for robot, adapter in driver.ik.items():
+        if driver.track_posture:
+            adapter.record_posture(side)
         hand_orientation = adapter.hand_target_orientation(
             side, hand_frame, source="base") if hand_frame is not None else None
         if robot == "g1":
@@ -114,8 +116,6 @@ def _draw_arm_debug(scene, driver, bridge, targets, side, stats):
         target = targets[robot][side]
         if target.position is None or target.elbow is None:
             continue
-        anchor = bridge.robot_anchors[robot][side]["shoulder"]
-        target_shoulder = np.asarray(adapter.to_world(anchor), dtype=np.float64)
         target_elbow = np.asarray(adapter.to_world(target.elbow), dtype=np.float64)
         target_wrist = np.asarray(adapter.to_world(target.position), dtype=np.float64)
         actual = adapter.arm_points(side)
@@ -124,7 +124,7 @@ def _draw_arm_debug(scene, driver, bridge, targets, side, stats):
         actual_wrist = np.asarray(actual["wrist"], dtype=np.float64)
 
         _set_line(store, (robot, side, "target_upper"),
-                  target_shoulder, target_elbow, [0.0, 0.9, 1.0])
+                  actual_shoulder, target_elbow, [0.0, 0.9, 1.0])
         _set_line(store, (robot, side, "target_fore"),
                   target_elbow, target_wrist, [0.0, 0.6, 1.0])
         _set_line(store, (robot, side, "actual_upper"),
@@ -140,7 +140,7 @@ def _draw_arm_debug(scene, driver, bridge, targets, side, stats):
                   actual_elbow + np.array([0.0, 0.0, -0.035]),
                   [1.0, 0.9, 0.0])
 
-        upper_error = direction_error_deg(target_elbow - target_shoulder,
+        upper_error = direction_error_deg(target_elbow - actual_shoulder,
                                           actual_elbow - actual_shoulder)
         fore_error = direction_error_deg(target_wrist - target_elbow,
                                          actual_wrist - actual_elbow)
