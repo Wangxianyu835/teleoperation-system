@@ -67,7 +67,7 @@ def solve_matrix(forward_avp, up_avp, right_avp) -> np.ndarray:
 
 
 def _record(source, seconds: float, label: str) -> np.ndarray:
-    """采集一段时间里「腕 − 肩」的平均向量（三个姿势各给一个方向）。"""
+    """采集一段时间里「腕 - 肩」的平均向量（三个姿势各给一个方向）。"""
     print(f"  {label} ... 保持不动 {seconds:.1f} s", flush=True)
     deadline = time.monotonic() + seconds
     samples = []
