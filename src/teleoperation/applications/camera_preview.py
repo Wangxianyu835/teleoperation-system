@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import sys
+import time
 from pathlib import Path
 import numpy as np
 
@@ -15,6 +16,29 @@ PREVIEW_TIPS = (4, 8, 12, 16, 20)
 PREVIEW_HINT_ROBOTS = (
     "two windows: PyBullet shows the explicitly selected robots with their native "
     "hands, the camera window shows your hand; press q/Esc in the camera window to stop.")
+
+
+def open_control_preview(args, resources, source, *, status=None):
+    """Poll the live capture on the control thread at a UI refresh rate."""
+    if not getattr(args, 'preview', False):
+        return None
+    sink = attach_preview_capture(source)
+    sides=('left','right') if args.side=='both' else (args.side,)
+    preview = CameraPreview(sink, sides, mirror=False, window_name='Teleoperation Camera (Q / Esc to stop)')
+    resources.callback(preview.close)
+    next_refresh = 0.
+
+    def poll():
+        nonlocal next_refresh
+        now = time.monotonic()
+        if now >= next_refresh:
+            next_refresh = now + 1 / 30
+            preview.update(source.last_raw_frame, {}, '' if status is None else status())
+            if preview.note:
+                raise RuntimeError(preview.note)
+        return preview.quit_requested
+
+    return poll
 
 
 
@@ -156,10 +180,15 @@ class CameraPreview:
             if angles.get(side) is not None:
                 self._text(canvas, f"{side} angles: {len(angles[side])} dims", (10, height - 10 - 20 * index),
                            self._colors[side], 0.5)
-        if all((raw_frame or {}).get(side) is None for side in self.sides):
+        if self.sides and all((raw_frame or {}).get(side) is None for side in self.sides):
             self._text(canvas, "no hand detected (keep the hand in frame, well lit)",
                        (10, height - 12), (60, 60, 235), 0.55)
-        self._text(canvas, hud, (10, 22), (235, 235, 235), 0.5)
+        for side, points in (raw_frame or {}).get('arms', {}).items():
+            if points is not None and side in self.sides:
+                pixels = self.pixels(points, width, height)
+                self._draw_skeleton(canvas, pixels, ((0,1),(1,2)), self._colors[side], (), False)
+        if hud:
+            self._text(canvas, hud, (10, 22), (235, 235, 235), 0.5)
         return canvas
 
     def update(self, raw_frame, angles, hud):
@@ -172,6 +201,9 @@ class CameraPreview:
             self.dumped += 1
         if not self.show:
             return
+        if self._placed and not self._visible():
+            self.quit_requested = True
+            return
         try:
             self._cv2.imshow(self.window_name, canvas)
             if not self._placed:
@@ -183,14 +215,14 @@ class CameraPreview:
             self.note = f"window unavailable here ({error}); preview kept off"
             print(f"note: {self.note}", flush=True)
             return
-        if key in (27, ord("q")):
+        if key in (27, ord("q"), ord("Q")) or not self._visible():
             self.quit_requested = True
-            return
+
+    def _visible(self):
         try:
-            if self._cv2.getWindowProperty(self.window_name, self._cv2.WND_PROP_VISIBLE) < 1:
-                self.quit_requested = True
+            return self._cv2.getWindowProperty(self.window_name, self._cv2.WND_PROP_VISIBLE) >= 1
         except self._cv2.error:
-            self.quit_requested = True
+            return False
 
     def _place(self, canvas):
         """把窗口挪到确定可见的位置并置顶，再打印它的实际屏幕矩形。
@@ -238,9 +270,10 @@ class CameraPreview:
 
     def close(self):
         """关窗口；显示失败也不影响主链路与统计。"""
-        if self.show:
+        if self.show or self._placed:
             try:
                 self._cv2.destroyWindow(self.window_name)
             except self._cv2.error:
                 pass
         self.show = False
+        self._placed = False

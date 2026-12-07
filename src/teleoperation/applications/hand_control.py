@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from teleoperation.contracts.coordinates import PALM_LENGTH_PROFILE, UNIFIED_HAND_PROFILE, palm_length_metadata
+from teleoperation.contracts.native_coordinates import PALM_LENGTH_PROFILE, UNIFIED_HAND_PROFILE, palm_length_metadata
 from teleoperation.contracts.hand import HandWindow
 from teleoperation.data.hand_joint_recording import HandJointResultWriter, iter_joint_commands
 from teleoperation.robots.hand_spec import HAND_MODELS, load_hand_spec
@@ -63,7 +63,8 @@ def _scene(specs, headless):
 
 
 def _metadata(args, commands):
-    metadata = {'source':getattr(args,'source','camera'),'backend':args.backend,'input_profile':args.input_profile,'hand_model':args.hand_model,
+    from teleoperation.runtime_metadata import runtime_metadata
+    metadata = {'runtime':runtime_metadata(),'source':getattr(args,'source','camera'),'backend':args.backend,'input_profile':args.input_profile,'hand_model':args.hand_model,
             'checkpoint':None if args.checkpoint is None else str(args.checkpoint),
             'command_policy':commands.summary()}
     if args.input_profile in (PALM_LENGTH_PROFILE,UNIFIED_HAND_PROFILE):
@@ -94,7 +95,7 @@ def _process(window, specs, retargeter, commands):
 
 
 def export(args):
-    from teleoperation.learning.dataset import TwoHandH5Dataset
+    from teleoperation.learning.joint_dataset import TwoHandH5Dataset
     specs, retargeter = _selection(args)
     profile = args.input_profile
     dataset = TwoHandH5Dataset(args.input,input_profile=PALM_LENGTH_PROFILE)
@@ -109,7 +110,7 @@ def export(args):
             stack.callback(scene.close)
         commands = _commands(args,specs,scene)
         metadata = _metadata(args,commands)
-        from teleoperation.learning.trainer import _sha256
+        from teleoperation.learning.joint_trainer import _sha256
         metadata['input_sha256'] = _sha256(args.input)
         writer = stack.enter_context(HandJointResultWriter(args.output,specs,metadata))
         for index,(frame_id,timestamp) in enumerate(zip(dataset.frame_ids,dataset.timestamps)):
@@ -124,7 +125,7 @@ def export(args):
 
 
 def run(args):
-    from teleoperation.applications.hand_realtime import MediaPipeCameraWorkflow
+    from teleoperation.applications.native_hand_realtime import MediaPipeCameraWorkflow
     from teleoperation.applications.realtime_hand_sim import resolve_model_asset
     source_kind = getattr(args, 'source', 'camera')
     if source_kind not in ('camera', 'visionpro'):
@@ -232,7 +233,8 @@ def run(args):
                     time.sleep(max(0.,1/fps - (time.monotonic()-tick)))
         except KeyboardInterrupt:
             pass
-        report = {'source':source_kind,'backend':args.backend,'input_profile':profile,
+        from teleoperation.runtime_metadata import runtime_metadata
+        report = {'runtime':runtime_metadata(),'source':source_kind,'backend':args.backend,'input_profile':profile,
                   'frames':count,'valid_solutions':valid,'commands':commands.summary(),
                   'wrists': None if wrist_control is None else wrist_control.summary()}
         print(json.dumps(report,ensure_ascii=False))

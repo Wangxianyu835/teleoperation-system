@@ -13,8 +13,8 @@ from teleoperation.contracts.robot_control import RobotCommandFrame,RobotPartCom
 from teleoperation.robots.control_spec import load_robot_control_spec,enabled_parts
 from teleoperation.simulation.robot_output import OutputReceipt
 
-SCHEMA='robot_command_results_v2'
-SCHEMA_VERSION=2
+SCHEMA='robot_command_results_v3'
+SCHEMA_VERSION=3
 TEXT=h5py.string_dtype('utf-8')
 
 
@@ -49,6 +49,8 @@ class RobotCommandWriter:
     Failed/interrupted files retain their unique pending name and failed marker.
     Static validation failures leave the previous accepted recording row intact.
     """
+    RESERVE_FRAMES = 1024
+
     def __init__(self,path,specs,metadata):
         self.path=Path(path);self.specs=dict(specs)
         if not self.specs or any(key!=s.robot_id for key,s in self.specs.items()):
@@ -57,12 +59,15 @@ class RobotCommandWriter:
         self.path.parent.mkdir(parents=True,exist_ok=True)
         self.temporary_path=self.path.with_name(self.path.name+'.pending-'+uuid.uuid4().hex+'.h5')
         self.count=0;self.last_time=self.last_frame=None;self.closed=self.failed=False
-        self.stream=h5py.File(self.temporary_path,'x');self.datasets=[];self.groups={}
+        self.capacity = 0
+        self.stream=h5py.File(self.temporary_path,'x');self.datasets=[];self.part_fields={}
         try:
             self.stream.attrs.update(schema=SCHEMA,schema_version=SCHEMA_VERSION,angle_unit='rad',timestamp_unit='control_relative_seconds',
                 recording_status='recording',targets_json=json.dumps(list(specs)),metadata_json=json.dumps(metadata))
-            self._dataset(self.stream,'frame_ids',dtype='int64');self._dataset(self.stream,'control_timestamps')
-            execution=self.stream.create_group('execution');self._dataset(execution,'receipts',dtype=TEXT)
+            self.frame_ids = self._dataset(self.stream, 'frame_ids', dtype='int64')
+            self.timestamps = self._dataset(self.stream, 'control_timestamps')
+            execution = self.stream.create_group('execution')
+            self.receipts = self._dataset(execution, 'receipts', dtype=TEXT)
             robots=self.stream.create_group('robots')
             for key,spec in specs.items():
                 group=robots.create_group(key)
@@ -72,26 +77,35 @@ class RobotCommandWriter:
                     urdf_sha256='' if asset is None else hashlib.sha256(asset.read_bytes()).hexdigest())
                 parts=group.create_group('parts')
                 for name,part in spec.parts.items():
-                    child=parts.create_group(name);self.groups[key,name]=child
+                    child=parts.create_group(name)
                     hand=spec.hand_specs.get(name.split('_')[0]) if name.endswith('_hand') else None
                     child.attrs.update(joint_names=json.dumps(part.joint_names),limits=json.dumps(part.limits),
                         mimic_rules=json.dumps([] if hand is None else hand.mimic_rules),
                         hand_spec_hash='' if hand is None else hand.spec_hash,
                         hand_urdf_path='' if hand is None else str(hand.urdf_path))
-                    self._dataset(child,'positions',(len(part.joint_names),))
-                    self._dataset(child,'source_timestamp')
-                    self._dataset(child,'observed',dtype='bool')
-                    self._dataset(child,'target_sequence',dtype='int64')
-                    self._dataset(child,'target_expires_time')
-                    self._dataset(child,'source_is_new',dtype='bool')
-                    for field in ('source_timebase','status'):self._dataset(child,field,dtype=TEXT)
-        except BaseException:
-            self.abort('initialization failed');self.stream.close();self.closed=True
+                    fields = {'positions': self._dataset(child, 'positions', (len(part.joint_names),))}
+                    for field, dtype in (
+                        ('source_timestamp', 'float64'), ('observed', 'bool'),
+                        ('target_sequence', 'int64'), ('target_expires_time', 'float64'),
+                        ('source_is_new', 'bool'), ('source_timebase', TEXT), ('status', TEXT),
+                    ):
+                        fields[field] = self._dataset(child, field, dtype=dtype)
+                    self.part_fields[key, name] = fields
+        except BaseException as error:
+            try:
+                try:
+                    self.abort(f'initialization failed: {error}')
+                finally:
+                    self.stream.close()
+            except BaseException as cleanup:
+                raise error from cleanup
             raise
 
     def _dataset(self,parent,name,tail=(),dtype='float64'):
-        dataset=parent.create_dataset(name,shape=(0,*tail),maxshape=(None,*tail),chunks=True,dtype=dtype)
+        dataset=parent.create_dataset(name,shape=(0,*tail),maxshape=(None,*tail),chunks=True,
+                                      track_times=False,dtype=dtype)
         self.datasets.append(dataset)
+        return dataset
 
     def append(self,batch,receipt):
         if self.closed or self.failed:raise RuntimeError('Recording is closed or failed')
@@ -105,47 +119,100 @@ class RobotCommandWriter:
         _check_receipt(receipt,self.specs,frame_id,timestamp)
         encoded=json.dumps(_receipt_data(receipt))
         try:
-            for dataset in self.datasets:dataset.resize(self.count+1,axis=0)
-            self.stream['frame_ids'][self.count]=frame_id
-            self.stream['control_timestamps'][self.count]=timestamp
-            self.stream['execution/receipts'][self.count]=encoded
+            if self.count == self.capacity:
+                capacity = self.capacity + self.RESERVE_FRAMES
+                for dataset in self.datasets:
+                    dataset.resize(capacity, axis=0)
+                self.capacity = capacity
+            self.frame_ids[self.count] = frame_id
+            self.timestamps[self.count] = timestamp
+            self.receipts[self.count] = encoded
             for key,frame in batch.items():
                 for name,part in frame.parts.items():
-                    group=self.groups[key,name]
+                    fields=self.part_fields[key,name]
                     values=dict(positions=part.positions,source_timestamp=np.nan if part.source_timestamp is None else part.source_timestamp,
                         source_timebase=part.source_timebase,observed=part.observed,status=part.status,
                         target_sequence=-1 if part.target_sequence is None else part.target_sequence,
                         target_expires_time=np.nan if part.target_expires_time is None else part.target_expires_time,
                         source_is_new=part.source_is_new)
-                    for field,value in values.items():group[field][self.count]=value
-            self.stream.flush()
-        except BaseException:
-            self.abort('row write failed');raise
-        self.count+=1;self.last_frame=frame_id;self.last_time=timestamp
-        if any(s!='submitted' for s in receipt.statuses.values()) or any(s is None or s<1 for s in receipt.steps.values()):
-            self.abort('dispatch incomplete')
+                    for field,value in values.items():fields[field][self.count]=value
+            self.count += 1
+            self.last_frame, self.last_time = frame_id, timestamp
+            if any(s!='submitted' for s in receipt.statuses.values()) or any(s is None or s<1 for s in receipt.steps.values()):
+                self.abort('dispatch incomplete')
+            elif self.count % self.RESERVE_FRAMES == 0:
+                self.stream.flush()
+        except BaseException as error:
+            try:
+                self.abort(f'row write failed: {error}')
+            except BaseException as cleanup:
+                raise error from cleanup
+            raise
+
+    def set_metadata(self, name, value):
+        if self.closed or self.failed:
+            return
+        metadata = json.loads(self.stream.attrs['metadata_json'])
+        metadata[name] = value
+        self.stream.attrs['metadata_json'] = json.dumps(metadata)
 
     def abort(self,reason):
-        if not self.closed:
-            self.failed=True;self.stream.attrs.update(recording_status='failed',failure_reason=str(reason));self.stream.flush()
+        if not self.closed and not self.failed:
+            self.failed = True
+            self._mark_failed(self.stream, reason)
+            self.stream.flush()
+
+    @staticmethod
+    def _mark_failed(stream, reason):
+        stream.attrs['recording_status'] = 'failed'
+        if 'failure_reason' not in stream.attrs:
+            stream.attrs['failure_reason'] = str(reason)
 
     def close(self):
         if self.closed:return
-        if not self.failed:self.stream.attrs['recording_status']='complete'
-        self.stream.flush();self.stream.close();self.closed=True
-        if self.failed:return
         try:
+            # A failed reservation can leave different dataset extents.
+            for dataset in self.datasets:
+                if dataset.shape[0] != self.count:
+                    dataset.resize(self.count, axis=0)
+            if not self.failed:
+                self.stream.attrs['recording_status'] = 'complete'
+            self.stream.flush()
+            self.stream.close()
+            self.closed = True
+            if self.failed:
+                return
             os.link(self.temporary_path,self.path)  # Atomic, same volume, refuses overwrite.
-        except BaseException:
-            with h5py.File(self.temporary_path,'r+') as stream:
-                stream.attrs.update(recording_status='failed',failure_reason='exclusive publication failed')
+        except BaseException as error:
+            self.failed = True
+            try:
+                if self.stream:
+                    try:
+                        self._mark_failed(self.stream, error)
+                    finally:
+                        self.stream.close()
+                else:
+                    with h5py.File(self.temporary_path, 'r+') as stream:
+                        self._mark_failed(stream, error)
+            except BaseException as cleanup:
+                raise error from cleanup
+            finally:
+                self.closed = not bool(self.stream)
             raise
         self.temporary_path.unlink()
 
     def __enter__(self):return self
     def __exit__(self,kind,error,traceback):
-        if error is not None:self.abort(f'{kind.__name__}: {error}')
-        self.close()
+        if error is None:
+            self.close()
+            return
+        try:
+            try:
+                self.abort(f'{kind.__name__}: {error}')
+            finally:
+                self.close()
+        except BaseException as cleanup:
+            raise error from cleanup
 
 
 def _read_row(stream,index,targets):
@@ -155,7 +222,7 @@ def _read_row(stream,index,targets):
         for name,part in group['parts'].items():
             source=float(part['source_timestamp'][index])
             extra={}
-            if stream.attrs['schema']==SCHEMA:
+            if stream.attrs['schema'] in (SCHEMA, 'robot_command_results_v2'):
                 sequence=int(part['target_sequence'][index])
                 expiry=float(part['target_expires_time'][index])
                 if sequence < -1:raise ValueError('Invalid recorded target sequence')
@@ -202,10 +269,12 @@ def load_robot_recording(path,targets):
     with h5py.File(path,'r') as stream:
         try:
             schema=stream.attrs.get('schema')
-            if (schema not in (SCHEMA,'robot_command_results_v1') or stream.attrs.get('recording_status')!='complete'
+            if (schema not in (SCHEMA,'robot_command_results_v2','robot_command_results_v1') or stream.attrs.get('recording_status')!='complete'
                 or stream.attrs.get('angle_unit')!='rad' or stream.attrs.get('timestamp_unit')!='control_relative_seconds'):
                 raise ValueError('Unsupported or incomplete robot recording')
             if schema==SCHEMA and stream.attrs.get('schema_version')!=SCHEMA_VERSION:
+                raise ValueError('Unsupported robot recording version')
+            if schema=='robot_command_results_v2' and stream.attrs.get('schema_version')!=2:
                 raise ValueError('Unsupported robot recording version')
             if schema=='robot_command_results_v1' and stream.attrs.get('schema_version',1)!=1:
                 raise ValueError('Unsupported robot recording version')
@@ -227,7 +296,7 @@ def load_robot_recording(path,targets):
                         expected_shape=(count,len(names)) if field=='positions' else (count,)
                         if part[field].shape!=expected_shape:raise ValueError('Incomplete command datasets')
                     if part['observed'].dtype.kind!='b':raise ValueError('Invalid observed flags')
-                    if schema==SCHEMA:
+                    if schema in (SCHEMA,'robot_command_results_v2'):
                         for field in ('target_sequence','target_expires_time','source_is_new'):
                             if part[field].shape!=(count,):raise ValueError('Incomplete target metadata')
                         if part['target_sequence'].dtype.kind not in 'iu' or part['source_is_new'].dtype.kind!='b':

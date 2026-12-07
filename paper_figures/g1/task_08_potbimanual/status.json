@@ -1,0 +1,18 @@
+{
+  "task_id": 8,
+  "task": "potbimanual",
+  "robot": "g1",
+  "status": "success",
+  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_g1\\vision_08_potbimanual.json",
+  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_g1\\telemetry_08_potbimanual.jsonl",
+  "error": null,
+  "image_counts": {
+    "start": 1,
+    "grasp": 1,
+    "lift": 0,
+    "release": 0,
+    "final": 1,
+    "legacy": 0
+  },
+  "updated": "2026-12-06 16:22:19"
+}

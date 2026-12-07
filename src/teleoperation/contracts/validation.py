@@ -23,6 +23,7 @@ HAND_KEYPOINTS = HAND25_POINTS
 HAND_COORDS = HAND_COORDINATE_DIM
 ARM_KEYPOINTS = 3
 INPUT_KEY = "retarget_input"
+LEGACY_VISIONPRO_KEY = "vision_pro_data"
 
 
 def validate_hand_input(

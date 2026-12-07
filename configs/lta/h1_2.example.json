@@ -1,0 +1,23 @@
+{
+  "schema": "linker_ta_native_v1",
+  "source": "linker_ta_can_device_rad",
+  "robot": "h1_2",
+  "left": [
+    {"source": "joint61", "target": "left_shoulder_pitch_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint62", "target": "left_shoulder_roll_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint63", "target": "left_shoulder_yaw_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint64", "target": "left_elbow_pitch_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint65", "target": "left_elbow_roll_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint66", "target": "left_wrist_pitch_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint67", "target": "left_wrist_yaw_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false}
+  ],
+  "right": [
+    {"source": "joint51", "target": "right_shoulder_pitch_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint52", "target": "right_shoulder_roll_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint53", "target": "right_shoulder_yaw_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint54", "target": "right_elbow_pitch_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint55", "target": "right_elbow_roll_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint56", "target": "right_wrist_pitch_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false},
+    {"source": "joint57", "target": "right_wrist_yaw_joint", "source_zero_rad": null, "target_zero_rad": null, "gain": null, "enabled": false}
+  ]
+}

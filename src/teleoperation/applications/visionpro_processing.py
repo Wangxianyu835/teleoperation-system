@@ -8,7 +8,7 @@ from collections import deque
 
 import numpy as np
 
-from teleoperation.contracts.coordinates import COORDINATE_ALIGNMENT
+from teleoperation.contracts.native_coordinates import COORDINATE_ALIGNMENT
 from teleoperation.contracts.hand import CanonicalHandFrame, HandWindow
 from teleoperation.contracts.observations import RawHandFrame
 

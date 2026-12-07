@@ -1,0 +1,33 @@
+{
+  "schema": "recovered_best_trial_summary_v1",
+  "formal_trial_report": false,
+  "recovery_source": "C:\\Users\\王宪雨\\.codex\\sessions\\2026\\11\\29\\rollout-2026-11-29T16-23-38-01a22667-1218-7c90-814f-a835b38cf3a5.jsonl",
+  "task": "ballmug",
+  "robot": "gr1_t2",
+  "side": "right",
+  "success": true,
+  "completion_time_s": 56.737,
+  "steps": 13617,
+  "frames": 1135,
+  "hand_valid_frames": 650,
+  "hand_invalid_frames": 126,
+  "criteria_at_reset": false,
+  "grasp_attach_count": 2,
+  "grasp_release_count": 2,
+  "initial_objects": {
+    "table": [0.79, -0.06, 0.9959],
+    "ball": [1.2201, -2.864, 0.025],
+    "mug": [0.3696, 0.0538, 1.0659]
+  },
+  "final_objects": {
+    "table": [0.79, -0.06, 0.9959],
+    "ball": [0.3649, 0.0418, 1.0469],
+    "mug": [0.3696, 0.0538, 1.0659]
+  },
+  "event_frames": {
+    "grasp": [469, 967],
+    "release": [574, 1123]
+  },
+  "manual_intervention": "操作者用鼠标把异常掉落的初始球复位到桌面；后续机器人抓取、移动和放入杯子均由机器人完成。",
+  "note": "第一次最好试次的原始完整 JSON 和遥测在后续同名运行中被覆盖；本文件仅保存从 Codex 会话日志恢复的已确认摘要，不冒充原始正式报告。截图保留在 paper_figures/gr1_t2/task_06_ballmug。"
+}

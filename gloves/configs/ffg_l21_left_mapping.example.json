@@ -1,0 +1,27 @@
+{
+  "schema_version": "ffg_l21_mapping_v1",
+  "layout_id": "ffg_raw21_5_4_4_4_4_v1",
+  "hand_model": "l21",
+  "side": "left",
+  "description": "Left L21 flexion mapping for live control and replay",
+  "thumb_grasp_targets_rad": {
+    "thumb_cmc_yaw": [0.86, 0.75],
+    "thumb_cmc_pitch": [0.67, 0.45],
+    "thumb_mcp": [0.30, 0.75],
+    "thumb_ip": [0.65, 0.87]
+  },
+  "bindings": [
+    {"channel": "index_root_flex", "joint": "index_mcp_pitch", "fist_target_rad": 1.25},
+    {"channel": "index_tip_flex", "joint": "index_pip", "fist_target_rad": 1.25},
+    {"channel": "middle_root_flex", "joint": "middle_mcp_pitch", "fist_target_rad": 1.25},
+    {"channel": "middle_tip_flex", "joint": "middle_pip", "fist_target_rad": 1.25},
+    {"channel": "ring_root_flex", "joint": "ring_mcp_pitch", "fist_target_rad": 1.25},
+    {"channel": "ring_tip_flex", "joint": "ring_pip", "fist_target_rad": 1.25},
+    {"channel": "pinky_root_flex", "joint": "pinky_mcp_pitch", "fist_target_rad": 1.25},
+    {"channel": "pinky_tip_flex", "joint": "pinky_pip", "fist_target_rad": 1.25},
+    {"channel": "thumb_rotation_side_1", "joint": "thumb_cmc_yaw", "fist_target_rad": 1.6, "flexed_fingers_target_rad": 0.4, "hold_reference_on_small_span": true},
+    {"channel": "thumb_flex_2", "joint": "thumb_cmc_pitch", "fist_target_rad": 0.65},
+    {"channel": "thumb_flex_3", "joint": "thumb_mcp", "fist_target_rad": 0.7},
+    {"channel": "thumb_tip_4", "joint": "thumb_ip", "fist_target_rad": 0.7, "hold_reference_on_small_span": true}
+  ]
+}

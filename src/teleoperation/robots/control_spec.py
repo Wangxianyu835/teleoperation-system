@@ -36,6 +36,29 @@ class PartSpec:
     reference: tuple
 
 
+def validate_arm_rest_pose(spec, pose):
+    """Return validated arm rest positions keyed by side and URDF joint name."""
+    if not isinstance(pose, dict) or set(pose) - {'left', 'right'}:
+        raise ValueError(f'{spec.robot_id}: rest_pose_rad must contain left and/or right joint objects')
+    selected = {}
+    for side, positions in pose.items():
+        if not isinstance(positions, dict):
+            raise ValueError(f'{spec.robot_id}/{side}: expected named arm rest positions')
+        part = spec.parts.get(f'{side}_arm')
+        if part is None:
+            continue
+        limits = dict(zip(part.joint_names, part.limits))
+        for joint, angle in positions.items():
+            if joint not in limits:
+                raise ValueError(f'{spec.robot_id}/{side}: unknown arm rest joint {joint}')
+            lower, upper = limits[joint]
+            if type(angle) not in (float, int) or not np.isfinite(angle) or not lower <= angle <= upper:
+                raise ValueError(f'{spec.robot_id}/{side}: arm rest angle for {joint} exceeds URDF limits or is invalid')
+        if positions:
+            selected[side] = dict(positions)
+    return selected
+
+
 @dataclass(frozen=True)
 class RobotControlSpec:
     robot_id: str

@@ -1,7 +1,9 @@
+
 import os
+from teleoperation.paths import ROBOTS_ROOT
 import hashlib
 from pathlib import Path
-from teleoperation.paths import ROBOTS_ROOT
+
 DEFAULT_ROBOTS_ROOT = str(ROBOTS_ROOT)
 TRON2A_ARM_JOINTS = {
     "left": (
@@ -48,6 +50,18 @@ ARM_NEUTRAL = {
 }
 
 
+def _is_arm_joint(name, side):
+    """是否属于指定侧的手臂关节（含 shoulder / elbow / wrist）"""
+    return name.startswith(side + '_') and any(k in name for k in _ARM_KEYWORDS)
+
+
+def _is_hand_joint(name, side):
+    """是否属于指定侧的灵巧手关节"""
+    if side == 'left':
+        return name.startswith('L_') or name.startswith('left_hand_')
+    return name.startswith('R_') or name.startswith('right_hand_')
+
+
 def arm_neutral_positions(robot_id, urdf_path=None):
     """Return model-specific references shared by scene loading and PINK.
 
@@ -62,15 +76,3 @@ def arm_neutral_positions(robot_id, urdf_path=None):
         for side in ('left', 'right'):
             values[side + '_elbow_pitch_joint'] = -1.2
     return values
-
-
-def _is_arm_joint(name, side):
-    """是否属于指定侧的手臂关节（含 shoulder / elbow / wrist）"""
-    return name.startswith(side + '_') and any(k in name for k in _ARM_KEYWORDS)
-
-
-def _is_hand_joint(name, side):
-    """是否属于指定侧的灵巧手关节"""
-    if side == 'left':
-        return name.startswith('L_') or name.startswith('left_hand_')
-    return name.startswith('R_') or name.startswith('right_hand_')

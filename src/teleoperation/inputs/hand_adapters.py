@@ -3,8 +3,8 @@ import numpy as np
 
 from teleoperation.contracts.hand import CanonicalHandFrame
 from teleoperation.contracts.observations import RawHandFrame
-from teleoperation.contracts.coordinates import unified_metric_metadata
-from teleoperation.retargeting.hand.coordinates import align_mediapipe_hand
+from teleoperation.contracts.native_coordinates import unified_metric_metadata
+from teleoperation.retargeting.hand.native_coordinates import align_mediapipe_hand
 
 
 class VisionProMetricAdapter:

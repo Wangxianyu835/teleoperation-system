@@ -202,7 +202,7 @@ def recipe_roll_test(adapter, side, p, cid, anchor_key, roll_deg=60.0):
     adapter.elbow_recovery_wait[side] = 0
     solution = adapter.solve(side, tuple(wrist_target), source="world",
                              elbow=tuple(elbow_target))
-    _place_candidate(adapter, side, solution)
+    adapter.apply(side, solution)
     achieved = adapter.arm_points(side)
     return {"anchor": anchor_key, "roll_deg": round(roll_deg, 1),
             "link_mm": round(length_upper * 1000.0, 1),
@@ -237,7 +237,7 @@ def reachable_pair_test(adapter, side, p, cid, anchor_key="upper"):
     adapter.elbow_recovery_wait[side] = 0
     solution = adapter.solve(side, tuple(wrist_target), source="world",
                              elbow=tuple(elbow_target))
-    _place_candidate(adapter, side, solution)
+    adapter.apply(side, solution)
     achieved = adapter.arm_points(side)
     return {"anchor": anchor_key,
             "elbow_mm": round(distance_mm(achieved["elbow"], elbow_target), 2),
@@ -285,8 +285,7 @@ def pose_tracking_test(adapter, side, p, cid, spreads=(5.0, 35.0),
                 adapter.elbow_recovery_wait[side] = 0
                 solution = adapter.solve(side, tuple(wrist_target), source="world",
                                          elbow=tuple(elbow_target), elbow_pass="last")
-                _place_candidate(adapter, side, solution)
-                achieved = adapter.arm_points(side)
+                achieved = adapter.arm_points(side)   # solve 结束时手臂正停在解上
                 entry["solves"].append({
                     "lock_others": bool(lock),
                     "iterations": int(count),
@@ -305,17 +304,6 @@ def pose_tracking_test(adapter, side, p, cid, spreads=(5.0, 35.0),
 
 #: IK 帧口径测试把目标沿基座 +X 平移多少（mm）：够大能盖过数值噪声，又小到不会撞限位。
 IK_FRAME_PROBE_MM = 20.0
-
-
-def _place_candidate(adapter, side, values):
-    """Place a returned solution explicitly for this static kinematic probe.
-
-    Production solve preserves physics state; these probes deliberately measure
-    the candidate without motor or simulation settling.
-    """
-    for index, name in adapter.arm[side]:
-        adapter.p.resetJointState(adapter.body, index, float(values[name]),
-                                  physicsClientId=adapter.cid)
 
 
 def link_frames(p, body, link_index, cid) -> dict:
@@ -342,7 +330,7 @@ def ik_frame_test(adapter, side, p, cid, probe_mm=IK_FRAME_PROBE_MM):
     近，残差 10-30 mm）、肘那一截大（前臂质心在前臂中间，残差 70-230 mm），正是现场报告里
     那个形状。结论只有三选一：``link_frame`` / ``com_frame`` / 看不出来。
 
-    两条量法都不走物理（显式摆到 ``solve`` 返回的候选解后测量）：
+    两条量法都不走物理（``solve`` 结束时手臂正停在解上）：
 
     1. **恒等测试**：目标 = 当前 FK 点、从当前姿势再解一遍。关节角应当一动不动；两个帧各自
        到目标的距离里，小的那个就是 IK 驱动的帧，另一个的差就是两个口径的常量偏差。
@@ -360,8 +348,6 @@ def ik_frame_test(adapter, side, p, cid, probe_mm=IK_FRAME_PROBE_MM):
                for index, _name in joints}
     #: ``solve(..., posture=...)`` 吃的名字 -> 弧度，用来把 restPoses 换成「当前姿势」
     current_angles = {str(name): float(angles0[int(index)]) for index, name in joints}
-    saved_rest = adapter.rest_poses
-    adapter.rest_poses = "loaded"
     saved_recovery = adapter.elbow_recovery_deg
     adapter.elbow_recovery_deg = 0.0            # 量的是求解器，不是支路恢复
     adapter.elbow_recovery_wait[side] = 0
@@ -380,9 +366,8 @@ def ik_frame_test(adapter, side, p, cid, probe_mm=IK_FRAME_PROBE_MM):
         而是零空间项把解从位置任务上拉走了。
         """
         extra = {"posture": current_angles} if rest_current else {}
-        values = adapter.solve(side, tuple(wrist_target), source="world",
-                               elbow=tuple(elbow_target), elbow_pass="last", **extra)
-        _place_candidate(adapter, side, values)
+        adapter.solve(side, tuple(wrist_target), source="world",
+                      elbow=tuple(elbow_target), elbow_pass="last", **extra)
 
     try:
         points = adapter.arm_points(side)
@@ -471,7 +456,6 @@ def ik_frame_test(adapter, side, p, cid, probe_mm=IK_FRAME_PROBE_MM):
         return out
     finally:
         adapter.elbow_recovery_deg = saved_recovery
-        adapter.rest_poses = saved_rest
         adapter.elbow_recovery_wait[side] = 0
         reset_pose()
 

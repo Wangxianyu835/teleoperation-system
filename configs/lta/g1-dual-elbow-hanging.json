@@ -1,0 +1,23 @@
+{
+  "schema": "linker_ta_native_v1",
+  "source": "linker_ta_can_device_rad",
+  "robot": "g1",
+  "rest_pose_rad": {
+    "left": {
+      "left_shoulder_pitch_joint": 0.089011792,
+      "left_shoulder_roll_joint": -0.027925268,
+      "left_elbow_joint": 1.298524963
+    },
+    "right": {
+      "right_shoulder_pitch_joint": 0.089011792,
+      "right_shoulder_roll_joint": 0.027925268,
+      "right_elbow_joint": 1.298524963
+    }
+  },
+  "left": [
+    {"source": "joint64", "target": "left_elbow_joint", "source_zero_rad": -0.08203047484373349, "target_zero_rad": null, "gain": 1}
+  ],
+  "right": [
+    {"source": "joint54", "target": "right_elbow_joint", "source_zero_rad": -0.03316125578789226, "target_zero_rad": null, "gain": -1}
+  ]
+}

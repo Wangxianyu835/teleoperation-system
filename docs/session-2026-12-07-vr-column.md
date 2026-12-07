@@ -1,0 +1,455 @@
+# 2026-12-07 VR 列现场记录
+
+## 16:00 左右：修正 AVP 换轴中的竖直方向和手性
+
+### 根因
+
+`src/teleoperation/inputs/visionpro_frames.py` 把 AVP 的 OpenXR 坐标送入
+`RealtimeArmBridge` 时，竖直分量没有从 AVP 的 Y-up 转成桥接层的 Y-down：
+
+- Y-up AVP 的 `+Y` 被原样保留；桥接层的 `AxisMap` 随后执行
+  `robot_z = -operator_y`，所以操作者抬手会得到机器人向下的目标。
+- Z-up 和 Y-up 两张矩阵原来的行列式都是 `-1`，属于镜像变换；掌面三轴
+  因此也会翻手性，和“手腕不跟转”同时出现。
+- 该问题是位置映射上游的坐标约定错误，不是 `target.orientation` 没进 IK：
+  最新报告里 `wrist_pose=true`、`orientation_scope=wrist`、G1 走
+  `combined`，且可达目标的 `hand_frame_error` 曾低到 `0.36 / 1.31 deg`。
+- `elbow_task` 保持关闭，没有改 7 自由度冗余策略。
+
+### 改动
+
+- `AVP_TO_MEDIAPIPE`：竖直行由 `+Z` 改为 `-Z`。
+- `YUP_TO_MEDIAPIPE`：Y 由 `+1` 改为 `-1`。
+- 两张矩阵现在都是行列式 `+1` 的真旋转；经默认 `AxisMap` 后，
+  Z-up 的 AVP `+Z` 和 Y-up 的 AVP `+Y` 都会映到机器人 `+Z`。
+- `tests/test_visionpro_frames.py` 新增两条回归：矩阵手性，以及两种口径
+  “抬手”都映到机器人向上。
+
+未改 MediaPipe、相机链路、`map_mode=posture`、腕姿态接线或 `elbow_task`。
+
+### 命令与测试
+
+```powershell
+cd F:\simulation_platform
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$py="E:\cache\envs\teleop-pin\python.exe"
+& $py -m pytest tests\test_visionpro_frames.py tests\test_vr_runner.py -q
+```
+
+结果：`24 passed in 5.70s`，退出码 `0`。
+
+修改前 checkpoint：`checkpoint-20261207-1538-vr-axis-up`。
+
+### 录制回放冒烟
+
+```powershell
+& $py vr\run_vr_quickcheck.py --vr-h5 outputs\tmp_probe\fake_vr.h5 --task pickcube --robot g1 --seconds 5 --no-window
+```
+
+结果：退出码 `0`，数据链路完成 `61` 帧、`tracking=True`、
+`joint_travel=2.104 rad`，报告为
+`outputs/vr_quickcheck/vr_check_pickcube_20261207_154020.json`。
+
+这份文件是 `synthetic=True` 的固定夹具，腕点没有现场三段动作，且缺少
+真实肩部几何，所以 `wrist res=190.96 mm / IK residual=156.45 mm` 不能用于
+判断本次修复优劣，只能证明换轴后 VR 回放入口仍能走通。
+
+### 现场数据入口
+
+15:36 左右两次尝试以下命令均因 AVP 20 秒无数据而超时，退出码 `1`：
+
+```powershell
+& $py -m teleoperation.inputs.visionpro_frames --ip 10.23.254.126 --frames 20
+```
+
+当前现场结果是“未验证”，不是“已修复”。头显 Tracking Streamer 执行
+`Stop -> Start` 后，先跑上面的坐标命令，再跑：
+
+```powershell
+& $py vr\run_vr_quickcheck.py --vr-ip 10.23.254.126 --task pickcube --robot g1 --seconds 15
+```
+
+操作者只做伸手、屈肘、翻腕。验收看：
+
+- 操作者抬手时 `last_arm_target_world[2]` 增大；
+- `solution_rejected_frames` 明显低于 15:28 的 `162`；
+- `last_arm_error_mm` 和 `solution_residual_mm` 明显低于 `171.33 / 105.08 mm`；
+- 翻腕时 `hand_frame_error_deg` 持续下降，不退到位置-only；
+- `hand% > 60`、`tracking=True`、`joint_travel_rad > 0.5`。
+
+历史证据：
+
+- `outputs/vr_quickcheck/vr_check_pickcube_20261207_152819.json`
+- `outputs/tmp_probe/vr_tel_right.jsonl`
+
+工作区开始时不干净：存在未跟踪目录 `.dsh-acl-recovery/`，本记录未处理。
+
+## 15:44-15:47：恢复 AVP 后的现场验证
+
+### 15:44 普通 quickcheck
+
+AVP 已恢复数据流，自动识别为 Y-up。结果：
+
+- `frames=300`、`hand%=90.0`、`tracking=True`、`joint_travel=2.1728 rad`
+- 高抬手目标 `z=1.5291 m`，实际 `z=1.3335 m`
+- `wrist res=198.17 mm`、`IK residual=236.69 mm`
+- 300 帧中 `solution_rejected_frames=254`
+
+报告：`outputs/vr_quickcheck/vr_check_pickcube_20261207_154347.json`。
+
+这说明换轴修复让方向/手性判据正常，但高位出界仍未解决。
+
+### 15:46 可达范围内逐帧遥测
+
+同一链路录制 240 帧：
+
+- 手有效 `183/240 = 76.25%`
+- `wrist_task_mm` 中位 `12.25`、p90 `48.47`、最大 `125.81`
+- `forearm_dir_error_deg` 中位 `3.58`、p90 `12.56`
+- `solution_rejected_frames=2`
+- `joint_travel=1.9447 rad`
+
+报告/遥测：
+
+- `outputs/vr_quickcheck/vr_axis_probe_20261207.json`
+- `outputs/tmp_vr/vr_axis_probe_20261207_right.jsonl`
+
+可达范围内手腕和屈肘已能跟随，前臂上下反向在现场未再出现。
+
+### 15:47 高抬手逐帧遥测
+
+本次 200 帧中只有 `33` 帧手有效，低于 `60%` 现场判据，因此不能作为
+任务成败样本；但它完整复现了高位症状：
+
+- 腕目标 `z=1.4286 m`，实际 `z=1.2545 m`
+- `wrist res=181.84 mm`、`IK residual=184.60 mm`
+- `solution_rejected_frames=152`
+- 遥测末期 `shoulder_shift_mm=191.59`
+
+前 26 帧操作者腕上移约 `0.34 m` 后，机器人目标从 `z=0.766 m` 升到
+`z=1.371 m`，并且肩点相对加载位置漂移约 `0.19 m`。之后手部跟踪丢失，
+AVP 的腕值保持不变，但目标继续被推高并连续被 IK 拒绝。
+
+报告/遥测：
+
+- `outputs/vr_quickcheck/vr_high_probe_20261207.json`
+- `outputs/tmp_vr/vr_high_probe_20261207_right.jsonl`
+
+### 剩余根因与边界
+
+剩余根因在 `CameraPolicy`：
+
+```text
+posture 目标（机器人加载肩点 + 机器人自己的两段臂长）
+    + current_shoulder - load_shoulder
+```
+
+第二项在 G1 抬手时会随 IK 改变肩链接位置，目标继续向上追，形成正反馈。
+只保留固定加载肩点，目标最大高度就会受 G1 自身 `0.266 m` 可达半径约束。
+
+但该行位于共用文件 `devtools/task_eval.py`，相机列也使用它。按照本轮
+“VR 只改 `vr/` 与 `visionpro_frames.py`”的红线，这里没有继续修改。
+下一步需要二选一：
+
+1. 允许加一个仅 `source=vr` 生效的旁路，去除动态肩移；
+2. 只改 `vr/` 的专用策略/入口，不触碰相机行为。
+
+在手部丢失的 15:47 样本中，还必须处理 AVP 返回冻结腕值的问题；
+当前 `tracking=True` 只表示流曾启动，不代表这一帧手仍在跟踪。
+
+## 15:50：VR 高位目标改用固定肩锚点
+
+### 根因
+
+`CameraPolicy` 先由机器人加载时的肩锚点和自身连杆长度生成 `posture` 腕/肘
+目标，随后又给目标加上 `current_shoulder - load_shoulder`。机器人抬手时
+`upper` 链接本身会移动，于是目标每一帧都继续向上追。15:47 的高位样本中
+观测肩移 `191.59 mm`，与腕目标高于实际约 `174 mm` 同量级。
+
+### 改动
+
+- `VisionProFrameSource.is_visionpro = True`：给共用策略一个明确的数据源标记。
+- `devtools/task_eval.py::target_shoulder_shift()`：
+  - VR：应用肩移为 `0`，腕/肘目标固定在机器人加载肩锚点；
+  - 相机：继续使用原来的动态肩移，行为不变。
+- 遥测同时记录：
+  - `shoulder_shift_mm`：实际叠加到目标上的位移；
+  - `observed_shoulder_shift_mm`：机器人肩链接实际移动量，仍可用于诊断。
+- `tests/test_vr_runner.py` 新增 VR/相机两条分支测试。
+
+修改前 checkpoint：`checkpoint-20261207-1549-vr-fixed-shoulder`。
+
+### 静态验证
+
+```powershell
+cd F:\simulation_platform
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$py="E:\cache\envs\teleop-pin\python.exe"
+& $py -m pytest tests\test_visionpro_frames.py tests\test_vr_runner.py -q
+```
+
+结果：`26 passed in 5.62s`，退出码 `0`。
+
+`py_compile` 退出码 `0`，`devtools/check_gbk_safe.py --strict` 退出码 `0`。
+
+### 现场复测入口与状态
+
+```powershell
+& $py devtools\task_eval.py --task pickcube --robot g1 --policy camera --side right `
+  --trials 1 --max-sim-s 10 --camera-hand-force 600 --hand-smoothing 0.50 `
+  --camera-arm-calibrate-mode track --camera-startup-orientation-deg 15 `
+  --camera-grasp-assist on --vr-ip 10.23.254.126 `
+  --camera-telemetry outputs\tmp_vr\vr_fixed_shoulder_20261207.jsonl `
+  --json outputs\vr_quickcheck\vr_fixed_shoulder_20261207.json --render
+```
+
+第一次复测时 AVP 再次 20 秒零帧，命令在建立数据源时退出 `1`，未生成
+trial 报告。现场仍需在 Tracking Streamer `Stop -> Start` 后复跑。
+
+验收目标：
+
+- 高位静止时 `shoulder_shift_mm = 0`；
+- `observed_shoulder_shift_mm` 仍能记录实际肩链接移动；
+- 腕目标 z 不再超过约 `1.27 m`；
+- `solution_rejected_frames` 从高位旧样本的 `152/200` 明显下降；
+- 翻腕仍能跟随，且相机列测试与行为不变。
+
+## 16:00：VR 三机器人空场景肘方向检查
+
+新增 `vr/run_vr_arm_quickcheck.py`：场景里只有地面和三台机器人，没有任务物体；
+同一份 AVP 右臂数据同时驱动 H1-2 / GR1-T2 / G1。窗口内颜色约定：
+
+- 青色：VR 映射后的目标上臂/前臂；
+- 黄色：机器人实际的上臂/前臂；
+- 红色：目标肘点与实际肘点之间的偏差；
+- 文字：`VR elbow` / `robot elbow`。
+
+命令：
+
+```powershell
+cd F:\simulation_platform
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$py="E:\cache\envs\teleop-pin\python.exe"
+& $py vr\run_vr_arm_quickcheck.py --vr-ip 10.23.254.126 `
+  --side right --seconds 30 `
+  --report outputs\vr_arm_quickcheck\vr_arm_elbow_20261207.json
+```
+
+现场运行 138 帧，三台同时可见：
+
+| 机器人 | 上臂方向误差 中位/p90 | 前臂方向误差 中位/p90 | 肘位置误差 中位/p90 |
+|---|---:|---:|---:|
+| H1-2 | 19.49 / 28.82 deg | 8.77 / 11.20 deg | 21.44 / 41.99 mm |
+| GR1-T2 | 11.04 / 14.67 deg | 3.59 / 7.29 deg | 8.94 / 12.52 mm |
+| G1 | 13.67 / 23.43 deg | 3.07 / 12.58 deg | 8.20 / 25.73 mm |
+
+三台使用同一份 VR 目标，因此青色目标臂相同；黄色实际臂的差异直接说明每台
+IK/关节限位的兑现程度不同。当前 GR1-T2 最接近目标，H1-2 偏差最大。
+
+第一次同屏数据（上表）为了快速看画面，三台都走了“位置+姿态同解”。之后已把
+工具改成和正式 VR 链路一致：
+
+- H1-2 / GR1-T2：先解位置，再固定肩肘精修腕姿态；
+- G1：位置+姿态同解。
+
+第二次现场 91 帧的结果：
+
+| 机器人 | 上臂方向误差 中位/p90 | 前臂方向误差 中位/p90 | 肘位置误差 中位/p90 |
+|---|---:|---:|---:|
+| H1-2 | 28.39 / 34.00 deg | 8.89 / 12.33 deg | 40.69 / 55.77 mm |
+| GR1-T2 | 15.31 / 19.04 deg | 5.70 / 8.03 deg | 10.85 / 13.64 mm |
+| G1 | 37.61 / 45.48 deg | 5.45 / 10.30 deg | 20.26 / 27.36 mm |
+
+这确认用户看到的是实际 IK 兑现差异，不是两条线画错：同一份青色目标下，
+GR1-T2 最接近，G1 和 H1-2 的上臂方向明显偏配。报告增加每台
+`posture` 段，便于继续定位肩/肘行程与关节限位。
+
+第二次报告：
+`outputs/vr_arm_quickcheck/vr_arm_elbow_production_20261207.json`
+
+报告：`outputs/vr_arm_quickcheck/vr_arm_elbow_20261207.json`
+
+### 16:05：修正“VR 目标上臂”的画线起点
+
+第一次画线把青色上臂从**机器人加载时的肩锚点**画到 VR 目标肘点，但机器人
+实际肩链接在运动后会平移，于是同一个肩点位移被重复计入方向误差，画面看起来
+比真实差异大。
+
+现在青色上臂改为从**机器人当前肩点**指向 VR 目标肘点；方向误差也按这两个
+实际可见端点计算。静姿约 90 度屈肘保持 60 帧后：
+
+| 机器人 | 上臂方向误差 中位/p90 | 前臂方向误差 中位/p90 | 肘位置误差 中位/p90 |
+|---|---:|---:|---:|
+| H1-2 | 5.76 / 7.79 deg | 9.16 / 11.88 deg | 22.42 / 29.05 mm |
+| GR1-T2 | 2.79 / 3.40 deg | 3.60 / 3.95 deg | 9.23 / 10.63 mm |
+| G1 | 4.14 / 4.81 deg | 2.91 / 3.29 deg | 8.00 / 9.75 mm |
+
+结论：
+
+- 上臂方向本身已经基本对齐，之前 20-40 度的大偏差主要是可视化起点错了；
+- H1-2 剩余约 22 mm 的肘位置误差最大，属于 IK/关节限位兑现问题；
+- 三台前臂方向中位误差均小于 10 度。
+
+报告：`outputs/vr_arm_quickcheck/vr_arm_elbow_static_v2_20261207.json`
+
+## 16:10：抬臂幅度回归与论文链路对照
+
+### 现场回归
+
+用户报告“最初右臂可以抬，现在基本不动”。用同一抬臂动作对照：
+
+| 版本 | 目标腕 z 行程 | 实际腕 z 行程 | IK 拒绝 |
+|---|---:|---:|---:|
+| 最初 `a599c5f` | 342.7 mm | 304.6 mm | 0 |
+| 固定肩移版本 | 183.3 mm | 179.8 mm | 0 |
+| 回退动态肩移后 | 273.6 mm | 270.3 mm | 0 |
+
+直接根因是 15:50 的“VR 强制固定肩锚点”：它消除了高位反馈，但同时把
+正常抬臂的竖直幅度砍掉约一半。该行为已回退，`target_shoulder_shift()`
+重新使用当前肩链接相对加载锚点的位移；高位越界问题因此重新成为未解决项，
+不能沿用之前“高位已修复”的结论。
+
+新三机器人工具另有一个独立问题：直臂抬高手掌 25 点丢失时，
+`next_frame()` 返回 `None`，工具错误地跳过了整帧；现在只要腕/臂数据仍在
+就继续驱动，手点只用于腕姿态。
+
+### 原论文源码核对
+
+- `tv_wrapper_g1.py::get_data()` 输出的是腕 4x4 位姿：转机器人坐标、
+  减去头显平移、再加机器人基座偏移。
+- `tv_ik_g1.py::TV_IK.ik_fun()` 只调用
+  `G1_ArmIK.solve_ik(left_wrist, right_wrist)`。
+- `G1_ArmIK.solve_ik()` 的目标是腕位置 + 腕旋转、平滑项和正则项；
+  没有肘位置任务。
+- H1-2 / GR1-T2 的 `tv_ik_*` 使用 PINK `FrameTask`，同样只设腕目标，
+  `PostureTask` 只做零空间参考。
+
+因此正式 VR 链路现在设置为：
+
+- `source_uses_wrist_only_ik()` 对 AVP 返回 `True`；
+- `elbow_target_used=False`；
+- 操作者肘弯不再作为 VR IK 的 posture 目标；
+- 腕姿态仍由 `hand_frame` 进入 IK。
+
+这与原论文的“腕驱动、肘由 IK 解”一致。当前仍未完全等同论文的部分是：
+腕位置仍由本地 `posture` 映射生成，而不是原版“头显相对绝对腕位姿 + 基座偏移
++ 臂长缩放”。下一步若仍需要幅度/方向修正，应替换这一位置源。
+
+## 16:20：成熟开源项目对照
+
+查了以下两个直接相关的成熟项目：
+
+- Unitree 官方 [`unitreerobotics/xr_teleoperate`](https://github.com/unitreerobotics/xr_teleoperate)
+  （1752 stars）：主循环读取 `tele_data.left_wrist_pose/right_wrist_pose`，
+  只调用 `arm_ik.solve_ik(left_wrist_pose, right_wrist_pose, current_q, current_dq)`，
+  再写关节；没有操作者肘点任务。
+- Unitree 官方 [`unitreerobotics/televuer`](https://github.com/unitreerobotics/televuer)：
+  `T_ROBOT_OPENXR` 做全 4x4 相似变换，按头显 yaw 对齐腕位姿，再减头显平移，
+  加腰点偏移（G1 `+0.15 m x / +0.45 m z`，H1-2 `+0.20 / +0.45`）。
+- [`OpenTeleVision/TeleVision`](https://github.com/OpenTeleVision/TeleVision)
+  （1321 stars）：同样使用 `grd_yup2grd_zup` 和腕 4x4，不把操作者肘节点作为任务。
+
+据此补了两处：
+
+1. 论文式检查模式现在通过 `streamer.get_latest()["head"]` 获取头显 4x4。
+   正式默认链路仍保留用户已验证能抬手的合成肩肘几何，不把该 head 接入默认路径。
+2. 新增 `paper_wrist_position()`：直接按 televuer 的
+   “OpenXR→机器人坐标、头显 yaw、腰点偏移”生成绝对腕位置。
+   三机器人检查工具新增 `--target-mode paper`，可在不改正式任务默认值前 A/B。
+
+单元测试覆盖 Y-up 下的坐标变换和腰点偏移。
+
+### A/B 结果与边界
+
+绝对腕位置第一版直接套用 televuer 的 waist 偏移，三台都严重不可达；
+说明原版 waist 原点与当前 PyBullet URDF 的机器人基座原点并不一致。
+随后加入一次 `cal=ok` 中性对齐：
+
+```text
+target = robot_neutral_wrist + (paper_wrist_now - paper_wrist_neutral)
+```
+
+现场仍得到 G1 腕残差中位约 360 mm、H1-2 约 445 mm，因此该模式不能设为
+正式默认值。它保留在 `vr/run_vr_arm_quickcheck.py --target-mode paper`
+作为后续 A/B。
+
+正式任务入口当前保持：
+
+- 用户已验证能抬手的合成肩肘几何；
+- 动态肩移（回退固定肩锚点后的版本）；
+- VR 腕-only IK，不发送操作者肘任务。
+
+论文式绝对腕位置的剩余问题必须先把 televuer/Unitree waist 坐标与
+本项目 PyBullet 基座坐标严格对齐，不能直接使用固定 `0.45 m` 偏移冒充完成。
+
+## 16:34：撤销下游改动，恢复“只替换输入源”的架构
+
+上一轮已经偏离边界：VR 与 MediaPipe 只应替换帧源，桥接、肘目标、姿态、
+IK 和限速必须完全相同。为此：
+
+- `devtools/task_eval.py` 已完整恢复到 `a599c5f`；
+- 固定肩移、VR wrist-only IK 等下游实验全部撤销；
+- 相机与 VR 现在走同一个 `CameraPolicy`；
+- VR 仍只通过 `VisionProFrameSource.next_frame()/arms()` 提供输入。
+
+保留的 VR 侧内容：
+
+- 坐标约定与手性测试；
+- 三机器人空场景诊断工具；
+- `--target-mode paper` 独立 A/B；
+- 实时/回放帧源适配及测试。
+
+这一步后的测试：
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+27 passed
+```
+
+正式 G1 回归窗口因 Tracking Streamer 再次停流，20 秒无数据，未形成新的
+trial 报告。当前结论只以代码边界和单元测试为准，等待下一次现场直臂上举验证。
+
+### 默认同路径现场验证
+
+恢复 `task_eval.py = a599c5f` 后重跑默认 G1/right/pickcube：
+
+```text
+frames                  240
+hand valid              87.5%
+target wrist z span     306.6 mm
+actual wrist z span     357.0 mm
+last wrist residual     32.09 mm
+last IK residual        31.39 mm
+solution rejected       0
+joint travel            1.9722 rad
+```
+
+报告/遥测：
+
+- `outputs/vr_quickcheck/vr_shared_path_20261207.json`
+- `outputs/tmp_vr/vr_shared_path_20261207_right.jsonl`
+
+这证明默认正式入口已重新跟随右臂上举；“完全不动”的回归已消除。
+本次没有完成 pickcube 是动作测试本身没有执行抓取，不代表手臂链路失败。
+
+### 真实肘节点接入失败并回退
+
+尝试把 AVP `right_arm[-1]` 当真实肘节点优先使用时，现场目标升到
+`z≈1.50 m`，超过 G1 可达范围，168 帧 IK 被拒，机械臂停在腕限位高处。
+该分支已立即移除，恢复用户验证过能升降的合成肩肘输入。
+
+复测单元测试：
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+27 passed
+```
+
+恢复时 checkpoint：`checkpoint-20261207-1641-before-vr-real-elbow`。
+
+验证：
+
+- `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`
+  -> `27 passed in 5.47s`
+- `py_compile` 退出码 `0`
+- `devtools/check_gbk_safe.py --strict` 退出码 `0`

@@ -8,8 +8,14 @@ version = "0.1.0"
 description = "Modular dual-arm and dexterous-hand teleoperation"
 requires-python = ">=3.10"
 
+[project.optional-dependencies]
+lta-can = ["python-can>=4.4,<5"]
+
 [project.scripts]
 teleoperation = "teleoperation.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+dex_retargeting = ["configs/offline/*.yml", "configs/teleop/*.yml", "LICENSE", "UPSTREAM.json"]

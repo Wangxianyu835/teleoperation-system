@@ -121,7 +121,7 @@ class HandSpec:
             if len(self.palm_frames) != 3 or len(set(self.palm_frames)) != 3 or self.palm_frames[0] != self.root_link:
                 raise ValueError("Palm reference must name root, index MCP and middle MCP frames")
             from .hand_kinematics import read_hand_tree, reference_positions
-            from teleoperation.retargeting.hand.coordinates import build_palm_basis, OPERATOR_TO_CANONICAL
+            from teleoperation.retargeting.hand.native_coordinates import build_palm_basis, OPERATOR_TO_CANONICAL
 
             tree = read_hand_tree(self.urdf_path, self.root_link)
             positions = reference_positions(tree, self.root_link, self.expand(self.q_reference), self.palm_frames)

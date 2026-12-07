@@ -2,10 +2,46 @@
 import numpy as np
 from teleoperation.contracts.hand import CanonicalHandFrame
 from teleoperation.contracts.observations import RawHandFrame
+from .tracking import HandIdentityTracker, _is_trackable_hand, DEFAULT_MAX_CENTER_DISPLACEMENT, DEFAULT_MAX_SHAPE_RMSE
+from .topology import ensure_hand25, visionpro_fingers_to_points
 from teleoperation.contracts.coordinates import palm_local_metadata, WORLD_LANDMARK_SPACE
 from .coordinates import align_mediapipe_hand, build_l21_reference_basis
 
 
+class CanonicalHandProcessor:
+    def __init__(self, scale_factor=1.0, track_identity=True, max_center_displacement=DEFAULT_MAX_CENTER_DISPLACEMENT, max_shape_rmse=DEFAULT_MAX_SHAPE_RMSE, discard_untrackable=True):
+        self.scale_factor = scale_factor
+        self.track_identity = track_identity
+        self.discard_untrackable = discard_untrackable
+        self._identity_tracker = HandIdentityTracker(max_center_displacement, max_shape_rmse)
+
+    def process_frame(self, frame: RawHandFrame):
+        if not isinstance(frame, RawHandFrame): raise TypeError("Expected RawHandFrame")
+        raw = dict(frame.hands)
+        for side in ("left", "right"):
+            if raw[side] is not None and frame.geometry_encoding.get(side) == "transforms25":
+                raw[side] = visionpro_fingers_to_points(raw[side], side)
+        tracked = self._identity_tracker.update(raw["left"], raw["right"]) if self.track_identity else raw
+        return self._canonical(tracked, frame)
+
+    def _canonical(self, tracked, frame):
+        current = {side: None for side in ("left", "right")}
+        for side, points in tracked.items():
+            if points is not None and (not self.discard_untrackable or _is_trackable_hand(points)):
+                current[side] = ensure_hand25(np.asarray(points, dtype=np.float32), scale_factor=self.scale_factor)
+        return CanonicalHandFrame(current, frame.timestamp, frame.source, frame.metadata)
+
+    def process_detections(self, detections, timestamp=None, source="unknown", metadata=None):
+        if self.track_identity:
+            tracked = self._identity_tracker.update_detections(detections)
+        else:
+            tracked = {"left": None, "right": None}
+            for label, points in detections:
+                if label not in tracked: raise ValueError(f"Invalid hand side: {label}")
+                if tracked[label] is None: tracked[label] = points
+        return self._canonical(tracked, RawHandFrame({"left": None, "right": None}, timestamp, source, metadata or {}))
+
+    def reset(self): self._identity_tracker.reset()
 
 SIDES = ("left", "right")
 class MediaPipePalmLocalProcessor:
@@ -18,10 +54,9 @@ class MediaPipePalmLocalProcessor:
             from .config import L21
             if L21.training.robot_scale != 1.0:
                 raise ValueError("World processing requires robot_scale=1.0 (URDF metres)")
-        # World human normalization is robot-independent. Normalized inputs
-        # retain an explicitly versioned native-root mode.
-        self._robot_bases = ({} if landmark_space == "world" else
-                             {side: build_l21_reference_basis(side) for side in SIDES})
+        # Fatal robot-reference errors propagate before any camera is opened.
+        # Each zero-pose robot basis is computed exactly once for this stream.
+        self._robot_bases = {side: build_l21_reference_basis(side) for side in SIDES}
         
         self.current_hands = {side: None for side in SIDES}
         self.valid_streak = {side: 0 for side in SIDES}
@@ -62,8 +97,7 @@ class MediaPipePalmLocalProcessor:
                             raise ValueError(f"raw shape must be (21,3), got {points.shape}")
                         if not np.isfinite(points).all():
                             raise ValueError("nonfinite raw landmarks")
-                        aligned = (align_mediapipe_hand(points, side=side) if self.landmark_space == "world"
-                                   else align_mediapipe_hand(points, self._robot_bases[side]))
+                        aligned = align_mediapipe_hand(points, self._robot_bases[side])
                     if aligned.shape != (25, 3) or not np.isfinite(aligned).all() or not np.any(aligned):
                         reason = "invalid or degenerate palm-local frame"
                     else:

@@ -1,7 +1,7 @@
 """Vision Pro acquisition into the same contract used by RGB hand control."""
 import time
 
-from teleoperation.applications.hand_processing import UnifiedHandPipeline
+from teleoperation.applications.native_hand_processing import UnifiedHandPipeline
 from teleoperation.contracts.observations import RawHandFrame
 
 

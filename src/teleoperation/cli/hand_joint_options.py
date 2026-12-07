@@ -1,7 +1,7 @@
 """Explicit target and input identity for unified hand workflows."""
 from pathlib import Path
 
-from teleoperation.contracts.coordinates import PALM_LENGTH_PROFILE, UNIFIED_HAND_PROFILE
+from teleoperation.contracts.native_coordinates import PALM_LENGTH_PROFILE, UNIFIED_HAND_PROFILE
 from teleoperation.contracts.constants import HAND_MODELS
 
 

@@ -3,6 +3,12 @@ import numpy as np
 from teleoperation.contracts.hand_control import HandJointCommand
 
 
+def write_joint_positions(p, client, body, names, joint_names, positions, *, force):
+    for name, value in zip(joint_names, positions):
+        p.setJointMotorControl2(body, names[name], p.POSITION_CONTROL,
+                                targetPosition=float(value), force=force, physicsClientId=client)
+
+
 class SimulationGroup:
     def __init__(self,scene=None,*,gui=False,owns_scene=True,advance_frame=None):
         if scene is None:
@@ -15,6 +21,13 @@ class SimulationGroup:
         self.owns_scene=owns_scene
         self.advance_frame=advance_frame
 
+    def alive(self):
+        return self.scene.alive()
+
+    @property
+    def frames(self):
+        return self.scene.frames
+
     def advance(self,steps):
         self.scene.steps_per_frame=steps
         (self.advance_frame or self.scene.step)()
@@ -26,10 +39,12 @@ class SimulationGroup:
 
 
 class NativeRobotBackend:
-    def __init__(self,spec,scene,physics_group,driver=None,*,create_driver=True):
+    def __init__(self,spec,scene,physics_group,driver=None,*,create_driver=True,arm_rest_pose=None):
         self.spec,self.scene,self.physics_group=spec,scene,physics_group
         self.robot=next(r for r in scene.robots if r['type']==spec.robot_id)
+        self.bullet_binding = (scene.p, scene.cid, self.robot['body'])
         self.robot_id=spec.robot_id
+        self.execution_config = {'arm_rest_pose_rad': arm_rest_pose} if arm_rest_pose else {}
         if create_driver and driver is None and any(k.endswith('_arm') for k in spec.parts):
             from .arm_scene_driver import ArmSceneDriver
             driver=ArmSceneDriver(scene,sides=tuple(k.split('_')[0] for k in spec.parts if k.endswith('_arm')),
@@ -56,9 +71,8 @@ class NativeRobotBackend:
             else:
                 if self.driver is None:
                     from .arm_ik import ARM_FORCE
-                    for name,value in zip(part.joint_names,part.positions):
-                        self.scene.p.setJointMotorControl2(self.robot['body'],self.names[name],self.scene.p.POSITION_CONTROL,
-                            targetPosition=float(value),force=ARM_FORCE,physicsClientId=self.scene.cid)
+                    write_joint_positions(self.scene.p, self.scene.cid, self.robot['body'],
+                                          self.names, part.joint_names, part.positions, force=ARM_FORCE)
                     continue
                 self.driver.ik[self.spec.robot_id].apply(side,dict(zip(part.joint_names,part.positions)))
                 diagnostics=getattr(self.driver,'diagnostics',None)
@@ -75,14 +89,15 @@ class NativeRobotBackend:
 
 
 class Tron2AL21Backend:
-    def __init__(self,spec,scene,physics_group,robot,part_bodies,names,world,calibration,*,create_controller=True):
+    def __init__(self,spec,scene,physics_group,robot,part_bodies,names,calibration):
         self.spec,self.scene,self.physics_group=spec,scene,physics_group
-        self.robot,self.part_bodies,self.names,self.world=robot,part_bodies,names,world
-        self.robot_id=spec.robot_id; self.driver=None; self.arm_controller=None
+        self.robot,self.part_bodies,self.names=robot,part_bodies,names
+        self.bullet_binding = (scene.p, scene.cid, robot['body'])
+        self.robot_id=spec.robot_id; self.driver=None
         self.execution_config=({name:{side:np.asarray(value,dtype=float).tolist() for side,value in getattr(calibration,name).items()}
                                 for name in ('safe_q','hand_mount_pose')} if calibration is not None else {})
-        # This binding executes accepted commands only. The shared ArmPipeline
-        # owns camera kinematics; VR TRON arms are rejected by preflight.
+        self.execution_config['base_pose']=list(robot['base_pose'])
+        # The camera controller produces commands; this binding only executes them.
 
     def validate(self,frame):
         self.spec.validate_frame(frame)
@@ -102,5 +117,18 @@ class Tron2AL21Backend:
     def read_state(self):
         return {key:np.array([self.scene.p.getJointState(self.part_bodies[key],self.names[self.part_bodies[key]][n],
                     physicsClientId=self.scene.cid)[0] for n in part.joint_names]) for key,part in self.spec.parts.items()}
+
+    def read_arm_state(self):
+        from teleoperation.robots.specification import TRON2A_ARM_JOINTS
+        p=self.scene.p; result={}
+        inverse=p.invertTransform(self.robot['base_pose'],[0,0,0,1])
+        for side,index in self.robot.get('ee_indices',{}).items():
+            body=self.robot['body']
+            states=p.getJointStates(body,[self.names[body][n] for n in TRON2A_ARM_JOINTS[side]],physicsClientId=self.scene.cid)
+            ee=p.getLinkState(body,index,computeForwardKinematics=True,physicsClientId=self.scene.cid)
+            pose=p.multiplyTransforms(*inverse,ee[4],ee[5])
+            result[side]={'q':np.array([v[0] for v in states]),
+                          'velocity':np.array([v[1] for v in states]),'pose':np.array((*pose[0],*pose[1]))}
+        return result
 
     def close(self):pass

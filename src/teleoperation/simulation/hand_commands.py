@@ -65,7 +65,8 @@ New/deeper inter-finger contacts remain forbidden.
         return min((float(point[8]) for point in points), default=None)
 
     def _set_pose(self, angles):
-        targets = self.scene.adapters[self.side].map(angles)
+        from teleoperation.contracts.hand import L21HandDOFs
+        targets = self.scene.adapters[self.side].map(L21HandDOFs(np.asarray(angles)))
         previous = getattr(self, "_query_targets", None)
         for name, value in targets.items():
             if previous is not None and previous.get(name) == value:
@@ -148,6 +149,33 @@ New/deeper inter-finger contacts remain forbidden.
                 "pairs": len(self.pairs), "margin_m": self.margin,
                 "path_sample_step_rad": self.sample_step, "blocked_commands": self.blocked,
                 "last_contact": self.last_contact, "baseline_contacts": self.baseline_contacts}
+
+
+class L21PairCollisionGuard:
+    """Check clearance between the two L21 bodies, including the palms."""
+
+    def __init__(self, scene, left_body, right_body, margin=0.001):
+        self.p, self.cid = scene.p, scene.cid
+        self.bodies = left_body, right_body
+        self.margin = float(margin)
+        self.links = tuple(
+            tuple(index for index in range(-1, self.p.getNumJoints(body, physicsClientId=self.cid))
+                  if self.p.getCollisionShapeData(body, index, physicsClientId=self.cid))
+            for body in self.bodies
+        )
+        if not all(self.links) or not math.isfinite(self.margin) or self.margin < 0:
+            raise ValueError("Pair clearance requires two L21 collision bodies and a valid margin")
+
+    def violation(self):
+        bounds = []
+        for body, links in zip(self.bodies, self.links):
+            boxes = np.asarray([self.p.getAABB(body, link, physicsClientId=self.cid) for link in links])
+            bounds.append((boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)))
+        (left_low, left_high), (right_low, right_high) = bounds
+        if np.any(left_low > right_high + self.margin) or np.any(right_low > left_high + self.margin):
+            return None
+        points = self.p.getClosestPoints(*self.bodies, self.margin, physicsClientId=self.cid)
+        return next(((point[3], point[4], point[8]) for point in points if point[8] < self.margin), None)
 
 
 def build_hand_commands(args, scene, sides):

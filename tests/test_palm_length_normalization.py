@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from teleoperation.contracts.coordinates import WORLD_PALM_LOCAL_METADATA, validate_landmark_contract
+from teleoperation.contracts.native_coordinates import WORLD_PALM_LOCAL_METADATA, validate_landmark_contract
 from teleoperation.contracts.hand import HandWindow
 from teleoperation.retargeting.hand.normalization import normalize_hand_window, PALM_LENGTH_PROFILE, PALM_LENGTH_ALIGNMENT
 

@@ -1,338 +1,762 @@
-# 遥操作与运动重定向
+# 遥操作与重定向
 
-当前版本的流程图、操作脚本、各条链路说明与最新审查限制，见[2026-11-13 使用报告](docs/current-teleoperation-usage-report-2026-11-13.md)；配套入口为 `devtools/current_teleoperation.ps1`。
+本分支携带 `src/dex_retargeting/` 后端源码及配置，已接入原生手型 NN/dex、三帧掌长归一化、目标手型训练、双手 Vision Pro 与统一 `robot control` / `robot replay`。相机手臂使用本分支的 MediaPipe + paper IK。启动、训练和迁移边界见 [原生手部与统一控制指南](docs/native-hand-control.md)。下文保留历史 L21 工作流的使用说明。
 
-> Camera arm control uses the shared SMPL morphology / segment scaling / PINK pipeline for H1-2, GR1-T2, G1 and TRON2A. Start with [the implementation and measured validation guide](docs/unified-smpl-pink.md). Run `python -m teleoperation arm fit --help` to prepare morphology profiles; camera arms require `--arm-fitting-dir`. Historical camera controller details below are superseded by that guide.
+摄像头采集人手关键点，经 L21 重定向输出关节角，在 PyBullet 中回放或实时驱动手部。支持独立 L21 手和 H1-2、GR1-T2、G1 原装手；TRON2A 可用同帧 MediaPipe Pose/Hands world 经真人中性标定实时驱动双臂双手，见第 4.1.2、4.1.3 节。
 
+**离线：采集 → 对齐 → 训练 → 推理导出 → 仿真回放。
+实时：摄像头 → 对齐 → 推理 → 仿真。** 
+按下面的顺序执行，扩展流程按需选择。
 
-想从源码理解“相机数据如何变成机器人手动作”，先读[相机手部链路阅读说明](docs/hand-camera-reading-guide.md)：包含调用关系、数据形状和单位、类保存的状态，以及修改影响与对应测试。
+## 1. 环境与路径
 
-手部输入现按“RGB相机 / Vision Pro → 设备适配 → 同一手部契约 → NN或dex → 原生命令”组织。使用 `hand control --source camera|visionpro --backend nn|dex --hand-model ...`，设备与算法独立选择；`hand vr` 的 NN/dex 也复用此入口。完整命令、数值规范与旧权重边界见[统一手部输入](docs/unified-hand-input.md)。
+机器人资产统一存放在 `assets/`；默认路径由 `src/teleoperation/paths.py` 配置，相对仓库定位，无需填写本机绝对路径。
 
-本项目将摄像头或 Vision Pro 的人体观测转换为机器人关节命令，并在 PyBullet 中显示动作。手部支持 L21、H1-2、GR1-T2 和 G1；摄像头还支持三机器人双臂跟随与 TRON2A 工作流。下列示例用于仿真，不连接实体机器人。
+| 资产 | 当前 URDF 路径 |
+|---|---|
+| H1-2 | `assets/robot/h1_2/h1_2.urdf` |
+| GR1-T2 | `assets/robot/gr1/urdf/robot.urdf` |
+| G1 | `assets/robot/g1/g1_29dof_with_hand_lock_waist.urdf` |
+| TRON2A | `assets/tron2-robot-description/tron2a/DACH_TRON2A/urdf/robot.urdf` |
+| L21 左右手 | `assets/l21/left/linkerhand_l21_left.urdf`、`assets/l21/right/linkerhand_l21_right.urdf` |
+| 独立手模型 | `assets/inspire_hand/`、`assets/unitree_hand/` |
 
-手部正式控制使用设备无关契约与目标手原生关节；相机机械臂使用独立SMPLer-X S32工作进程；TransHandR上游复现需显式选择。当前接口和仍保留的局部分支见[接口说明](docs/current-interfaces.md)。
+URDF 与配套的 meshes 等目录应一起保留。按下方步骤下载 TRON2A 网格后，可使用 `--display full`；[TRON2A + L21 演示](docs/tron2a-l21-demo.md)支持无摄像头运行。
 
-## 选择工作流
-
-| 目标 | 输入与方法 | 入口 |
-|---|---|---|
-| 录制、训练、导出和回放目标手 | 相机 world 关键点，NN | [相机数据与训练](#2-录制相机手部数据)、[导出与回放](#4-导出检查与回放) |
-| 无权重实时驱动目标手 | 相机 world 关键点，dex | [实时控制](#5-实时控制目标手) |
-| 同时训练多种机器人手 | 同一份人体米制 H5，每个手型独立 shared NN | [训练模型](#3-训练目标手模型) |
-| 三机器人双臂与双手仿真 | SMPLer-X 身体和腕姿态、MediaPipe Hands 手指 | [相机机械臂](#6-smpler-x-相机机械臂录制与回放) |
-| RGB / VR 使用相同 NN 或 dex | 统一三帧掌长手部契约 | [统一手部输入](docs/unified-hand-input.md) |
-| 显式复现上游 TransHandR 权重 | Vision Pro 实时流或 VR H5，`--backend transhandr` | [Vision Pro](#7-vision-pro-专用流程) |
-| TRON2A 标定与双臂控制 | SMPLer-X 身体观测与显式安全配置 | [SMPLer-X 配置](docs/current-interfaces.md)、[工作流参考](docs/current-interfaces.md) |
-
-首次使用新版相机 NN，按以下顺序操作：**准备环境 → 录制 world 数据 → 训练目标手模型 → 导出 → 回放**。已有严格匹配的新版权重时，可跳过训练。dex 不需要 NN 权重，但需要独立环境。
-
-## 1. 准备环境
-
-### 1.1 安装并设置终端
-
-以下命令使用 Windows PowerShell。在仓库根目录执行，按实际位置修改解释器路径。
-
-首次安装：
+资产文件只在本地保存，`assets/` 已加入 Git 忽略规则。TRON2A 可在 PowerShell 中稀疏下载；已存在该仓库时会复用，不重复 clone：
 
 ```powershell
-conda env create -f environment.yml
-conda activate teleoperation
-python -m pip install -e . --no-deps --no-build-isolation
+$assetRoot = 'D:\2026\code\teleoperation-preprint\assets'
+$tronRepo = Join-Path $assetRoot 'tron2-robot-description'
+New-Item -ItemType Directory -Force -Path $assetRoot | Out-Null
+if (-not (Test-Path -LiteralPath $tronRepo)) {
+    git clone --filter=blob:none --sparse https://github.com/limxdynamics/tron2-robot-description.git $tronRepo
+    if ($LASTEXITCODE -ne 0) { throw 'TRON2 仓库下载失败' }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $tronRepo '.git'))) {
+    throw '目标目录已存在但不是 Git 仓库，请先检查该目录内容'
+}
+git -C $tronRepo sparse-checkout set tron2a/DACH_TRON2A
+if ($LASTEXITCODE -ne 0) { throw 'TRON2A 稀疏下载失败' }
+explorer (Join-Path $tronRepo 'tron2a\DACH_TRON2A')
 ```
 
-`environment.yml` 记录 Windows x86_64 与 NVIDIA GPU 的已验证配置，包含 CUDA 依赖。其他平台需要调整配置。dex 和 SMPLer-X 使用各自的独立环境，见后文。
+下载后的默认 URDF 为 `assets/tron2-robot-description/tron2a/DACH_TRON2A/urdf/robot.urdf`。之前放在 `assets/Tron2a/` 的模型可继续通过 `--urdf assets/Tron2a/urdf/robot.urdf` 显式使用。
 
-在每个新终端中设置：
+其他整机和独立手模型来源为 [TeleOpBench](https://github.com/cyjdlhy/TeleOpBench)，L21 来源为 [LinkerHand SDK](https://gitee.com/ericbrunt/linkerhand_telop_python)。下载后按上表整理到本地 `assets/`，保留 URDF 引用的网格相对目录。
+
+
+GR1 的中性参考校验针对经过网格扩展名规范化的 URDF。下载 TeleOpBench 的
+`assets/GRX/GR1/GR1T2/urdf/robot.urdf` 后，将网格路径 `.STL` 替换为 `.stl`，
+保持 CRLF 换行，放入 `assets/robot/gr1/urdf/robot.urdf`。预期 SHA-256 为
+`5686e0189a9277c5fa01e67e5b0048581e1c7719fb37063f13e53e5a1d123ae0`；不匹配的模型需要重新确认参考姿态。
+测试夹具 `tests/fixtures/tron2a.urdf` 只用于离线自动验证，不作为运行时缺失资产的隐式替代。
+
+以下命令使用 **Windows PowerShell**，从仓库根目录执行。反引号用于续行，后面不要加空格；也可将多行合并为一行。需要 Python 3.10 或更新版本。
+
+### 1.1 安装与检查
+
+已有环境：
 
 ```powershell
 Set-Location D:\2026\code\teleoperation-system-retargeting
-$python = 'D:\Anaconda\envs\teleoperation\python.exe'
-$env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
-$env:PYTHONUTF8 = '1'
-$env:PYTHONIOENCODING = 'utf-8'
-
-$cacheRoot = Join-Path (Get-Location).Path 'outputs/tmp_readme/cache'
-foreach ($cacheName in @('PIP_CACHE_DIR', 'MPLCONFIGDIR', 'HF_HOME', 'TORCH_HOME', 'XDG_CACHE_HOME', 'TEMP', 'TMP')) {
-    $cachePath = Join-Path $cacheRoot $cacheName
-    New-Item -ItemType Directory -Force -Path $cachePath | Out-Null
-    Set-Item -Path "Env:$cacheName" -Value $cachePath
-}
-
-if (-not (Test-Path $python)) { throw "找不到 Python 解释器：$python" }
-& $python -m teleoperation --help
-& $python -m teleoperation hand list-models
+conda activate teleoperation
+python -m pip install -e . --no-deps --no-build-isolation
+python -m teleoperation --help
+python -m teleoperation tools check-environment
 ```
 
-缓存设置只影响当前终端。生成文件和临时缓存位于 `outputs/`。
+首次创建环境时，先执行以下命令，再执行上面的激活与安装步骤：
 
-### 1.2 准备所需资产
+```powershell
+Set-Location D:\2026\code\teleoperation-system-retargeting
+conda env create -f environment.yml
+```
 
-| 资产 | 用途与要求 |
-|---|---|
-| `datasets/hand_landmarker.task` | MediaPipe Hands 相机检测；主程序不会自动下载 |
-| 新版目标手 `.pth` | NN 训练产物，schema 为 `hand_joint_nn_v1`，严格匹配手型、shared canonical right 输出、规格与输入 profile |
-| `.venv/dex-native/` | dex 独立解释器和依赖；见 [环境重建](docs/current-interfaces.md) |
-| SMPLer-X 官方源码、S32 权重、许可人体模型与工作进程 | 仅相机身体链路需要；见 [环境和资产](docs/current-interfaces.md) |
-| 上游 TransHandR 权重与实时 SDK | 仅相应 VR 流程需要；见 [VR 文档](docs/current-interfaces.md) |
+依赖见 `environment.yml` 和 `requirements*.txt`，已有环境无需重复创建。未安装项目时，可临时直接运行源码：
 
-本地权重、人体模型和工作进程不随 Git 仓库分发。接入某个手型不表示本机已有经过验收的权重。
+```powershell
+$env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
+python -m teleoperation --help
+```
 
-### 1.3 手型与数据兼容性
+### 1.2 这些 `$变量` 是什么，怎么配置
 
-| `--hand-model` | 每侧独立关节数 D | 展开关节数 | 相机 NN / dex |
-|---|---:|---:|---|
-| `l21` | 17 | 17 | 已接入 |
-| `h1_2` | 6 | 12 | 已接入 |
-| `gr1_t2` | 6 | 11 | 已接入 |
-| `g1` | 7 | 7 | 已接入 |
+它们是 **PowerShell 当前终端里的变量**，用于保存设备编号、文件路径和实验名，后续命令用 `$变量名` 取值。把下面整段复制到已激活环境的 PowerShell 执行即可；不是写入 Python 文件，也不会自动保存到配置文件。
 
-NN 每个目标手型使用一份左右手共享的 canonical right 权重。dex 直接优化目标手独立关节，再展开 URDF 耦合关系。L21 的原生 17D 与历史模型内部 18D 布局不同。
-
-| 文件 | 内容与入口 |
-|---|---|
-| 相机原始 H5 | 21 点 `world` 米制坐标及 `normalized` 图像坐标；用于对齐与检查 |
-| 相机对齐 H5 | canonical right 掌部坐标中的 25 点，仍保存米制数据；供新版训练与导出 |
-| `hand_joint_results_v1` | 目标手原始 D 维解、展开后的命令、有效性与诊断；使用 `replay hand-joints` |
-| `smplerx_body_recording_h5_v1` | RGB、原始模型结果及身体、手指和腕观测；使用 `--input-body` 回放 |
-| 原始 Vision Pro 矩阵 H5 | `hand control --source visionpro --input-h5`或`hand vr`，不接受旧相机角度文件 |
-
-正式手部控制默认profile为`hand_palm_length_window3_v1`，RGB和VR先各自适配，再建立相同三帧掌长规范。既有相机训练profile`camera_palm_length_window3_v1`数值处理相同，保持严格权重校验与可读取性；人体H5仍为米制。无需人工掌长标定，但换操作者和跨设备效果需单独验收。
-
-不要将图像归一化坐标、机器人根坐标或旧18D权重改标签后作为新版输入。VR正式NN/dex经专用设备适配进入共同掌长规范；显式TransHandR复现仍使用其原始预处理。完整定义见[统一手部输入](docs/unified-hand-input.md)。
-
-## 2. 录制相机手部数据
-
-先完成环境设置，检查 Hand 模型，然后录制：
+摄像头需要 MediaPipe 检测模型 `hand_landmarker.task`；身体同步采集还需要 `pose_landmarker_lite.task`。模型需自行准备，程序不会自动下载。先放到 `datasets/`，或将下面路径改为模型所在的完整路径。
 
 ```powershell
 $session = Get-Date -Format 'yyyyMMdd_HHmmss'
 $camera = 0
+$device = 'cuda'  # 无 CUDA 时改为 'cpu'
 $handAsset = 'datasets/hand_landmarker.task'
-$raw = "datasets/raw/camera_$session.h5"
-$aligned = "datasets/raw/aligned_camera_$session.h5"
+$poseAsset = 'datasets/pose_landmarker_lite.task'
+$raw = "datasets/raw/world_$session.h5"
+$aligned = "datasets/raw/aligned_world_$session.h5"
+$run = "world_$session"
+$checkpointRoot = 'outputs/hand_retargeting/checkpoint'
+$checkpoint = "$checkpointRoot/models/twohand_h5/linker/$run/model_best.pth"
+$angles = "outputs/hand_retargeting/angles_$session.h5"
+```
 
-if (-not (Test-Path $handAsset)) { throw "缺少 MediaPipe Hand 模型：$handAsset" }
-& $python -m teleoperation hand record `
+| 变量 | 含义 | 怎么配置 |
+|---|---|---|
+| `$session` | 本批数据编号，自动取当前时间，如 `20261011_163000` | 新采集时自动生成，也可设为 `'session01'` |
+| `$camera` | 摄像头编号 | 默认 `0`；多摄像头时尝试 `1`、`2` |
+| `$device` | 重定向模型的训练与推理设备 | CUDA 可用设 `'cuda'`，否则设 `'cpu'` |
+| `$handAsset` | MediaPipe 手部检测模型路径 | 指向已存在的 `.task` 文件；采集和实时检测使用 |
+| `$poseAsset` | MediaPipe 身体检测模型路径 | 仅 4.1 身体采集使用；只用手部时无需准备 |
+| `$raw` | 原始采集 H5 的输出路径 | 新采集使用尚不存在的文件名 |
+| `$aligned` | 对齐 H5 路径，后续训练/导出的输入 | 新采集自动生成；使用已有数据时改为实际 `aligned_*.h5` |
+| `$run` | 共享训练的实验名，也是输出目录名 | 可改为 `'world_test_v2'`；使用已有权重时填写对应实验名 |
+| `$checkpointRoot` | 训练权重和日志的根目录 | 默认保留，也可改为其他可写目录 |
+| `$checkpoint` | 共享模型最佳权重路径 | 训练后生成的 `model_best.pth`；已有模型可直接填完整路径 |
+| `$angles` | 推理导出的角度 H5 路径 | 共享模型和双模型均导出到此处，供后续仿真回放 |
+
+双引号中的 `$session`、`$run` 会在赋值时展开为实际值。**修改 `$session`、`$run` 或 `$checkpointRoot` 后，要重新执行依赖它们的路径赋值行**；重新打开终端也要重新定义变量。路径可用相对路径或完整路径，相对路径从仓库根目录计算。
+
+首次使用主要检查 `$camera`、`$device`、`$handAsset`，其他路径可先保留。检查 GPU 能否用于 CUDA：
+
+```powershell
+python -c "import torch; print(torch.cuda.is_available())"
+```
+
+返回 `True` 可使用 `'cuda'`，返回 `False` 将 `$device` 改为 `'cpu'`。
+
+再检查检测模型与摄像头：
+
+```powershell
+Test-Path $handAsset
+python -m teleoperation tools check-camera
+```
+
+- `Test-Path $handAsset`：检查该路径是否存在，返回 `True/False`；不会加载模型。返回 `False` 时先放好模型文件或修改 `$handAsset`。
+- `python -m teleoperation tools check-camera`：打开 **0 号摄像头**显示画面，按 `q` 关闭。当前命令固定使用 `0`，不读取 `$camera`；实际采集/实时命令通过 `--camera-index $camera` 选择设备。
+
+仅训练或回放已有文件时，无需执行摄像头检查，也无需 MediaPipe 检测模型。
+
+## 2. 离线：采集到训练、推理和仿真
+
+### 2.1 采集手部数据
+
+保存原始 21 点，同时自动生成训练用 palm-local 25 点文件。保持双手可见，录制张手、握拳和各指弯曲等动作。
+
+```powershell
+python -m teleoperation hand record `
   --landmark-space world --hand-side both `
   --camera-index $camera --model-asset-path $handAsset `
-  --width 640 --height 480 --fps 30 --frames 0 `
+  --width 640 --height 480 --fps 30 --frames 900 `
   --output $raw --aligned-output $aligned
-if ($LASTEXITCODE -ne 0) { throw '录制失败，请检查上方输出。' }
 ```
 
-将双手放入画面，依次张开、握紧并弯曲各根手指。在预览中按 `q` / `Esc`、关闭预览窗口或在终端按 `Ctrl+C` 停止。正常停止后保存原始 H5，并自动生成 `$aligned`，无需再对齐。此入口保存关键点和时间戳，不保存视频。
+`--frames 900` 采集 900 帧；改为 `0` 持续录制。按 `q`、`Esc`、关闭预览窗口或 `Ctrl+C` 停止并保存。`--no-preview` 关闭预览，`--hand-side left/right` 只录指定手。
 
-`--frames 900` 表示录制指定帧数；`--no-preview` 关闭预览；`--hand-side left|right` 选择单侧。`--fps` 是请求帧率，实际速度取决于设备与处理负载。
-
-如果已有原始 world H5，单独执行一次对齐；不要给已对齐文件重复处理：
+自动命名时，用这一条替代上面的命令：
 
 ```powershell
-& $python -m teleoperation hand align --input $raw --output $aligned --landmark-space world
+python -m teleoperation hand record `
+  --landmark-space world --hand-side both --frames 900 `
+  --camera-index $camera --model-asset-path $handAsset --output-dir datasets/raw
 ```
 
-## 3. 训练目标手模型
+生成 `visual_hand_data_both_<时间>.h5` 和 `aligned_visual_hand_data_both_<时间>.h5`；将 `$aligned` 改为实际对齐文件路径再训练。`--output` 与 `--output-dir` 二选一。
 
-以下示例训练 L21 右手，不需要机器人关节角标签：
+### 2.2 对齐已有原始数据
+
+2.1 正常结束后已自动对齐，跳过此步。只有已有原始 H5 或自动对齐未完成时，才另存对齐文件：
 
 ```powershell
-$run = "camera_$session"
-$modelRoot = 'outputs/hand_retargeting/models'
-
-& $python -m teleoperation hand train `
-  --input $aligned --hand-model l21 --run-name $run `
-  --checkpoint-root $modelRoot --device auto `
-  --epochs 100 --batch-size 64 --learning-rate 0.0001
-if ($LASTEXITCODE -ne 0) { throw '训练失败，请检查上方输出。' }
-
-$checkpoint = "$modelRoot/l21/shared/nn/camera_palm_length_window3_v1/$run/model_best.pth"
+python -m teleoperation hand align `
+  --input $raw --output $aligned --landmark-space world
 ```
 
-将 `--hand-model l21` 改为 `--hand-model l21 h1_2 gr1_t2 g1`，可对同一份人体数据依次训练多个手型。每个手型只生成一份 shared checkpoint，训练同时使用左右手窗口；模型输出采用 canonical right 角度语义，运行时转换到实际左手或右手。训练器使用训练与验证分区中可用的有效侧窗口。
+输入须含米制 world 字段；不能重复对齐已对齐文件。原始文件保留，输出路径须尚不存在。
 
-保存路径固定为：
+### 2.3 训练：共享模型或左右手独立模型
 
-```text
-outputs/hand_retargeting/models/<hand_model>/shared/nn/
-  camera_palm_length_window3_v1/<run_name>/
-    model_best.pth
-    model_last.pth
-    config.json
-    dataset.json
-    metrics.jsonl
-    training.log
-```
+两种训练方式在这里选择，随后进入 2.4 推理和 2.5 仿真。输入连续三帧 `(3,25,3)`，输出每手 18 维角度；通过机器人 FK 和几何损失训练，无需机器人角度标签。
 
-已有目录拒绝覆盖。`--resume <model_last.pth>` 在同一目标、运行配置与数据下恢复训练；`--epochs` 表示总轮数。`--init-checkpoint` 仅初始化严格匹配的新 shared 模型参数，与 `--resume` 互斥。详细约束见[训练与保存路径](docs/current-interfaces.md)。
+| 方式 | 训练数据 | 权重 |
+|---|---|---|
+| 共享训练 | 一个双手对齐 H5，左右手共同训练 | 一份 `model_best.pth` |
+| 独立训练 | 同一双手 H5，或各自的单手对齐 H5 | `left/`、`right/` 各一份 `model_best.pth` |
 
-短训练只能检查流程。跨操作者效果需要按人划分数据并做独立验收。
-
-## 4. 导出、检查与回放
-
-继续使用训练产生的 `$checkpoint`，或将其设为已有的同手型 shared 新版权重：
+**方式 A：左右手共享训练**
 
 ```powershell
-$results = "outputs/hand_retargeting/nn_results_$session.h5"
-if (-not (Test-Path $checkpoint)) { throw "缺少模型权重：$checkpoint" }
-
-& $python -m teleoperation hand export `
-  --input $aligned --output $results --hand-model l21 --backend nn `
-  --hand right --checkpoint $checkpoint --device auto
-if ($LASTEXITCODE -ne 0) { throw '关节角导出失败，请检查上方输出。' }
-
-& $python -m teleoperation hand inspect --angle-h5 $results
-& $python -m teleoperation replay hand-joints --input $results --hand-model l21 --hand right
+python -m teleoperation hand train `
+  --input $aligned --run-name $run --hand-side shared `
+  --checkpoint-root $checkpointRoot --device $device `
+  --epochs 100 --batch-size 64 --learning-rate 0.0001 `
+  --val-ratio 0.2 --early-stopping-patience 20 --seed 1234
 ```
 
-导出不打开摄像头。结果保留完整时间线，包括前两帧预热及缺手帧。回放验证手型、关节顺序、限位与耦合后直接执行已接受命令，不再次滤波。结果文件独占创建，不覆盖已有路径。
+**方式 B：左右手分开训练**
 
-导出双侧 NN 时使用 shared `--hand both --checkpoint <shared.pth>`，回放也选 `--hand both`。结果统一使用 `replay hand-joints`。
-
-## 5. 实时控制目标手
-
-### 5.1 NN 控制
-
-无需先录制数据；准备匹配的权重与 Hand 模型即可启动：
+先定义独立实验名、两侧训练数据和权重路径。默认两侧使用同一个双手 H5；`--hand-side` 会筛选对应手的数据。
 
 ```powershell
-& $python -m teleoperation hand control `
-  --hand-model l21 --backend nn --hand both --checkpoint $checkpoint `
+$separateRun = "${run}_separate"
+$leftAligned = $aligned
+$rightAligned = $aligned
+$leftCheckpoint = "$checkpointRoot/models/twohand_h5/linker/$separateRun/left/model_best.pth"
+$rightCheckpoint = "$checkpointRoot/models/twohand_h5/linker/$separateRun/right/model_best.pth"
+```
+
+若使用你分别采集的左、右文件，将上面的输入改为：
+
+```powershell
+$leftAligned = 'datasets/raw/aligned_visual_hand_data_left_20261011_155019.h5'
+$rightAligned = 'datasets/raw/aligned_visual_hand_data_right_20261011_155429.h5'
+```
+
+然后依次训练左手、右手：
+
+```powershell
+python -m teleoperation hand train `
+  --input $leftAligned --run-name $separateRun --hand-side left `
+  --checkpoint-root $checkpointRoot --device $device `
+  --epochs 100 --batch-size 64 --learning-rate 0.0001 `
+  --val-ratio 0.2 --early-stopping-patience 20 --seed 1234
+
+python -m teleoperation hand train `
+  --input $rightAligned --run-name $separateRun --hand-side right `
+  --checkpoint-root $checkpointRoot --device $device `
+  --epochs 100 --batch-size 64 --learning-rate 0.0001 `
+  --val-ratio 0.2 --early-stopping-patience 20 --seed 1234
+```
+
+`$separateRun` 是独立模型实验名，`$leftAligned/$rightAligned` 是各侧训练输入，`$leftCheckpoint/$rightCheckpoint` 是训练后生成的权重。修改实验名或根目录后，重新设置两侧权重路径。单手文件只训练对应一侧，双手推理需要两份权重齐全。
+
+两种方式默认均从头训练，按时间划分训练/验证数据，并排除缺手或无效窗口。输出位置：
+
+| 输出 | 位置 |
+|---|---|
+| 共享模型 | `$checkpointRoot/models/twohand_h5/linker/$run/` |
+| 独立左/右模型 | `$checkpointRoot/models/twohand_h5/linker/$separateRun/left/`、`right/` |
+| 权重与指标 | 上述各目录的 `model_best.pth`、`model_last.pth`、`epoch_metrics.csv` |
+| 日志 | `$checkpointRoot/logs/twohand_h5/linker/` 下相同实验名和手侧目录 |
+
+`model_best.pth` 为验证损失最低的权重；`model_last.pth` 为最后完成一轮的权重。
+
+已有权重初始化新实验时，给对应训练命令加 `--init-checkpoint`。例如共享模型：
+
+```powershell
+python -m teleoperation hand train `
+  --input $aligned --run-name "${run}_finetune" --hand-side shared `
+  --checkpoint-root $checkpointRoot --device $device `
+  --init-checkpoint $checkpoint --epochs 100 --batch-size 64 --learning-rate 0.0001
+```
+
+独立训练分别使用 `--init-checkpoint $leftCheckpoint`、`--init-checkpoint $rightCheckpoint`。它只加载网络权重，优化器和轮次重新开始；新实验推理时需改为新权重路径。
+
+### 2.4 离线推理：共享模型或左右手独立模型
+
+读取对齐 H5 和训练权重，生成供 2.5 仿真回放的 `$angles`。下面两种命令选对应的一种执行。
+
+**方式 A：共享模型推理**
+
+```powershell
+python -m teleoperation hand export `
+  --input $aligned --checkpoint $checkpoint --output $angles `
+  --device $device --batch-size 256 --scale-factor 1.0
+```
+
+**方式 B：左右手独立模型推理**
+
+使用 2.3 生成的 `$leftCheckpoint`、`$rightCheckpoint`。如果直接使用你备注的 `world_test_v1` 已有权重，可跳过训练并先执行：
+
+```powershell
+$leftCheckpoint = 'D:/2026/code/teleoperation-system-retargeting/outputs/hand_retargeting/checkpoint/models/twohand_h5/linker/world_test_v1/left/model_best.pth'
+$rightCheckpoint = 'D:/2026/code/teleoperation-system-retargeting/outputs/hand_retargeting/checkpoint/models/twohand_h5/linker/world_test_v1/right/model_best.pth'
+```
+
+随后导出：
+
+```powershell
+python -m teleoperation hand export `
+  --input $aligned --output $angles --device $device `
+  --left-checkpoint $leftCheckpoint --right-checkpoint $rightCheckpoint `
+  --batch-size 256 --scale-factor 1.0
+```
+
+`$aligned` 是要推理的对齐文件：可以是双手文件，也可以设为 `$leftAligned` 或 `$rightAligned` 分别推理；单手文件的另一侧输出为无效。分别导出时修改 `$angles`，使用不同输出文件名。
+
+两种方式都用下面的命令检查输出：
+
+```powershell
+python -m teleoperation hand inspect --angle-h5 $angles
+```
+
+推理选择 `--checkpoint`，或成对提供 `--left-checkpoint`、`--right-checkpoint`；不能混用。输出包含左右角度、有效标记、帧号和时间戳。每手 18 维中的第 0 维是固定占位，实际执行关节为 17 个；world 模式的 `--scale-factor` 必须为 `1.0`。
+
+### 2.5 将重定向结果输出到 PyBullet
+
+共享模型或独立模型都已导出到 `$angles`，后续使用相同回放命令。先检查独立 L21 双手：
+
+```powershell
+python -m teleoperation replay l21-hand `
+  --file $angles --hand both --render --speed 1.0
+```
+
+再显示三种机器人的原装手，逐条执行，每次结束后再运行下一条：
+
+```powershell
+python -m teleoperation replay native-hand `
+  --file $angles --robot h1_2 --hand both --render --view hands --loop 1
+
+python -m teleoperation replay native-hand `
+  --file $angles --robot gr1_t2 --hand both --render --view hands --loop 1
+
+python -m teleoperation replay native-hand `
+  --file $angles --robot g1 --hand both --render --view hands --loop 1
+```
+
+`--view full` 看整机，`--speed` 调整速度；原装手回放的 `--loop 0` 无限循环。原装手会丢弃无法表达的 L21 自由度；这里只驱动手指，手臂保持中性姿态。
+
+将 L21 挂到机器人上展示，以及不打开窗口时的检查：
+
+```powershell
+python -m teleoperation replay mounted-hand `
+  --file $angles --robot g1 --hand both --render --speed 1.0
+
+python -m teleoperation replay l21-hand --file $angles --hand both --check
+python -m teleoperation replay l21-hand --file $angles --hand both --headless-replay
+python -m teleoperation replay native-hand --file $angles --robot h1_2 --hand both --report
+```
+
+## 3. 实时：摄像头到推理和仿真
+
+### 3.1 训练模型实时推理与 FK 对比
+
+共享模型使用 2.3 的 `$checkpoint`；独立模型使用两侧权重。显示人手关键点、模型输入和 L21 FK，选择对应命令执行。
+
+**方式 A：共享模型实时推理**
+
+```powershell
+python -m teleoperation hand realtime `
+  --landmark-space world --checkpoint $checkpoint `
+  --camera-index $camera --model-asset-path $handAsset --device $device `
+  --visualize --view iso --robot-radius 0.16 --frames 0
+```
+
+`--frames 0` 持续运行，须配合 `--visualize`；按 `q`、`Esc` 或 `Ctrl+C` 退出。每侧连续 3 帧有效检测后输出角度，丢手后重新积累窗口。
+
+**方式 B：左右手独立模型实时推理**
+
+使用 2.3 训练的两侧权重，或 2.4 设置的 `world_test_v1` 两侧权重：
+
+```powershell
+python -m teleoperation hand realtime `
+  --landmark-space world --left-checkpoint $leftCheckpoint --right-checkpoint $rightCheckpoint `
+  --camera-index $camera --model-asset-path $handAsset --device $device `
+  --visualize --frames 0
+```
+
+只在终端运行有限帧，或保存对比图：
+
+```powershell
+python -m teleoperation hand realtime `
+  --landmark-space world --checkpoint $checkpoint --device $device `
+  --camera-index $camera --model-asset-path $handAsset --frames 300
+
+python -m teleoperation hand realtime `
+  --landmark-space world --checkpoint $checkpoint --device $device `
   --camera-index $camera --model-asset-path $handAsset `
-  --record-results "outputs/hand_retargeting/live_$session.h5"
+  --visualize --headless --frames 300 --snapshot outputs/hand_retargeting/realtime.png
 ```
 
-新版 shared NN 左右手使用同一个 `--checkpoint`。程序在打开相机和 GUI 前检查权重身份，不自动寻找最新权重。`Ctrl+C` 或关闭 PyBullet 窗口停止；`--frames N --headless` 可执行有限运行。侧专用或旧相机 checkpoint 不再作为控制入口接受。
+此入口用于推理与 FK 对比，不保存角度序列；实时 PyBullet 使用下一节。
 
-### 5.2 dex 控制与离线导出
+### 3.2 训练模型实时驱动仿真
 
-先按 [dex 环境重建说明](docs/current-interfaces.md)准备独立环境，再执行：
+同时展示 H1-2、GR1-T2、G1 原装手，每帧推理后直接驱动仿真：
 
 ```powershell
-. ./devtools/dex_native_env.ps1
-if (-not (Test-Path $dexPython)) { throw '缺少 dex 独立环境，请先完成环境重建。' }
-& $dexPython -m pip check
-if ($LASTEXITCODE -ne 0) { throw 'dex 环境依赖检查失败。' }
-
-& $dexPython -m teleoperation hand control `
-  --hand-model g1 --backend dex --hand both `
-  --camera-index $camera --model-asset-path $handAsset
-
-$dexResults = "outputs/hand_retargeting/dex_results_$session.h5"
-& $dexPython -m teleoperation hand export `
-  --input $aligned --output $dexResults --hand-model g1 --backend dex --hand both
-& $dexPython -m teleoperation replay hand-joints --input $dexResults --hand-model g1 --hand both
+python -m teleoperation.applications.realtime_hand_sim `
+  --backend checkpoint --checkpoint $checkpoint --landmark-space world `
+  --camera-index $camera --model-asset-path $handAsset --device $device `
+  --scene robots --hand both --view full --sim-steps 8 --frames 0 `
+  --report outputs/hand_retargeting/realtime_sim.json
 ```
 
-RGB和Vision Pro的正式dex均无需NN权重或人工掌长标定。将`g1`换为其他登记手型即可；VR用`--source visionpro --ip`或`--input-h5`，后端与命令策略相同。
-
-两种方法共用滤波、URDF 有效限位、关节限速和耦合展开。缺手时保持上一条接受命令，恢复时限制首步时间预算。L21 保留网格路径检查；其他原装手没有等价运行时网格检查。方法比较与指标说明见[统一手部规范](docs/current-interfaces.md)。
-
-## 5.5 统一机器人控制、部位显示与命令回放
-
-新主入口按“输入采集一次 → 手部/机械臂并列求解 → 目标规格约束 → 接受命令帧 → 统一输出 → 仿真或录制”组织。RGB 相机和 Vision Pro 在手部重定向入口处是并列来源；相机机械臂使用 SMPLer-X 的身体与腕观测，Vision Pro 机械臂使用腕姿态，二者都在接受命令边界汇合。
+仅显示 L21 双手：
 
 ```powershell
-# 默认只显示并控制一台完整机器人
-& $dexPython -m teleoperation robot control --robot g1 --source camera --backend dex
-
-# 只有右侧机械臂，场景中不加载完整身体
-& $dexPython -m teleoperation robot control --robot g1 --parts arms --side right --source camera --backend dex
-
-# 需要对比时才显式打开多机器人
-& $dexPython -m teleoperation robot control --robots h1_2 gr1_t2 g1 --source camera --backend dex
-
-# 录制统一接受命令；回放不重新推理或求解
-& $dexPython -m teleoperation robot control --robot g1 --input-body $body --parts both --record-results outputs/robot_commands.h5
-& $python -m teleoperation robot replay --robot g1 --input outputs/robot_commands.h5 --headless
+python -m teleoperation.applications.realtime_hand_sim `
+  --backend checkpoint --checkpoint $checkpoint --landmark-space world `
+  --camera-index $camera --model-asset-path $handAsset --device $device `
+  --scene hands --hand both --frames 0
 ```
 
-`--parts both` 显示一台目标的整机，`--parts arms` 和 `--parts hands` 只显示所选侧的原装机械臂或手；`--side left|right|both` 控制侧面集合。多目标必须使用 `--robots`，且至少两个目标。TRON2A 机械臂需要显式相机标定；TRON2A 的 `--geometry simplified` 只表示简化显示几何，不能当作原装网格验收。
+`--frames 0` 持续运行；在摄像头窗口按 `q/Esc`、关闭窗口或按 `Ctrl+C` 停止。`--no-preview` 隐藏摄像头预览，`--headless` 关闭 PyBullet 窗口。此入口目前只支持一份共享 checkpoint；双模型实时推理使用 3.1。报告保存统计信息，不保存角度 H5。
 
-录制格式为 `robot_command_results_v1`，每帧保存目标规格身份、部位关节顺序、接受位置、来源时间及时基、tracking/holding 状态，以及输出回执中的物理步数和步长。回放先完整校验文件，再按录制的步数直接提交命令。
+### 3.3 无需训练的几何重定向
 
-## 6. SMPLer-X 相机机械臂、录制与回放
-
-相机身体链路使用 SMPLer-X S32；MediaPipe Hands 仅提供手指。一次 RGB 采集共享给 Hands 和独立模型工作进程，保留各自时间。手臂使用根相对米制肩、肘、腕及完整旋转链得到的腕朝向，再进入既有重定向、腕对齐、IK 和安全控制。
-
-先按 [SMPLer-X 配置](docs/current-interfaces.md)准备源码、权重、许可人体模型和独立解释器。默认目录为 `.venv/smplerx-assets/SMPLer-X`、`.venv/smplerx-assets/smpler_x_s32.pth.tar`、`datasets/smpl_models` 和 `.venv/smplerx-worker/Scripts/python.exe`；可用对应 CLI 参数覆盖。
-
-以下三机器人入口使用原生目标手 dex 后端，在 dex 独立环境运行，无需 NN 权重或相机人体标定：
+没有 `.pth` 时可直接测试摄像头到三机器人仿真。开始时双手张开，完成每侧 15 帧零位标定。
 
 ```powershell
-$armSession = Get-Date -Format 'yyyyMMdd_HHmmss'
-$body = "outputs/smplerx/$armSession/body.h5"
-
-& $dexPython -m teleoperation.simulation.realtime_teleop `
-  --robot g1 --backend dex --side both --arm-map posture --arm-calibrate-mode hold `
+python -m teleoperation.applications.realtime_hand_sim `
+  --backend geometric --landmark-space world `
   --camera-index $camera --model-asset-path $handAsset `
-  --dump-body $body --report "outputs/smplerx/$armSession/live.json"
-
-# 无相机、无 S32 推理，按原始采集间隔回放。
-& $dexPython -m teleoperation.simulation.realtime_teleop `
-  --robot g1 --input-body $body --backend dex --headless --no-preview `
-  --report "outputs/smplerx/$armSession/replay.json"
-
-& $python -m teleoperation.applications.arm_validation `
-  --input-body $body --output-dir "outputs/smplerx/$armSession/validation"
+  --scene robots --hand both --calibration-frames 15 --smoothing 0.0 --frames 0
 ```
 
-旧三机器人入口现在要求显式选择目标；单目标使用 `--robot g1`，对比使用 `--robot h1_2 --robot gr1_t2 --robot g1`。新主入口推荐使用 `robot control`，默认只构造所选目标。首次加载工作进程约需十余秒，期间机械臂保持。请保持中性姿态等待标定完成。多人、检测框突然换位或离场超过两秒会锁定身体输入，需重开会话并重新标定。
+`--calibration-frames` 调整张手标定帧数，`--smoothing` 调整几何角度平滑。几何算法与训练模型是独立方案。默认 `--backend auto` 仅在权重缺失时选择几何后端；权重契约错误时直接报错。
 
-只录制观测、不启动机器人仿真时使用：
+录制几何角度再回放，可用独立采集入口：
 
 ```powershell
-& $python -m teleoperation hand record-world --frames 300 --max-fps 5 `
-  --camera-index $camera --model-asset-path $handAsset `
-  --output "outputs/smplerx/$armSession/capture.h5"
+python -m teleoperation.applications.camera_record `
+  --seconds 30 --camera-index $camera --model-asset-path $handAsset `
+  --output-h5 "outputs/hand_retargeting/geometric_raw_$session.h5" `
+  --angles-h5 "outputs/hand_retargeting/geometric_angles_$session.h5" `
+  --calibration-frames 15 --smoothing 0.0
+
+python -m teleoperation replay l21-hand `
+  --file "outputs/hand_retargeting/geometric_angles_$session.h5" --hand both --render
 ```
 
-`record-world` 等待首个身体结果后开始指定数量的采集；加 `--no-arms` 仅采集 Hands。组合 H5 保存无损压缩 RGB、原始模型包及最终观测。录制器在保存前持有本次数据，长录制会占用内存和磁盘。
+这个独立入口使用 normalized 采集和几何计算，与第 2 节的 world 模型推理流程不同。
 
-三机器人手指使用各自原生 HandSpec。NN 后端用重复的 `--hand-checkpoint MODEL PATH` 为每种目标指定 shared 权重；dex 使用掌长规范，无需相机 dex 标定。`--input-npz` 仅支持手指调试，身体与腕观测使用上述身体录制格式。
+### 3.4 FFG 左手离线静态验收
 
-当前实测的五分钟 S32 单模型静态图片运行得到 1,604 个新结果、5.34 Hz、p95 234 ms，未达到 10 Hz / p95 150 ms 目标。40 个真实模型结果完成 H5 往返和三机器人回放；这些输入是重复静态图片。真实相机、动态动作、遮挡及组合负载连续运行仍待验收，见[回归与验收状态](docs/current-interfaces.md)。
-
-## 7. Vision Pro 专用流程
-
-Vision Pro 与RGB在正式手部重定向中并列：`hand control --source visionpro`或快捷`hand vr --backend nn|dex`使用共同契约和后端。下面的`--backend transhandr`仅用于显式复现上游权重，其左传感器到右L21、三帧和固定缩放语义保留；该专用权重不能冒充统一shared模型。统一NN可复用数值规范匹配的目标手shared权重，详见[兼容性说明](docs/unified-hand-input.md)。
-
-先配置 `$vrCheckpoint` 为真实上游权重、`$vrRaw` 为已有的 Vision Pro 原始 H5：
+从仓库根目录在 `teleoperation` 环境运行以下命令。映射示例启用四指的 MCP 和 PIP
+屈伸以及拇指的 CMC 屈曲、MCP 和 IP。拇指指尖标定跨度小于 0.05 rad 时，
+脚本会记录原因并将 IP 保持在 L21 参考位。准备一份左手 FFG 录制 H5 和对应的
+采集标定，将两者的完整路径分别填入 PowerShell 变量。
 
 ```powershell
-$vrCheckpoint = 'D:/2026/code/TransHandR/TransHandR/checkpoint/models/thumb3/linker/model_final.pth'
-$vrRaw = '<Vision Pro 原始录制.h5>'
-& $python -m teleoperation hand vr `
-  --backend transhandr `
-  --input-h5 $vrRaw --checkpoint $vrCheckpoint `
-  --source-hand left --hand right --scene hands --device cpu --frames 120 `
-  --report "outputs/hand_retargeting/vr_replay_$session.json"
+$ffgH5 = Read-Host 'Left FFG capture H5 path'
+$ffgCalibration = Read-Host 'Left FFG calibration JSON path'
+$ffgMap = 'gloves/configs/ffg_l21_left_mapping.example.json'
+python -B devtools/ffg_l21_static_benchmark.py --ffg-calibration $ffgCalibration --ffg-map $ffgMap $ffgH5
+python -B devtools/ffg_l21_static_benchmark.py --ffg-calibration $ffgCalibration --ffg-map $ffgMap --preview $ffgH5
+python -B devtools/ffg_l21_static_benchmark.py --ffg-calibration $ffgCalibration --ffg-map $ffgMap --ik --inject-ik-failure --stride 200 $ffgH5
 ```
 
-实时连接将 `--input-h5 $vrRaw` 换为 `--ip '<头显地址>'`，并安装实时 SDK。数值来源、源码哈希、左右侧边界适配和完整命令见 [TransHandR VR 文档](docs/current-interfaces.md)。VR 手部入口不生成肩肘数据。
+第一条命令报告角度换算、静态关节回读和异指间隙拦截。第二条命令打开 PyBullet 窗口，按
+H5 时间戳播放左手姿态。可用 `--speed 0.5` 慢放，用鼠标旋转或缩放视角。
+播完后窗口停在最后一帧，按 `Q` 或关闭窗口退出。第三条命令需要 SciPy，
+还会用 L21 自身的 FK 目标检查 IK 求解及不可达目标的保持行为。回读误差衡量
+静态仿真关节是否收到正确的目标角。用同次标定和逐指动作核对实际通道方向与截断情况。
+通道选择、上游方法和离线对比见 [FFG 到 L21 映射调研](docs/ffg-l21-mapping.md)。
 
-训练、三机器人相机和TRON2A仍使用`camera_palm_length_window3_v1`；正式RGB/VR手部控制默认使用`hand_palm_length_window3_v1`。三机器人手指直接输出目标手原生关节。TransHandR VR内部18D数值保留在专用模型边界，对外为L21原生17D；TransHandR仅支持`--scene hands`，统一VR控制按目标手选择场景。
+### 3.5 FFG 原装手仿真验收
 
-TRON2A 的 `dual camera --with-hands` 使用一份新版 L21 shared checkpoint；`dual export --hand-joints <hand_joint_results_v1.h5>` 读取已接受原生命令。双臂实时输入使用`RawTeleopObservation`。
-
-## 8. 接口与验证
-
-当前保留的 contracts、旧接口清理清单、VR 上游源码路径与哈希见 [当前接口](docs/current-interfaces.md)。任务基准 `sim run` 保留；删除的是旧 `applications/demo` 模拟VR/手套管线、`sim demo-joints` 和旧原装手有损展示入口。
+在仓库根目录使用含 PyBullet 和 h5py 的 `teleoperation` 环境。以下命令按原始 H5
+时间戳，在同一个 PyBullet 场景回放 H1-2、GR1-T2 和 G1 的原装手。
 
 ```powershell
-& $python -m unittest discover -s tests
-& $python -m teleoperation hand control --help
-& $python -m teleoperation.simulation.realtime_teleop --help
-& $python -m teleoperation dual export --help
+$env:PYTHONPATH = "$PWD/src;$PWD/gloves/src"
+$ffgH5 = "gloves/outputs/sessions/ffg_left_20261126_165229.h5"
+python -B -m teleoperation.applications.ffg_native_replay $ffgH5 --report outputs/ffg_native_acceptance.json
+python -B -m teleoperation.applications.ffg_native_replay $ffgH5 --preview
 ```
 
-软件回归和静态图片推理不代替真实相机、头显、操作者变化与实体硬件连续验收。
+将 `$ffgH5` 指向自己的录制即可复验。默认读取 H5 内嵌标定，可用
+`--left-calibration` 或 `--right-calibration` 指定对应手套的 JSON。预览按 `Q` 退出，
+`--speed 0.5` 可慢放。退出码 0 表示完成回放，三台机器人的已录制侧均有有效命令和实测运动，
+未录制侧的目标保持参考位。JSON 按机器人和侧别报告绑定、帧数、关节行程和最大回读误差。
 
-## 9. 代码维护入口
+各手的开合端点见 [映射配置目录](gloves/configs/)。H1-2 和 GR1-T2 的从动关节按各自
+URDF 联动。G1 的食指和中指分别控制两节。端点是仿真初值，拇指旋转的方向和幅度需用隔离动作确认。
 
-机器人正式控制与回放使用`robot control/replay`；手部训练、导出和独立手场景继续使用`hand`命令。各入口的实现归属、保留诊断工具和录制格式见[代码归属表](docs/current-interfaces.md#当前代码归属)。本次清理没有改变重定向算法或训练数据契约。
+### 3.6 FFG 实时驱动原装手
 
-Windows三个启动脚本仍保留给既有IDE配置使用，共用`devtools/windows_runtime.py`，用于旧相机预览/诊断；必须显式`--robot`，`--check`核对当前后端依赖及SMPLer-X路径。手/臂正式验收推荐上面的统一机器人入口。
+把手套接到电脑，从仓库根目录运行统一的 `robot control`。将串口和标定路径换成当前手套的实际值。
+PyBullet 窗口会显示三台原装手的动作。
 
-仿真任务的判据、时间统计和已知限制见[仿真评估说明](docs/SIM_EVALUATION.md)。
+```powershell
+$env:PYTHONPATH = "$PWD/src;$PWD/gloves/src"
+$ffgPort = Read-Host '左手套串口'
+$ffgCalibration = 'gloves/outputs/calibration/ffg_left_calibration_20261126_165224.json'
+python -B -m teleoperation robot control `
+  --source ffg --robots h1_2 gr1_t2 g1 --parts hands --side left `
+  --left-port $ffgPort --left-calibration $ffgCalibration
+```
 
-2026-11-14 的[分支集成记录](docs/branch-integration-2026-11-14.md)包含 GR1 参考姿态和拟合迁移要求；GR1 旧拟合需要重新生成。
+单台机器人使用 `--robot g1`、`--robot h1_2` 或 `--robot gr1_t2`。双手使用
+`--side both`，再提供 `--right-port` 和 `--right-calibration`。关闭 PyBullet 窗口或
+按 `Ctrl+C` 停止。窗口由统一入口自动打开。
+
+使用 `--headless --frames 300 --report outputs/ffg-live.json` 可执行有帧数限制的无窗口验收。
+报告按侧记录有效样本、重复、失效和超时计数以及已接收样本的最大年龄。默认样本超时为
+100 ms，可用 `--ffg-age-ms` 调整。失联侧保持最后一次接受的关节目标。
+`--record-results outputs/ffg-live.h5` 保存已下发的命令，可交给 `robot replay`。
+
+## 4. 扩展：身体采集、双臂和任务仿真
+
+### 4.1 同步采集手部与肩、肘、腕
+
+需要 `$poseAsset` 文件。保存 normalized/world 手部及身体点，不自动对齐；手部训练前执行 `hand align`。
+
+```powershell
+Test-Path $poseAsset
+$bodyRaw = "outputs/hand_body_capture/body_$session.h5"
+$bodyAligned = "outputs/hand_body_capture/aligned_body_$session.h5"
+
+python -m teleoperation hand record-world `
+  --camera-index $camera --model-asset-path $handAsset --pose-model-asset-path $poseAsset `
+  --width 640 --height 480 --fps 30 --max-fps 5 --frames 300 `
+  --pose-min-visibility 0.2 --output $bodyRaw
+
+python -m teleoperation hand align `
+  --input $bodyRaw --output $bodyAligned --landmark-space world
+```
+
+`--max-fps` 限制实际采集频率，`0` 取消限速。将第 2 节的 `$aligned` 改为 `$bodyAligned` 可训练手部。手与身体 world 原点不同；身体数据还需坐标、单位和时间戳适配才能用于双臂 IK。
+
+### 4.1.1 TRON2A 摄像头中性姿态标定（第 1 步）
+
+`dual calibrate-camera` 使用同一摄像头帧和同一原始 Unix 毫秒检测时间戳获取 Hands 与 Pose，另外用单调时钟产生相对秒时间。只预览骨架、采集中性姿态和保存 JSON，不驱动机器人；TRON2A 参考末端由 URDF FK 计算，不依赖 mesh。
+
+下面是一组**用于标定流程审核的配置示例**。关节顺序为近端 pitch/roll/yaw、elbow、腕部 yaw/pitch/roll，单位为弧度；旋转按行展开。示例单位旋转和尺度不是测出的相机外参，关节姿态只验证 URDF 限位，不保证碰撞安全。实际坐标映射、工作空间和参考姿态需按安装情况设置。
+
+```powershell
+python -m teleoperation dual calibrate-camera --help
+
+python -m teleoperation dual calibrate-camera `
+  --camera-index 0 `
+  --model-asset-path datasets/hand_landmarker.task `
+  --pose-model-asset-path datasets/pose_landmarker_lite.task `
+  --urdf assets/tron2-robot-description/tron2a/DACH_TRON2A/urdf/robot.urdf `
+  --output outputs/calibration/tron2a_camera_neutral.json `
+  --safe-q-left 0 0 0 -0.5 0 0 0 --safe-q-right 0 0 0 -0.5 0 0 0 `
+  --rotation 1 0 0 0 1 0 0 0 1 --scale 1 1 1 `
+  --workspace-min -1 -1 -1 --workspace-max 1 1 1 `
+  --samples 60 --pose-min-visibility 0.7 --stability-tolerance 0.015 `
+  --min-elbow-bend 10 --max-elbow-bend 100 --max-sample-gap 0.5 `
+  --timeout 120 --max-frames 3000
+
+python -c "from teleoperation.retargeting.arm.calibration import ArmCalibration; c=ArmCalibration.load('outputs/calibration/tron2a_camera_neutral.json'); print(c.human_neutral_wrist, c.metadata['extrinsics_calibrated'])"
+```
+
+摄像头打开后自动开始计数。左右手臂均需肩、肘、腕 world 数据完整且达到可见度阈值，双肘稍屈。稳定性使用每侧肘、腕相对本侧肩部的位置，窗口内与均值的最大距离不超过 `--stability-tolerance`（米）。遮挡、低可见度、伸直/过度弯肘或采集间断会清空窗口；运动超过阈值从当前帧重新计数。默认连续 60 帧通过后保存并关闭；按 q、Esc、关闭窗口或 Ctrl+C 取消且不保存。输出已存在会在打开摄像头前拒绝；再次运行选择新文件名。`--no-preview` 可关闭窗口。
+
+标定保存 `human_neutral_wrist = mean(wrist_world - shoulder_world)`，保留各侧 FK 参考位姿、配置的旋转/尺度/额外偏移、工作空间、安全参数、URDF 关节限位及采样帧号和两种时间。`extrinsics_calibrated=false` 明确表示没有自动估计完整相机外参；手部安装位姿为未标定的单位占位值。第 2 步的摄像头入口使用肩部相对的 Pose world 米制坐标；实时控制统一使用下节的 `robot control`。
+
+合成验收样例：[tron2a_camera_neutral.synthetic.json](tests/fixtures/tron2a_camera_neutral.synthetic.json)，使用合成肩肘腕及真实 TRON2A URDF FK，不能替代现场标定。其左右参考腕为 `[0, 0.45, -0.15]` 和 `[-0.1, 0.45, -0.1]` 米。测试命令（未安装 editable 包时先执行 `$env:PYTHONPATH = (Join-Path (Get-Location) 'src')`）：
+
+```powershell
+python -m unittest tests.test_mediapipe_input tests.test_pose_mediapipe tests.test_mediapipe_tron2a
+python -m unittest discover -s tests
+```
+
+人工审核：确认未镜像预览的左右标记；遮挡一侧时只有该侧状态失效、恢复后重新计数；稳定稍屈肘能生成并重新加载 JSON；取消不保存；取消或完成后换输出文件名再次启动摄像头。真实摄像头和窗口验收需现场执行。第 1 步仅采集标定；以下第 2 步通过统一入口驱动仿真。
+
+### 4.1.2 统一入口驱动 TRON2A 双臂和 L21 双手
+
+先运行 4.1.1 的 `dual calibrate-camera` 采集真人标定。四种机器人现在共用
+`robot control` 的采集、会话、手部工厂、命令执行及录制流程。TRON2A 双臂仍使用
+经标定的 Pose world 映射、Robotics Toolbox LM IK 和独立的速度/加速度安全控制。
+`--arm-ik-solver paper/pybullet` 仅配置 H1-2、GR1-T2、G1。
+
+```powershell
+$python = 'D:\Anaconda\envs\teleoperation\python.exe'
+$env:PYTHONPATH = Join-Path (Get-Location) 'src'
+& $python -B -m teleoperation robot control `
+  --robot tron2a_l21 --source camera --parts both --side both --backend dex `
+  --tron2a-urdf assets/tron2-robot-description/tron2a/DACH_TRON2A/urdf/robot.urdf `
+  --tron2a-calibration outputs/calibration/tron2a_camera_neutral.json `
+  --tron2a-orientation-mode fixed --geometry simplified --preview `
+  --model-asset-path datasets/hand_landmarker.task `
+  --pose-model-asset-path datasets/pose_landmarker_lite.task `
+  --record-results outputs/robot/tron2a_commands.h5 `
+  --report outputs/robot/tron2a_control.json
+```
+
+已有 `assets/Tron2a/` 时可显式改用 `--tron2a-urdf assets/Tron2a/urdf/robot.urdf`。
+`--parts arms/hands/both` 选择控制部位，`--side left/right/both` 选择侧别。
+仅控制手时省略 `--tron2a-calibration` 和 `--tron2a-urdf`；仅控制手臂无需 NN 权重。
+将 `--robot tron2a_l21` 换成 `--robots g1 tron2a_l21`，可用一次相机采集在一个物理场景中驱动两台机器人。
+TRON2A 的默认基座高度为 0.8 m；标定映射仍在机器人基座坐标系中执行。
+
+`--backend dex` 使用统一的 L21 原生向量优化，无需权重。
+NN 模式改用 `--backend nn --hand-checkpoint l21 <L21-shared-model.pth>`。
+此权重必须属于统一的掌长归一化 shared 格式；旧 L21 18 维共享或左右成对权重不能直接用于新入口。
+三帧预热、单侧丢手清空窗口、关节滤波和限速均复用统一流程。
+
+`--tron2a-orientation-mode fixed/forearm` 默认 fixed；`--pose-min-visibility` 默认取自标定。
+短时丢 Pose 制动，持续丢失后平缓回 `safe_q`；记录分别使用 `braking` 和 `returning` 状态，
+不会把这些安全动作标成当前有效跟踪。单侧手臂、另一侧手臂及手指独立更新。
+相机预览不镜像，显示原始手部/手臂骨架与 TRON2A 控制状态；q、Esc、关闭窗口或 Ctrl+C 可退出。
+`--headless` 关闭仿真 GUI，使用时省略 `--preview`。
+
+`--geometry full` 加载完整网格，缺失时报错；simplified 保留运动链与惯性、替换网格并关闭 TRON2A 主体碰撞，
+只适合运动学验证，不能据此验收抓取接触。L21 通过标定的安装变换实际挂载，安装偏移需人工确认。
+真人标定只采集中性参考，不自动估计完整相机外参，也不自动测量手部安装位姿。
+
+### 4.1.3 统一命令录制与回放
+
+新录制格式为 `robot_command_results_v3`，保存实际接受的部位关节命令、传感器时间、控制时间、
+执行回执、物理步数、基座位置、安全参考、手部安装变换、标定和权重身份以及分离的 IK/命令 FK/实际跟踪误差统计。
+读取端兼容 v1/v2。新录制使用：
+
+```powershell
+& $python -B -m teleoperation robot replay --robot tron2a_l21 `
+  --input outputs/robot/tron2a_commands.h5 --geometry simplified --headless
+```
+
+回放直接执行已记录命令，不重新采集、推理或求解 IK。
+旧 `dual camera` 和 `dual realtime` 实时命令已移除。标定采集和下一节的旧 48 维文件导出/回放继续提供。
+
+自动验证：`python -B -m unittest tests.test_mediapipe_tron2a tests.test_native_control_alignment`，
+以及 `python -B -m unittest discover -s tests`。测试使用 `tests/fixtures/tron2a.urdf` 的固定版本 URDF，
+覆盖标定、映射、IK、安全状态、共享物理、手部 NN/Dex、录制回放和异常释放。
+现场仍需确认左右方向、连续性、遮挡恢复、延迟、完整模型外观和实际安装位置。
+
+### 4.2 TRON2A 双臂离线导出与回放
+
+先准备符合 [数据契约](docs/contracts.md) 的上身观测 H5、同帧号和秒时间戳的手部角度 H5、实际标定 JSON。仓库目前没有 `configs/tron2a_dach_calibration.example.json`，标定字段以 `src/teleoperation/retargeting/arm/calibration.py` 的 `ArmCalibration.load()` 为准。
+
+以下是待提供文件的路径，须改成实际文件；普通 `record-world` 文件不能直接代替已适配的 `$observations`。
+
+```powershell
+$observations = 'outputs/dual/observations.h5'
+$dualAngles = 'outputs/dual/hand_angles.h5'
+$calibration = 'outputs/calibration/tron2a.json'
+$urdf = 'assets/tron2-robot-description/tron2a/DACH_TRON2A/urdf/robot.urdf'
+$commands = 'outputs/dual/commands.h5'
+
+python -m teleoperation dual export `
+  --observations $observations --angle-h5 $dualAngles `
+  --calibration $calibration --urdf $urdf --output $commands
+
+python -m teleoperation dual replay `
+  --command-h5 $commands --calibration $calibration --urdf $urdf --fps 30
+```
+
+输出是 TRON2A 双臂 14 维加 L21 双手 34 维的 48 维命令，不能直接用于 H1-2、GR1-T2、G1 原生动作回放。
+
+### 4.3 实时入口迁移
+
+原适配器实时命令已退役。真人摄像头遥操作统一使用 4.1.2 的 `robot control`；
+旧观测与角度 H5 的离线导出继续使用 4.2，不将历史文件伪装成带真实执行回执的新录制。
+
+### 4.4 仿真任务与原生动作回放
+
+任务入口使用演示控制器；手部重定向展示使用 2.5 或 3.2。
+
+```powershell
+# PyBullet 任务演示，保存 episode 观测
+python -m teleoperation sim run `
+  --task pushcube --robot h1_2 --demo --data-dir outputs/sim
+
+# 无窗口、无记录运行单次任务
+python -m teleoperation sim run --task pushcube --robot h1_2 --no-render --no-record
+
+# Level 1 任务基准测试
+python -m teleoperation sim run --benchmark --robot g1 --trials 5 --no-render --no-record
+
+# 关节展示
+python -m teleoperation sim demo-joints
+
+# 回放仓库自带原生动作样例
+python -m teleoperation replay actions `
+  --file datasets/samples/actions_demo_h1_2.h5 --robot h1_2 --render
+
+# 生成原生动作文件并在无窗口模式运行
+python -m teleoperation replay actions `
+  --dummy --steps 120 --robot g1 --no-render --save-actions outputs/sim/actions_g1.h5
+```
+
+`replay actions` 读取动作序列；`sim run` 记录的 episode 主要保存观测，格式不同。原生动作维数：H1-2 为 38、GR1-T2 为 36、G1 为 28。
+
+## 5. 在哪里修改参数
+
+**临时调整：改命令行参数或 1.2 的变量。永久调整：改下面的默认配置。** 数据坐标契约、权重和网络结构必须匹配。
+
+### 5.1 常用命令参数
+
+| 环节 | 参数 | 默认值或用途 |
+|---|---|---|
+| 手部采集 | `--camera-index`、`--width`、`--height`、`--fps` | `0 / 640 / 480 / 30` |
+| 手部采集 | `--frames`、`--hand-side`、`--output`、`--aligned-output` | 默认持续录制、双手；指定输出文件 |
+| 身体采集 | `--frames`、`--max-fps`、`--pose-min-visibility` | `30 / 5.0 / 0.2` |
+| 训练 | `--epochs`、`--batch-size`、`--learning-rate` | `100 / 64 / 0.0001` |
+| 训练 | `--val-ratio`、`--early-stopping-patience`、`--seed` | `0.2 / 20 / 1234` |
+| 训练 | `--hand-side`、`--run-name`、`--checkpoint-root` | 模型手侧、实验名、输出根目录 |
+| 推理 | `--checkpoint` 或双侧 checkpoint | 选择实际训练权重 |
+| 导出 | `--batch-size`、`--device`、`--output` | 默认批次 `256`，设备 `auto/cpu/cuda` |
+| 实时 FK | `--view`、`--robot-radius`、`--frames` | `iso / 0.16 / 300`；world 使用米制显示比例 |
+| 实时仿真 | `--backend`、`--scene`、`--sim-steps` | `auto / robots / 8` |
+| 几何后端 | `--calibration-frames`、`--smoothing` | `15 / 0.0` |
+| 回放 | `--render`、`--hand`、`--speed` | 打开窗口、手侧、播放速度 |
+| 原装手回放 | `--limit-mode`、`--view`、`--loop` | `clamp / full / 1` |
+| 双臂 | `--calibration`、`--urdf`、`--adapter` | 标定文件、机器人模型、输入适配器 |
+
+`hand train/export` 默认设备 `auto`；实时入口只接受 `cpu/cuda`，默认 `cpu`。本 README 用 `$device` 显式统一设置。
+
+### 5.2 默认配置与实现位置
+
+| 要修改的内容 | 文件与位置 |
+|---|---|
+| 训练轮次、批次、学习率、验证比例、早停 | [config.py](src/teleoperation/retargeting/hand/config.py) → `TrainingConfig` |
+| 优化器、调度器、梯度裁剪、损失权重 | 同文件 → `weight_decay`、`optimizer_eps`、`scheduler_*`、`gradient_clip_norm`、`loss_weights` |
+| 网络层数、嵌入维度、注意力头数 | 同文件 → `ModelConfig`；实现见 [transformer.py](src/teleoperation/retargeting/hand/transformer.py) |
+| 默认设备、摄像头编号、导出批次、FK 显示范围 | 同文件 → `RuntimeConfig` |
+| 统一 CLI 选项、采集分辨率等默认值 | [schemas.py](src/teleoperation/cli/schemas.py) → 对应命令函数 |
+| 模型、数据、URDF 默认路径 | [paths.py](src/teleoperation/paths.py) |
+| 实时仿真、几何标定、预览默认值 | [realtime_hand_sim.py](src/teleoperation/applications/realtime_hand_sim.py) → `build_parser()` |
+| 独立几何采集默认值 | [camera_record.py](src/teleoperation/applications/camera_record.py) → `build_parser()` |
+| 数据窗口、训练/验证划分、优化过程 | [dataset.py](src/teleoperation/learning/dataset.py)、[trainer.py](src/teleoperation/learning/trainer.py)、[training.py](src/teleoperation/applications/training.py) |
+| 损失公式 | [losses.py](src/teleoperation/learning/losses.py) → `hand_loss()` |
+| 三帧、25 点、18 维等共享常量 | [constants.py](src/teleoperation/contracts/constants.py) |
+| 坐标对齐、几何求角、角度滤波 | `src/teleoperation/retargeting/hand/` 下的 `alignment.py`、`geometric.py`、`postprocessing.py` |
+| 原装手映射和限位处理 | [native_hand.py](src/teleoperation/robots/native_hand.py) |
+| 双臂坐标、工作空间、超时、加速度 | 实际标定 JSON；字段见 [calibration.py](src/teleoperation/retargeting/arm/calibration.py) |
+| 物理环境、机器人加载、任务 | `src/teleoperation/simulation/` 下的 `environment.py`、`robot_loader.py`、`tasks/` |
+
+`loss_weights` 默认 `(500,500,10,500,0.01,500)`，依次对应 `vec/pos/collision/thumb/tip_distance/thumb2`。未开放 CLI 的设置在配置文件修改；改变网络结构后需重新训练或使用结构兼容权重。
+
+## 6. 坐标兼容与诊断
+
+新采集、实时手部和实时仿真默认 **world 米制模式**，尺度固定 `1.0`。训练/导出由对齐 H5 声明确定模式；world 数据需要 world 权重，旧 normalized 权重不能混用。
+
+| 模式 | 对齐契约 | 实时省略权重时的默认实验目录 |
+|---|---|---|
+| `world` | `mediapipe_world_palm_local_to_l21_v1` | `world_palm_local_v1` |
+| `normalized` | `palm_local_to_l21_v1` | `palm_local_v2` |
+
+默认实验目录在 `outputs/hand_retargeting/checkpoint/models/twohand_h5/linker/` 下。本文显式使用 `$checkpoint`，自定义实验不会自动成为默认权重。
+
+旧 normalized 数据使用独立流程；先将变量改成实际文件路径：
+
+```powershell
+$oldRaw = 'datasets/raw/visual_hand_data_left_20261009_200808.h5'
+$oldAligned = "outputs/hand_retargeting/aligned_normalized_$session.h5"
+$oldCheckpoint = 'outputs/hand_retargeting/checkpoint/models/twohand_h5/linker/palm_local_v2/model_best.pth'
+
+python -m teleoperation hand align `
+  --input $oldRaw --output $oldAligned --landmark-space normalized
+
+python -m teleoperation hand export `
+  --input $oldAligned --checkpoint $oldCheckpoint `
+  --output "outputs/hand_retargeting/angles_normalized_$session.h5" --device $device
+
+python -m teleoperation hand realtime `
+  --landmark-space normalized --checkpoint $oldCheckpoint --device $device `
+  --camera-index $camera --model-asset-path $handAsset --visualize --frames 0
+```
+
+查询完整参数，或在完成双模型训练后检查 FK、损失和梯度：
+
+```powershell
+python -m teleoperation hand record --help
+python -m teleoperation hand train --help
+python -m teleoperation hand export --help
+python -m teleoperation hand realtime --help
+python -m teleoperation.applications.realtime_hand_sim --help
+python -m teleoperation replay native-hand --help
+python -m teleoperation dual --help
+
+python -m teleoperation tools verify-p0 `
+  --input $aligned --left-checkpoint $leftCheckpoint --right-checkpoint $rightCheckpoint
+
+python -m teleoperation tools show-robots
+python -m teleoperation tools show-all-hands --file $angles
+```
+
+补充说明：[数据契约](docs/contracts.md)、[米制采集](docs/world-landmark-capture.md)、[架构](docs/architecture.md)、[阶段汇报材料](present/README.md)。生产代码在 `src/teleoperation/`，完整流程入口在 `applications/`。

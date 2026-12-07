@@ -1,0 +1,18 @@
+{
+  "task_id": 6,
+  "task": "ballmug",
+  "robot": "gr1_t2",
+  "status": "success",
+  "report": "F:\\simulation_platform\\paper_figures\\gr1_t2\\task_06_ballmug\\best_trial_recovery.json",
+  "telemetry": null,
+  "error": null,
+  "note": "最好试次摘要由 Codex 会话日志恢复；鼠标仅复位初始球，机器人完成抓取和放置；原始完整 JSON/遥测已被后续运行覆盖",
+  "image_counts": {
+    "start": 1,
+    "grasp": 2,
+    "release": 2,
+    "final": 1,
+    "legacy": 21
+  },
+  "updated": "2026-12-03 14:19:34"
+}

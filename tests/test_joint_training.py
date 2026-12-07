@@ -7,10 +7,10 @@ import unittest
 
 import torch
 
-from teleoperation.applications.hand_align import align_h5
-from teleoperation.learning.trainer import train_joint_models
+from teleoperation.applications.native_hand_align import align_h5
+from teleoperation.learning.joint_trainer import train_joint_models
 from teleoperation.paths import training_run_directory
-from teleoperation.contracts.coordinates import PALM_LENGTH_PROFILE
+from teleoperation.contracts.native_coordinates import PALM_LENGTH_PROFILE
 from tests.test_world_hand_pipeline import save_raw, world_frame
 from tests.test_joint_checkpoints import SMALL
 
@@ -18,7 +18,7 @@ from tests.test_joint_checkpoints import SMALL
 class JointTrainingTests(unittest.TestCase):
     def test_strict_weight_initialization_is_preflighted_for_every_target(self):
         from unittest.mock import patch
-        from teleoperation.learning import trainer
+        from teleoperation.learning import joint_trainer as trainer
         from teleoperation.retargeting.hand.predictor import build_joint_model
         from teleoperation.retargeting.hand.checkpoint import shared_joint_checkpoint_payload,save_joint_checkpoint
         from teleoperation.robots.hand_spec import load_hand_spec

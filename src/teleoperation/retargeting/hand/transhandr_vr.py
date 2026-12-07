@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from teleoperation.contracts.coordinates import COORDINATE_ALIGNMENT
+from teleoperation.contracts.native_coordinates import COORDINATE_ALIGNMENT
 from teleoperation.contracts.hand import HandWindow
 from .angles import canonical_to_native_angles
 from teleoperation.data.checkpoint import read_checkpoint

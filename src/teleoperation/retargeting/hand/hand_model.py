@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from teleoperation.contracts.hand import HandWindow
-from teleoperation.contracts.coordinates import validate_palm_length_contract
+from teleoperation.contracts.native_coordinates import validate_palm_length_contract
 from teleoperation.robots.hand_spec import HandSpec
 from teleoperation.robots.hand_kinematics import read_hand_tree
 

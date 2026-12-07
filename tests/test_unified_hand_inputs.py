@@ -10,7 +10,7 @@ import torch
 
 from teleoperation.contracts.observations import RawHandFrame
 from teleoperation.applications import hand_processing
-from teleoperation.applications.hand_processing import MediaPipePalmLocalPipeline
+from teleoperation.applications.native_hand_processing import MediaPipePalmLocalPipeline
 from teleoperation.cli import build_parser, main
 from teleoperation.robots.hand_spec import load_hand_spec
 from teleoperation.retargeting.hand.topology import expand_hand21_to25
@@ -132,12 +132,12 @@ class UnifiedHandInputTests(unittest.TestCase):
 
     def test_camera_workflow_uses_shared_pipeline_and_keeps_source(self):
         from unittest.mock import Mock, patch
-        from teleoperation.applications.hand_realtime import MediaPipeCameraWorkflow
+        from teleoperation.applications.native_hand_realtime import MediaPipeCameraWorkflow
         from dataclasses import replace
         capture = Mock()
         capture.next_observation.side_effect = [
             replace(paired_observations(i)[0], source='mediapipe_hands') for i in range(3)]
-        with patch('teleoperation.applications.hand_realtime.MediaPipeCameraInput', return_value=capture):
+        with patch('teleoperation.applications.native_hand_realtime.MediaPipeCameraInput', return_value=capture):
             with MediaPipeCameraWorkflow('asset.task', input_profile='hand_palm_length_window3_v1') as camera:
                 for _ in range(3):
                     window = camera.next_window()
@@ -157,7 +157,7 @@ class UnifiedHandInputTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pipeline.process_window(raw)
 
-    @unittest.skipUnless(importlib.util.find_spec('dex_retargeting'), 'requires dex environment')
+    @unittest.skipUnless(all(importlib.util.find_spec(name) for name in ('dex_retargeting', 'nlopt', 'pinocchio')), 'requires Dex, NLopt and Pinocchio runtime')
     def test_same_dex_solver_for_both_devices_all_targets(self):
         from teleoperation.retargeting.hand.dex_native import NormalizedDexRetargeter
         from teleoperation.retargeting.hand.joint_commands import JointCommandPipeline
