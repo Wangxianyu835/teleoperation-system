@@ -292,6 +292,49 @@ GR1-T2 最接近，G1 和 H1-2 的上臂方向明显偏配。报告增加每台
 
 报告：`outputs/vr_arm_quickcheck/vr_arm_elbow_static_v2_20261207.json`
 
+## 16:10：抬臂幅度回归与论文链路对照
+
+### 现场回归
+
+用户报告“最初右臂可以抬，现在基本不动”。用同一抬臂动作对照：
+
+| 版本 | 目标腕 z 行程 | 实际腕 z 行程 | IK 拒绝 |
+|---|---:|---:|---:|
+| 最初 `a599c5f` | 342.7 mm | 304.6 mm | 0 |
+| 固定肩移版本 | 183.3 mm | 179.8 mm | 0 |
+| 回退动态肩移后 | 273.6 mm | 270.3 mm | 0 |
+
+直接根因是 15:50 的“VR 强制固定肩锚点”：它消除了高位反馈，但同时把
+正常抬臂的竖直幅度砍掉约一半。该行为已回退，`target_shoulder_shift()`
+重新使用当前肩链接相对加载锚点的位移；高位越界问题因此重新成为未解决项，
+不能沿用之前“高位已修复”的结论。
+
+新三机器人工具另有一个独立问题：直臂抬高手掌 25 点丢失时，
+`next_frame()` 返回 `None`，工具错误地跳过了整帧；现在只要腕/臂数据仍在
+就继续驱动，手点只用于腕姿态。
+
+### 原论文源码核对
+
+- `tv_wrapper_g1.py::get_data()` 输出的是腕 4x4 位姿：转机器人坐标、
+  减去头显平移、再加机器人基座偏移。
+- `tv_ik_g1.py::TV_IK.ik_fun()` 只调用
+  `G1_ArmIK.solve_ik(left_wrist, right_wrist)`。
+- `G1_ArmIK.solve_ik()` 的目标是腕位置 + 腕旋转、平滑项和正则项；
+  没有肘位置任务。
+- H1-2 / GR1-T2 的 `tv_ik_*` 使用 PINK `FrameTask`，同样只设腕目标，
+  `PostureTask` 只做零空间参考。
+
+因此正式 VR 链路现在设置为：
+
+- `source_uses_wrist_only_ik()` 对 AVP 返回 `True`；
+- `elbow_target_used=False`；
+- 操作者肘弯不再作为 VR IK 的 posture 目标；
+- 腕姿态仍由 `hand_frame` 进入 IK。
+
+这与原论文的“腕驱动、肘由 IK 解”一致。当前仍未完全等同论文的部分是：
+腕位置仍由本地 `posture` 映射生成，而不是原版“头显相对绝对腕位姿 + 基座偏移
++ 臂长缩放”。下一步若仍需要幅度/方向修正，应替换这一位置源。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`

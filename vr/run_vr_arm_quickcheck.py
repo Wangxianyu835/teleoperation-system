@@ -61,8 +61,8 @@ def _bridge_inputs(driver):
     return links, anchors
 
 
-def _solve_and_apply(driver, side, positions, elbows, hand_frame, bend_deg):
-    """Match the production order: H1/GR1 position-first, G1 combined."""
+def _solve_and_apply(driver, side, positions, hand_frame):
+    """Match the paper: send the wrist pose only and let IK choose the elbow."""
     reports = {}
     for robot, adapter in driver.ik.items():
         if driver.track_posture:
@@ -71,13 +71,10 @@ def _solve_and_apply(driver, side, positions, elbows, hand_frame, bend_deg):
             side, hand_frame, source="base") if hand_frame is not None else None
         if robot == "g1":
             values = adapter.solve(
-                side, positions[robot], source="base", elbow=elbows.get(robot),
-                orientation=hand_orientation, orientation_frame="absolute",
-                posture=adapter.posture_from_bend(side, bend_deg))
+                side, positions[robot], source="base",
+                orientation=hand_orientation, orientation_frame="absolute")
         else:
-            values = adapter.solve(
-                side, positions[robot], source="base", elbow=elbows.get(robot),
-                posture=adapter.posture_from_bend(side, bend_deg))
+            values = adapter.solve(side, positions[robot], source="base")
             if hand_orientation is not None:
                 values = adapter.refine_orientation(
                     side, positions[robot], hand_orientation, source="base",
@@ -114,15 +111,36 @@ def _draw_arm_debug(scene, driver, bridge, targets, side, stats):
         "_vr_arm_debug", {"p": scene.p, "cid": scene.cid, "lines": {}, "texts": {}})
     for robot, adapter in driver.ik.items():
         target = targets[robot][side]
-        if target.position is None or target.elbow is None:
+        if target.position is None:
             continue
-        target_elbow = np.asarray(adapter.to_world(target.elbow), dtype=np.float64)
         target_wrist = np.asarray(adapter.to_world(target.position), dtype=np.float64)
         actual = adapter.arm_points(side)
         actual_shoulder = np.asarray(actual["upper"], dtype=np.float64)
         actual_elbow = np.asarray(actual["elbow"], dtype=np.float64)
         actual_wrist = np.asarray(actual["wrist"], dtype=np.float64)
+        entry = stats.setdefault((robot, side), {
+            "upper": [], "fore": [], "elbow_mm": [], "wrist_mm": [],
+            "target_z": [], "actual_z": []})
+        entry["wrist_mm"].append(
+            1000.0 * float(np.linalg.norm(actual_wrist - target_wrist)))
+        entry["target_z"].append(float(target_wrist[2]))
+        entry["actual_z"].append(float(actual_wrist[2]))
 
+        if target.elbow is None:
+            mark = 0.025
+            for axis, color in enumerate(([1.0, 0.0, 0.0],
+                                          [0.0, 1.0, 0.0],
+                                          [0.0, 0.0, 1.0])):
+                offset = np.zeros(3)
+                offset[axis] = mark
+                _set_line(store, (robot, side, "target_wrist", axis),
+                          target_wrist - offset, target_wrist + offset, color, width=2)
+            _set_text(store, (robot, side, "target_text"), "VR wrist",
+                      target_wrist + np.array([0.0, 0.0, 0.035]),
+                      [0.0, 0.9, 1.0])
+            continue
+
+        target_elbow = np.asarray(adapter.to_world(target.elbow), dtype=np.float64)
         _set_line(store, (robot, side, "target_upper"),
                   actual_shoulder, target_elbow, [0.0, 0.9, 1.0])
         _set_line(store, (robot, side, "target_fore"),
@@ -133,7 +151,7 @@ def _draw_arm_debug(scene, driver, bridge, targets, side, stats):
                   actual_elbow, actual_wrist, [1.0, 0.55, 0.0])
         _set_line(store, (robot, side, "elbow_error"),
                   target_elbow, actual_elbow, [1.0, 0.15, 0.15], width=2)
-        _set_text(store, (robot, side, "target_text"), "VR elbow",
+        _set_text(store, (robot, side, "target_text"), "VR elbow ref",
                   target_elbow + np.array([0.0, 0.0, 0.035]),
                   [0.0, 0.9, 1.0])
         _set_text(store, (robot, side, "actual_text"), "robot elbow",
@@ -145,13 +163,9 @@ def _draw_arm_debug(scene, driver, bridge, targets, side, stats):
         fore_error = direction_error_deg(target_wrist - target_elbow,
                                          actual_wrist - actual_elbow)
         elbow_error_mm = 1000.0 * float(np.linalg.norm(actual_elbow - target_elbow))
-        wrist_error_mm = 1000.0 * float(np.linalg.norm(actual_wrist - target_wrist))
-        entry = stats.setdefault((robot, side), {
-            "upper": [], "fore": [], "elbow_mm": [], "wrist_mm": []})
         entry["upper"].append(upper_error)
         entry["fore"].append(fore_error)
         entry["elbow_mm"].append(elbow_error_mm)
-        entry["wrist_mm"].append(wrist_error_mm)
 
 
 def _stats(values):
@@ -164,6 +178,10 @@ def _stats(values):
             "max": round(float(np.max(usable)), 2)}
 
 
+def _last(values):
+    return values[-1] if values else None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="VR arm direction check on three robots")
     parser.add_argument("--vr-ip", required=True, help="Tracking Streamer IPv4")
@@ -171,6 +189,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seconds", type=float, default=0.0,
                         help="0 = run until the PyBullet window closes")
     parser.add_argument("--calibrate-frames", type=int, default=30)
+    parser.add_argument("--arm-map", choices=("posture", "chain", "segments"),
+                        default="posture", help="A/B the operator-to-wrist map")
     parser.add_argument("--report", type=Path, default=None)
     return parser
 
@@ -192,6 +212,7 @@ def main(argv=None) -> int:
     stats = {}
     processed = 0
     calibrated = False
+    posture_summary = {}
     try:
         driver = ArmSceneDriver(
             scene, sides=sides, robots=ROBOTS, ik_mode="pose",
@@ -201,7 +222,7 @@ def main(argv=None) -> int:
         links, anchors = _bridge_inputs(driver)
         bridge = RealtimeArmBridge(
             [profile_for(robot) for robot in ROBOTS], sides=sides,
-            robot_links=links, anchors=anchors, map_mode="posture",
+            robot_links=links, anchors=anchors, map_mode=args.arm_map,
             orientation="on", orientation_mode="hand_base",
             hand_roll_deg=180.0, calibration_frames=args.calibrate_frames,
             calibrate_mode="track", jitter_filter=True)
@@ -222,24 +243,20 @@ def main(argv=None) -> int:
             now = time.monotonic()
             frame_dt = max(now - last, 1e-3)
             last = now
-            if window is None or upper is None:
+            # A straight raised hand often leaves the 25-point hand model
+            # before the wrist/arm transforms do. The arm source remains valid.
+            if upper is None:
                 scene.step()
                 continue
             targets = bridge.update(
                 arms_world=upper, hands=raw, frame_dt=frame_dt)
             hand_frames = bridge.hand_frame_target()
-            bend = bridge.elbow_bend_target()
             for side in sides:
                 positions = {
                     robot: targets[robot][side].position for robot in ROBOTS
                     if targets[robot][side].position is not None}
-                elbows = {
-                    robot: targets[robot][side].elbow for robot in ROBOTS
-                    if targets[robot][side].elbow is not None}
                 if len(positions) == len(ROBOTS):
-                    _solve_and_apply(
-                        driver, side, positions, elbows, hand_frames[side],
-                        bend[side])
+                    _solve_and_apply(driver, side, positions, hand_frames[side])
                 _draw_arm_debug(scene, driver, bridge, targets, side, stats)
             scene.step()
             processed += 1
@@ -252,12 +269,16 @@ def main(argv=None) -> int:
                 parts = []
                 for robot in ROBOTS:
                     entry = stats.get((robot, sides[0]), {})
-                    upper_now = entry.get("upper", [None])[-1]
-                    elbow_now = entry.get("elbow_mm", [None])[-1]
+                    upper_now = _last(entry.get("upper", []))
+                    elbow_now = _last(entry.get("elbow_mm", []))
+                    wrist_now = _last(entry.get("wrist_mm", []))
                     parts.append(
                         f"{robot}: upper={upper_now if upper_now is None else round(upper_now, 1)}deg "
-                        f"elbow={elbow_now if elbow_now is None else round(elbow_now, 0)}mm")
+                        f"elbow={elbow_now if elbow_now is None else round(elbow_now, 0)}mm "
+                        f"wrist={wrist_now if wrist_now is None else round(wrist_now, 0)}mm")
                 print(f"[vr-arm] frame {processed}: " + " | ".join(parts), flush=True)
+        if processed:
+            posture_summary = driver.posture_summary()
     finally:
         if source is not None:
             source.release()
@@ -267,14 +288,19 @@ def main(argv=None) -> int:
         "source": "visionpro",
         "robots": list(ROBOTS),
         "sides": list(sides),
+        "arm_map": args.arm_map,
         "frames": processed,
-        "posture": driver.posture_summary() if processed else {},
+        "posture": posture_summary,
         "metrics": {
             f"{robot}/{side}": {
                 "upper_direction_deg": _stats(values["upper"]),
                 "forearm_direction_deg": _stats(values["fore"]),
                 "elbow_error_mm": _stats(values["elbow_mm"]),
                 "wrist_error_mm": _stats(values["wrist_mm"]),
+                "target_z_m": [round(min(values["target_z"]), 4),
+                               round(max(values["target_z"]), 4)],
+                "actual_z_m": [round(min(values["actual_z"]), 4),
+                               round(max(values["actual_z"]), 4)],
             }
             for (robot, side), values in sorted(stats.items())
         },

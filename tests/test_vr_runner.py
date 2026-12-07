@@ -94,7 +94,7 @@ class TaskCommandTests(unittest.TestCase):
 
 
 class ShoulderShiftTests(unittest.TestCase):
-    def test_vr_uses_the_fixed_shoulder_anchor(self):
+    def test_vr_keeps_the_shoulder_link_motion(self):
         import numpy as np
         import task_eval
 
@@ -103,7 +103,7 @@ class ShoulderShiftTests(unittest.TestCase):
 
         applied, observed = task_eval.target_shoulder_shift(
             [0.2, -0.1, 1.1], [0.0, 0.0, 0.9], VisionPro())
-        np.testing.assert_allclose(applied, np.zeros(3))
+        np.testing.assert_allclose(applied, [0.2, -0.1, 0.2])
         np.testing.assert_allclose(observed, [0.2, -0.1, 0.2])
 
     def test_camera_keeps_its_dynamic_shoulder_shift(self):
@@ -114,6 +114,15 @@ class ShoulderShiftTests(unittest.TestCase):
             [0.2, -0.1, 1.1], [0.0, 0.0, 0.9], object())
         np.testing.assert_allclose(applied, [0.2, -0.1, 0.2])
         np.testing.assert_allclose(applied, observed)
+
+    def test_vr_uses_wrist_only_ik(self):
+        import task_eval
+
+        class VisionPro:
+            is_visionpro = True
+
+        self.assertTrue(task_eval.source_uses_wrist_only_ik(VisionPro()))
+        self.assertFalse(task_eval.source_uses_wrist_only_ik(object()))
 
 
 class VRArmQuickcheckTests(unittest.TestCase):

@@ -3456,17 +3456,19 @@ def camera_first_pass_orientation(hand_frame, orientation, robot=""):
 def target_shoulder_shift(current_shoulder, anchor, source):
     """Return ``(applied, observed)`` shoulder translation for arm targets.
 
-    Camera pose points need the moving shoulder link to stay aligned with the
-    operator. The VR posture target is already built from the robot's fixed
-    shoulder anchor and link lengths; applying the moving link again creates a
-    positive feedback that pushes high targets farther up (live 2026-12-07:
-    191.6 mm observed shift, wrist target 1.428 m, 152/200 frames rejected).
+    The operator direction is referenced to the robot's current shoulder link.
+    Without this translation a raised arm loses roughly half its vertical
+    travel (live 2026-12-07 A/B: 343 mm target span -> 183 mm).
     """
     observed = (np.asarray(current_shoulder, dtype=np.float64)
                 - np.asarray(anchor, dtype=np.float64))
-    applied = (np.zeros(3, dtype=np.float64)
-               if getattr(source, "is_visionpro", False) else observed)
+    applied = observed
     return applied, observed
+
+
+def source_uses_wrist_only_ik(source):
+    """The paper's VR arm task sends a wrist pose; IK chooses the elbow."""
+    return bool(getattr(source, "is_visionpro", False))
 
 
 class CameraPolicy:
@@ -5030,7 +5032,8 @@ class CameraPolicy:
         shoulder_shift, observed_shoulder_shift = target_shoulder_shift(
             current_shoulder, self.arm_anchor_base, self.source)
         wanted = tuple(float(value + shift) for value, shift in zip(wanted, shoulder_shift))
-        elbow = (None if target.elbow is None else
+        wrist_only = source_uses_wrist_only_ik(self.source)
+        elbow = (None if wrist_only or target.elbow is None else
                  tuple(float(value + shift) for value, shift in zip(target.elbow, shoulder_shift)))
         target_world = np.asarray(
             self.adapter.target_in_world(wanted, "base"), dtype=np.float64)
@@ -5049,7 +5052,7 @@ class CameraPolicy:
             orientation = self.bridge.orientation_target()[self.side]
             orientation_frame = "neutral"
         bend = self.bridge.elbow_bend_target()[self.side]
-        posture = (None if bend is None
+        posture = (None if wrist_only or bend is None
                    else self.adapter.posture_from_bend(self.side, bend))
         # Every hand-base task uses the same order: wrist+elbow position first,
         # then palm orientation on the fixed arm posture.  Mixing the two
@@ -5151,6 +5154,7 @@ class CameraPolicy:
                 if hand_frame is not None and not hand_orientation_in_first_pass
                 else "combined"),
             "wrist_pose": self.wrist_pose,
+            "elbow_target_used": elbow is not None,
             "hand_frame_source": ("hand_base" if hand_frame is not None
                                   else "wrist_relative"),
             "hand_world_fingers": _frame_column(world_hand_frame, 0),
