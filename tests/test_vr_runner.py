@@ -92,5 +92,28 @@ class TaskCommandTests(unittest.TestCase):
         self.assertNotIn("--render", vr)
 
 
+class ShoulderShiftTests(unittest.TestCase):
+    def test_vr_uses_the_fixed_shoulder_anchor(self):
+        import numpy as np
+        import task_eval
+
+        class VisionPro:
+            is_visionpro = True
+
+        applied, observed = task_eval.target_shoulder_shift(
+            [0.2, -0.1, 1.1], [0.0, 0.0, 0.9], VisionPro())
+        np.testing.assert_allclose(applied, np.zeros(3))
+        np.testing.assert_allclose(observed, [0.2, -0.1, 0.2])
+
+    def test_camera_keeps_its_dynamic_shoulder_shift(self):
+        import numpy as np
+        import task_eval
+
+        applied, observed = task_eval.target_shoulder_shift(
+            [0.2, -0.1, 1.1], [0.0, 0.0, 0.9], object())
+        np.testing.assert_allclose(applied, [0.2, -0.1, 0.2])
+        np.testing.assert_allclose(applied, observed)
+
+
 if __name__ == "__main__":
     unittest.main()

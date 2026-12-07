@@ -3453,6 +3453,22 @@ def camera_first_pass_orientation(hand_frame, orientation, robot=""):
             else orientation)
 
 
+def target_shoulder_shift(current_shoulder, anchor, source):
+    """Return ``(applied, observed)`` shoulder translation for arm targets.
+
+    Camera pose points need the moving shoulder link to stay aligned with the
+    operator. The VR posture target is already built from the robot's fixed
+    shoulder anchor and link lengths; applying the moving link again creates a
+    positive feedback that pushes high targets farther up (live 2026-12-07:
+    191.6 mm observed shift, wrist target 1.428 m, 152/200 frames rejected).
+    """
+    observed = (np.asarray(current_shoulder, dtype=np.float64)
+                - np.asarray(anchor, dtype=np.float64))
+    applied = (np.zeros(3, dtype=np.float64)
+               if getattr(source, "is_visionpro", False) else observed)
+    return applied, observed
+
+
 class CameraPolicy:
     """摄像头 -> 手 18D + pose 手臂 -> 原装手关节 + PyBulletArmIK -> 原生动作向量。
 
@@ -5011,7 +5027,8 @@ class CameraPolicy:
         current_shoulder = np.asarray(
             self.adapter.to_base(self.adapter.arm_points(self.side)["upper"]),
             dtype=np.float64)
-        shoulder_shift = current_shoulder - self.arm_anchor_base
+        shoulder_shift, observed_shoulder_shift = target_shoulder_shift(
+            current_shoulder, self.arm_anchor_base, self.source)
         wanted = tuple(float(value + shift) for value, shift in zip(wanted, shoulder_shift))
         elbow = (None if target.elbow is None else
                  tuple(float(value + shift) for value, shift in zip(target.elbow, shoulder_shift)))
@@ -5155,6 +5172,8 @@ class CameraPolicy:
             },
             "shoulder_shift_mm": round(
                 1000.0 * float(np.linalg.norm(shoulder_shift)), 2),
+            "observed_shoulder_shift_mm": round(
+                1000.0 * float(np.linalg.norm(observed_shoulder_shift)), 2),
             "solution_residual_mm": round(solution_residual_mm, 2),
             "unmapped_joints": list(self.unmapped),
         }

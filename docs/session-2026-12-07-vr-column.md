@@ -156,3 +156,60 @@ posture 目标（机器人加载肩点 + 机器人自己的两段臂长）
 
 在手部丢失的 15:47 样本中，还必须处理 AVP 返回冻结腕值的问题；
 当前 `tracking=True` 只表示流曾启动，不代表这一帧手仍在跟踪。
+
+## 15:50：VR 高位目标改用固定肩锚点
+
+### 根因
+
+`CameraPolicy` 先由机器人加载时的肩锚点和自身连杆长度生成 `posture` 腕/肘
+目标，随后又给目标加上 `current_shoulder - load_shoulder`。机器人抬手时
+`upper` 链接本身会移动，于是目标每一帧都继续向上追。15:47 的高位样本中
+观测肩移 `191.59 mm`，与腕目标高于实际约 `174 mm` 同量级。
+
+### 改动
+
+- `VisionProFrameSource.is_visionpro = True`：给共用策略一个明确的数据源标记。
+- `devtools/task_eval.py::target_shoulder_shift()`：
+  - VR：应用肩移为 `0`，腕/肘目标固定在机器人加载肩锚点；
+  - 相机：继续使用原来的动态肩移，行为不变。
+- 遥测同时记录：
+  - `shoulder_shift_mm`：实际叠加到目标上的位移；
+  - `observed_shoulder_shift_mm`：机器人肩链接实际移动量，仍可用于诊断。
+- `tests/test_vr_runner.py` 新增 VR/相机两条分支测试。
+
+修改前 checkpoint：`checkpoint-20261207-1549-vr-fixed-shoulder`。
+
+### 静态验证
+
+```powershell
+cd F:\simulation_platform
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$py="E:\cache\envs\teleop-pin\python.exe"
+& $py -m pytest tests\test_visionpro_frames.py tests\test_vr_runner.py -q
+```
+
+结果：`26 passed in 5.62s`，退出码 `0`。
+
+`py_compile` 退出码 `0`，`devtools/check_gbk_safe.py --strict` 退出码 `0`。
+
+### 现场复测入口与状态
+
+```powershell
+& $py devtools\task_eval.py --task pickcube --robot g1 --policy camera --side right `
+  --trials 1 --max-sim-s 10 --camera-hand-force 600 --hand-smoothing 0.50 `
+  --camera-arm-calibrate-mode track --camera-startup-orientation-deg 15 `
+  --camera-grasp-assist on --vr-ip 10.23.254.126 `
+  --camera-telemetry outputs\tmp_vr\vr_fixed_shoulder_20261207.jsonl `
+  --json outputs\vr_quickcheck\vr_fixed_shoulder_20261207.json --render
+```
+
+第一次复测时 AVP 再次 20 秒零帧，命令在建立数据源时退出 `1`，未生成
+trial 报告。现场仍需在 Tracking Streamer `Stop -> Start` 后复跑。
+
+验收目标：
+
+- 高位静止时 `shoulder_shift_mm = 0`；
+- `observed_shoulder_shift_mm` 仍能记录实际肩链接移动；
+- 腕目标 z 不再超过约 `1.27 m`；
+- `solution_rejected_frames` 从高位旧样本的 `152/200` 明显下降；
+- 翻腕仍能跟随，且相机列测试与行为不变。

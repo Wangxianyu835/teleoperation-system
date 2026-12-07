@@ -155,6 +155,8 @@ class VisionProFrameSource:
     ``avp_stream.VisionProStreamer(ip=...)``。
     """
 
+    is_visionpro = True
+
     def __init__(self, ip: str = None, side: str = "both", streamer=None,
                  hand_input_profile=None, source=None):
         from teleoperation.inputs.visionpro import VisionProInput
