@@ -4803,6 +4803,7 @@ class CameraPolicy:
             self.last_frame_dt = delta
         targets = self.bridge.update(arms_world=upper, hands=raw, frame_dt=delta)
         target = targets[self.env.robot_type][self.side]
+        target = self._apply_vr_wrist_target(target)
         self.last_target = target.describe()
         # VR 现场诊断（2026-12-07）：每 20 帧打一行，直接回答「手腕为什么不转」
         if getattr(self.source, "is_visionpro", False) and self.frames % 20 == 0:
@@ -5174,6 +5175,41 @@ class CameraPolicy:
             "solution_residual_mm": round(solution_residual_mm, 2),
             "unmapped_joints": list(self.unmapped),
         }
+
+    def _apply_vr_wrist_target(self, target):
+        """VR：用论文的「绝对腕目标」替换姿态映射算出来的位置。
+
+        现场（2026-12-07）：``map_mode=posture`` 把操作者的三点姿态折到机器人上，屈肘不
+        跟手，腕目标还会被推到 z=1.40 m（超出 G1 可达高度）。论文的做法（``tv_wrapper_*``）
+        是直接把**腕的位置**交给 IK，肘由 IK 自己解。这里同思路：
+        机器人腕目标 = 机器人肩锚点 + (操作者腕 − 操作者肩) × (机器人臂长 / 操作者臂长)。
+        """
+        source = getattr(self, "source", None)
+        if source is None or not getattr(source, "is_visionpro", False):
+            return target
+        getter = getattr(source, "wrist_target", None)
+        sample = getter(self.side) if callable(getter) else None
+        if sample is None:
+            return target
+        points = self.adapter.arm_points(self.side)
+        shoulder = np.asarray(points["upper"], dtype=np.float64)
+        elbow = np.asarray(points["elbow"], dtype=np.float64)
+        wrist = np.asarray(points["wrist"], dtype=np.float64)
+        robot_reach = (float(np.linalg.norm(elbow - shoulder))
+                       + float(np.linalg.norm(wrist - elbow)))
+        operator_reach = max(1e-6, float(sample["arm_m"]))
+        scale = robot_reach / operator_reach
+        anchor = np.asarray(self.adapter.to_base(shoulder), dtype=np.float64)
+        offset = (np.asarray(sample["wrist"], dtype=np.float64)
+                  - np.asarray(sample["shoulder"], dtype=np.float64))
+        info = dict(target.info or {})
+        info["vr_wrist_target"] = True
+        info["vr_scale"] = round(float(scale), 4)
+        import dataclasses
+
+        return dataclasses.replace(
+            target, position=tuple(float(v) for v in anchor + scale * offset),
+            info=info)
 
     def _note_progress(self, raw, target) -> None:
         """现场提示：第一帧说清怎么站，标定中报进度，标定好之后只在掉线时提示。"""

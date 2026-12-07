@@ -250,7 +250,28 @@ class VisionProFrameSource:
             raw_frame["metadata"]["invalid_reasons"] = missing
         self.last_raw_frame = raw_frame
         self._arms = arms
+        self._last_arms = dict(arms)
         return self.pipeline.process_window(raw_frame)
+
+    def wrist_target(self, side: str):
+        """论文那样的**绝对腕目标**：腕/肩/臂长都在 MediaPipe pose 系（米）。
+
+        返回 ``{"wrist": (3,), "shoulder": (3,), "arm_m": float}`` 或 ``None``。
+        ``CameraPolicy`` 用它把腕目标按臂长比例映射到机器人基座系，
+        绕开 ``map_mode=posture`` 那条「三点姿态」路径（现场实测：那条路屈肘不跟手）。
+        """
+        raw = self.last_raw_frame or {}
+        metadata = raw.get("metadata") or {}
+        arm = self._last_arms.get(side) if hasattr(self, "_last_arms") else None
+        if arm is None:
+            return None
+        shoulder, elbow, wrist = (np.asarray(v, dtype=np.float64) for v in arm)
+        upper = float(np.linalg.norm(elbow - shoulder))
+        fore = float(np.linalg.norm(wrist - elbow))
+        if not np.isfinite(upper) or not np.isfinite(fore):
+            return None
+        return {"wrist": wrist, "shoulder": shoulder,
+                "arm_m": max(0.25, upper + fore)}
 
     def arms(self):
         if self._arms is None:

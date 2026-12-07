@@ -75,7 +75,7 @@ def _record(source, seconds: float, label: str) -> np.ndarray:
     while time.monotonic() < deadline:
         if not samples and time.monotonic() > give_up:
             break
-        observation = source._input.next_observation()
+        observation = source.next_observation()
         if observation is None:
             time.sleep(0.01)
             continue
