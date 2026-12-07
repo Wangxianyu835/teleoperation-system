@@ -7243,7 +7243,7 @@ def build_actions(policy: str, env, path: str = None, steps: int = None,
         # VR 接口：数据采集层换成 Apple Vision Pro，下游（重定向/IK/抓取/判据/报告）不变。
         vr_ip = options.pop("vr_ip", None)
         vr_h5 = options.pop("vr_h5", None)
-        if vr_ip or vr_h5:
+        if (vr_ip or vr_h5) and "source" not in options:
             from teleoperation.inputs.visionpro_frames import VisionProFrameSource
 
             side = str(options.get("side") or "right")
@@ -7835,6 +7835,43 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
     from teleoperation.simulation.environment import SimulationEnv
 
     options = dict(policy_options or {})
+    # Vision Pro：**先连线再建场景**。Tracking Streamer 在没有客户端时会停流，
+    # 等场景摆完（30-40 s）再连就常常“连上但没数据”（2026-12-07 现场踩过）。
+    _vr_ip = options.pop("vr_ip", None)
+    _vr_h5 = options.pop("vr_h5", None)
+    if (_vr_ip or _vr_h5) and "source" not in options:
+        from teleoperation.inputs.visionpro_frames import VisionProFrameSource
+
+        _side = str(options.get("side") or "right")
+        from teleoperation.contracts.native_coordinates import PALM_LENGTH_PROFILE
+
+        _profile = PALM_LENGTH_PROFILE
+        if _vr_h5:
+            from teleoperation.inputs.visionpro import VisionProReplayInput
+
+            options["source"] = VisionProFrameSource(
+                side=_side, hand_input_profile=_profile,
+                source=VisionProReplayInput(
+                    str(_vr_h5), side=("both" if _side == "both" else _side)))
+        else:
+            options["source"] = VisionProFrameSource(
+                ip=str(_vr_ip), side=_side, hand_input_profile=_profile)
+        print("[vr] Vision Pro source ready (%s)"
+              % ("recording" if _vr_h5 else _vr_ip), flush=True)
+        if not _vr_h5:
+            # 连上不等于有数据：Tracking Streamer 没有客户端时会停流，必须让操作者在
+            # 头显上重新点 Start（2026-12-07 现场：连上但 0 帧，界面只说“机器人没动”）。
+            import time as _time
+
+            deadline = _time.monotonic() + 5.0
+            while (options["source"].last_raw_frame is None
+                   and _time.monotonic() < deadline):
+                options["source"].next_frame()
+                _time.sleep(0.02)
+            if options["source"].last_raw_frame is None:
+                raise RuntimeError(
+                    "Vision Pro 已连上但没有数据帧。请在头显上把 Tracking Streamer "
+                    "停止后重新 Start，再立刻重跑同一条命令（连接会在场景加载期间保持）。")
     process_snapshot_dir = event_snapshot_dir or snapshot_dir
     if policy == "camera" and process_snapshot_dir:
         options["event_snapshot_dir"] = process_snapshot_dir
