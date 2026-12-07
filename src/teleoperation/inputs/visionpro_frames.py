@@ -59,6 +59,13 @@ AXIS_MODES = {
 SHOULDER_FROM_HEAD_M = np.array([0.0, -0.20, 0.05])
 #: 没有头显数据时，肩相对手腕的兜底偏移（米）：从手腕往上、往身后放。
 SHOULDER_FROM_WRIST_M = np.array([-0.28, 0.22, 0.0])
+#: Unitree xr_teleoperate / televuer: wrist pose is head-relative, then moved
+#: from the head origin to the robot waist origin.
+PAPER_WAIST_OFFSET_M = {
+    "h1_2": np.array([0.20, 0.0, 0.45]),
+    "gr1_t2": np.array([0.0, 0.0, 0.42]),
+    "g1": np.array([0.15, 0.0, 0.45]),
+}
 #: AVP 的 25 关节（腕 + 五指×5）→ MediaPipe 的 21 点。
 #:
 #: AVP 每根手指多一个 ``*Metacarpal``（掌骨），MediaPipe 的 21 点没有它；拇指两边都是
@@ -191,6 +198,8 @@ class VisionProFrameSource:
         self.last_observation = None
         self.exhausted = False
         self._arms = None
+        self._paper_head = None
+        self._paper_wrists = {}
         self._start_time = time.time()
 
     # -- 一帧 ---------------------------------------------------------------
@@ -221,7 +230,9 @@ class VisionProFrameSource:
                 "source_scale": 1.0,
             },
         }
-        head_matrix = _head_frame(observation)
+        head_matrix = _head_frame(observation, self._streamer)
+        if head_matrix is not None:
+            self._paper_head = head_matrix
         if "up" not in _ACTIVE_AXIS:
             head_value = self._head_position(observation)
             first_wrist = next(
@@ -235,6 +246,9 @@ class VisionProFrameSource:
                          "OpenXR 口径" if axis == "y" else "Z-up 口径"),
                       flush=True)
         for side in SIDES:
+            wrist_matrix = _raw_wrist_matrix(self._streamer, side)
+            if wrist_matrix is not None:
+                self._paper_wrists[side] = wrist_matrix
             # 手部点：默认保留真实朝向（腕部旋转需要它）。
             canonical = _hand_points(observation, side)
             if _hand_frame_mode() == "canonical":
@@ -287,6 +301,12 @@ class VisionProFrameSource:
         if callable(close):
             close()
         return None
+
+    def paper_wrist_position(self, side, robot_type):
+        """Unitree-style absolute wrist position in that robot's base frame."""
+        return paper_wrist_position(
+            self._paper_head, self._paper_wrists.get(side),
+            _active_up_axis(), robot_type)
 
     # -- 内部 ---------------------------------------------------------------
     def _elbow_position(self, observation, side):
@@ -349,6 +369,67 @@ def _arm_from_forearm(wrist, elbow) -> np.ndarray:
     direction = forearm / length
     shoulder = elbow + direction * UPPER_ARM_M
     return np.stack([shoulder, elbow, wrist])
+
+
+def paper_wrist_position(head, wrist, up_axis, robot_type):
+    """Head-relative wrist position from Unitree televuer's coordinate recipe."""
+    if head is None or wrist is None or robot_type not in PAPER_WAIST_OFFSET_M:
+        return None
+    head = np.asarray(head, dtype=np.float64)
+    wrist = np.asarray(wrist, dtype=np.float64)
+    if head.shape != (4, 4) or wrist.shape != (4, 4):
+        return None
+    if not np.isfinite(head).all() or not np.isfinite(wrist).all():
+        return None
+    rotation = (np.array([[0.0, 0.0, -1.0],
+                          [-1.0, 0.0, 0.0],
+                          [0.0, 1.0, 0.0]])
+                if up_axis == "y"
+                else np.array([[0.0, 1.0, 0.0],
+                               [-1.0, 0.0, 0.0],
+                               [0.0, 0.0, 1.0]]))
+    head_rotation = rotation @ head[:3, :3] @ rotation.T
+    head_position = rotation @ head[:3, 3]
+    wrist_position = rotation @ wrist[:3, 3]
+    heading = head_rotation[:, 0].copy()
+    heading[2] = 0.0
+    length = float(np.linalg.norm(heading))
+    if not np.isfinite(length) or length <= 1e-6:
+        return None
+    heading /= length
+    left = np.cross([0.0, 0.0, 1.0], heading)
+    yaw = np.column_stack([heading, left, [0.0, 0.0, 1.0]])
+    position = yaw.T @ (wrist_position - head_position)
+    position += PAPER_WAIST_OFFSET_M[robot_type]
+    return tuple(float(value) for value in position)
+
+
+def _active_up_axis():
+    import os
+
+    mode = str(os.environ.get("VR_AXIS_MODE", "")).strip().lower()
+    if mode == "yup":
+        return "y"
+    if mode in ("avp", "mirror", "flip"):
+        return "z"
+    return _ACTIVE_AXIS.get("up")
+
+
+def _raw_wrist_matrix(streamer, side):
+    if streamer is None:
+        return None
+    try:
+        latest = streamer.get_latest()
+        value = None if latest is None else latest.get(f"{side}_wrist")
+    except Exception:
+        return None
+    if value is None:
+        return None
+    matrix = np.asarray(value, dtype=np.float64)
+    if matrix.shape == (1, 4, 4):
+        matrix = matrix[0]
+    return (matrix if matrix.shape == (4, 4) and np.isfinite(matrix).all()
+            else None)
 
 
 def _hand_frame_mode() -> str:
@@ -415,11 +496,23 @@ def _to_mediapipe(point):
     return _axis_matrix() @ value
 
 
-def _head_frame(observation):
+def _head_frame(observation, streamer=None):
     """头显 4x4（AVP 坐标）；回放/实时都取得到。"""
     metadata = getattr(observation, "metadata", None) or {}
     matrix = metadata.get("head_transform")
-    return None if matrix is None else np.asarray(matrix, dtype=np.float64)
+    if matrix is None and streamer is not None:
+        try:
+            latest = streamer.get_latest()
+            matrix = None if latest is None else latest.get("head")
+        except Exception:
+            matrix = None
+    if matrix is None:
+        return None
+    value = np.asarray(matrix, dtype=np.float64)
+    if value.shape == (1, 4, 4):
+        value = value[0]
+    return (value if value.shape == (4, 4) and np.isfinite(value).all()
+            else None)
 
 
 def _shoulder_from_head(head_matrix, side: str):

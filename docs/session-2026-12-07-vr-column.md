@@ -335,6 +335,31 @@ GR1-T2 最接近，G1 和 H1-2 的上臂方向明显偏配。报告增加每台
 腕位置仍由本地 `posture` 映射生成，而不是原版“头显相对绝对腕位姿 + 基座偏移
 + 臂长缩放”。下一步若仍需要幅度/方向修正，应替换这一位置源。
 
+## 16:20：成熟开源项目对照
+
+查了以下两个直接相关的成熟项目：
+
+- Unitree 官方 [`unitreerobotics/xr_teleoperate`](https://github.com/unitreerobotics/xr_teleoperate)
+  （1752 stars）：主循环读取 `tele_data.left_wrist_pose/right_wrist_pose`，
+  只调用 `arm_ik.solve_ik(left_wrist_pose, right_wrist_pose, current_q, current_dq)`，
+  再写关节；没有操作者肘点任务。
+- Unitree 官方 [`unitreerobotics/televuer`](https://github.com/unitreerobotics/televuer)：
+  `T_ROBOT_OPENXR` 做全 4x4 相似变换，按头显 yaw 对齐腕位姿，再减头显平移，
+  加腰点偏移（G1 `+0.15 m x / +0.45 m z`，H1-2 `+0.20 / +0.45`）。
+- [`OpenTeleVision/TeleVision`](https://github.com/OpenTeleVision/TeleVision)
+  （1321 stars）：同样使用 `grd_yup2grd_zup` 和腕 4x4，不把操作者肘节点作为任务。
+
+据此补了两处：
+
+1. 实时 `VisionProFrameSource` 现在通过 `streamer.get_latest()["head"]`
+   获取头显 4x4；此前实时路径只查 observation metadata，实际一直拿不到 head，
+   于是退化成合成肩肘。
+2. 新增 `paper_wrist_position()`：直接按 televuer 的
+   “OpenXR→机器人坐标、头显 yaw、腰点偏移”生成绝对腕位置。
+   三机器人检查工具新增 `--target-mode paper`，可在不改正式任务默认值前 A/B。
+
+单元测试覆盖 Y-up 下的坐标变换和腰点偏移。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`

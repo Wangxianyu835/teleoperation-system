@@ -84,8 +84,8 @@ class VisionProFrameSourceTests(unittest.TestCase):
         self.assertIn("invalid_reasons", raw["metadata"])
         arms = source.arms()
         self.assertIsNotNone(arms)
-        self.assertEqual({"left": False, "right": False}, dict(arms.valid))
-        self.assertIsNone(arms.world_arms["right"])
+        self.assertEqual({"left": True, "right": True}, dict(arms.valid))
+        self.assertIsNotNone(arms.world_arms["right"])
 
     def test_source_without_frames_returns_none(self):
         class Empty:
@@ -115,6 +115,18 @@ class OperatorAxesTests(unittest.TestCase):
             operator_up = matrix @ np.asarray(raw_up)
             robot_up = AxisMap().apply(operator_up)
             np.testing.assert_allclose(robot_up, [0.0, 0.0, 1.0], atol=1e-12)
+
+    def test_paper_wrist_position_uses_head_yaw_and_waist_offset(self):
+        from teleoperation.inputs.visionpro_frames import paper_wrist_position
+
+        head = np.eye(4)
+        head[:3, 3] = [0.0, 1.5, -0.2]
+        wrist = np.eye(4)
+        wrist[:3, 3] = [0.2, 1.0, -0.4]
+        target = paper_wrist_position(head, wrist, "y", "g1")
+        self.assertIsNotNone(target)
+        # OpenXR +X right maps to robot +Y left; wrist is below/right of head.
+        np.testing.assert_allclose(target, [0.35, -0.2, -0.05], atol=1e-12)
 
 
 if __name__ == "__main__":

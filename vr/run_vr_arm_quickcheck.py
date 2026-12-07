@@ -191,6 +191,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--calibrate-frames", type=int, default=30)
     parser.add_argument("--arm-map", choices=("posture", "chain", "segments"),
                         default="posture", help="A/B the operator-to-wrist map")
+    parser.add_argument("--target-mode", choices=("posture", "paper"),
+                        default="paper",
+                        help="paper = Unitree-style absolute head-relative wrist")
     parser.add_argument("--report", type=Path, default=None)
     return parser
 
@@ -252,9 +255,14 @@ def main(argv=None) -> int:
                 arms_world=upper, hands=raw, frame_dt=frame_dt)
             hand_frames = bridge.hand_frame_target()
             for side in sides:
-                positions = {
-                    robot: targets[robot][side].position for robot in ROBOTS
-                    if targets[robot][side].position is not None}
+                if args.target_mode == "paper":
+                    positions = {
+                        robot: source.paper_wrist_position(side, robot)
+                        for robot in ROBOTS}
+                else:
+                    positions = {
+                        robot: targets[robot][side].position for robot in ROBOTS
+                        if targets[robot][side].position is not None}
                 if len(positions) == len(ROBOTS):
                     _solve_and_apply(driver, side, positions, hand_frames[side])
                 _draw_arm_debug(scene, driver, bridge, targets, side, stats)
@@ -289,6 +297,7 @@ def main(argv=None) -> int:
         "robots": list(ROBOTS),
         "sides": list(sides),
         "arm_map": args.arm_map,
+        "target_mode": args.target_mode,
         "frames": processed,
         "posture": posture_summary,
         "metrics": {
