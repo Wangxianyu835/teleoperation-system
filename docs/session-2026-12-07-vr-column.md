@@ -839,3 +839,137 @@ last wrist error        27.34 mm
 遥测：
 
 - `outputs/tmp_vr/vr_formal_hidden_restored_20261207_right.jsonl`
+
+## 2026-12-08 00:12-00:30：G1 手位置/朝向修正（现场确认有效）
+
+### 用户现场报障
+
+- 第一处（00:10）：小臂水平放胸前时，机器人**小臂竖直向下**，手也朝下；横向
+  抬臂时大臂/小臂能抬起，但手不在小臂这条线上。
+- 第二处（00:20）：第一处修复后“已经能把手臂放到胸前了”，但小臂水平时
+  **手掌竖直向下，不能和小臂保持同轴**。
+
+### 根因 1（输入映射层，不是 IK / hand_mount）
+
+`src/teleoperation/inputs/visionpro_frames.py` 的 `head_matrix = _head_frame(observation)`
+没有把实时 streamer 传进去；实时 `observation.metadata` 里没有 `head_transform`，
+所以 `head_matrix` 恒为 `None`：
+`shoulder=None` → `elif wrist is not None and shoulder is not None` 这一支不走 →
+每帧都退化成 `_synthetic_arm(head + SHOULDER_FROM_HEAD_M, wrist)`。后果：
+
+- AVP world skeleton 的真实肘点（index 26，实测离腕约 0.23 m）被丢掉，前臂方向
+  变成“头显估肩→腕”的合成直线；
+- 回退常量 `SHOULDER_FROM_HEAD_M=[0,-0.20,0.05]` 是 Y-down 口径，`-0.20` 等于
+  把肩点放到**头顶上方 20 cm**（实测 `|fallback_shoulder - elbow|` 中位 0.76 m，
+  而真实上臂约 0.28 m）。
+
+用正式基线的 796 帧遥测反推指令链：**795/795 帧机器人大臂和前臂目标都朝下**
+（大臂 z 分量中位 −0.66；前臂 −0.76；556/795 帧前臂 z<−0.7；朝上的帧 0 帧）。
+这与“小臂竖直向下”完全一致。
+
+### 改动 1（已提交 `e3de8b8`）
+
+`head_matrix = _head_frame(observation, self._streamer)`。实时头显 4x4 进入
+`_shoulder_from_head`，VR 现在和 MediaPipe 一样给出三点：
+（头显估肩、真实 AVP 肘、真实 AVP 腕）。
+
+修复后同一份现场数据：
+
+```text
+operator upper arm    median 0.2536 m  (之前恒 0.2600 合成)
+operator forearm      median 0.2400 m
+elbow bend angle      median 59.2 deg   range 3.7..171.9 deg
+commanded forearm z   median -0.05      range -1.00..0.96
+forearm down frames   40/945 (之前 556/795)
+wrist target z        median 1.010 m    range 0.742..1.369 m
+```
+
+现场确认：修复后“已经能把手臂放到我的胸前了”。
+
+### 根因 2（VR 专用姿态分支绕过了 MediaPipe 的绝对掌面路径）
+
+`devtools/task_eval.py::CameraPolicy` 里 VR 走的是专用分支：
+
+```text
+vr_relative_palm = source.is_visionpro
+orientation = bridge.orientation_target()      # 中性相对腕姿态
+orientation_frame = "neutral"
+```
+
+`orientation_frame="neutral"` 把腕锁在机器人**加载时的世界朝向**；前臂转到水平时，
+腕反而反向补偿以保持世界朝向，所以手掌仍竖直向下，不能和小臂同轴（§8.26.1 同一
+机制）。相机/MediaPipe 走的是 `adapter.hand_target_orientation(hand_frame)` 绝对
+可见掌面路径，因此同一个 21 点掌面数据在相机上对、在 VR 上不对。
+
+### 改动 2（已提交 `51565d3`）
+
+VR 与相机统一：只要 `hand_frame` 可用，就用
+`hand_target_orientation(hand_frame, source="base")`；`hand_orientation_in_first_pass`
+不再按 `vr_relative_palm` 区分（相机侧逻辑逐字不变，`vr_relative_palm` 只在 VR
+分支用过）。
+
+修复后现场数据（946 帧，右侧）：
+
+```text
+H_sol = H_tgt * R (static)     ~1.80 deg      (之前 99.39 deg)
+per-column target/solved       fingers 0.88 / thumb 1.30 / normal 1.11 deg
+visible fingers vs forearm     median 5.7 deg, 81.1% frames < 20 deg
+hand_frame_error_deg           median 4.2 deg, last frame 1.28 deg
+solution_residual_mm           median 14.25, p90 53.74
+wrist roll                     range -1.972..+0.850 rad, 117/931 frames at limit
+shoulder travel                224.19 deg; elbow span 382.42 mm
+```
+
+现场确认：“现在的效果非常好！”
+
+### 现场命令（正式入口）
+
+```powershell
+cd F:\simulation_platform
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$py="E:\cache\envs\teleop-pin\python.exe"
+& $py devtools\task_eval.py --robot g1 --task pickcube --trials 1 `
+  --policy camera --side right --vr-ip 172.20.10.10 --render --hide-task-scene `
+  --camera-telemetry outputs\tmp_vr\vr_abs_palm.jsonl `
+  --json outputs\vr_quickcheck\vr_abs_palm.json `
+  --max-wall-s 90 --demo-keep-open
+```
+
+### 遥测与报告（VR 独立命名）
+
+- 第一处修复前基线：`outputs/tmp_vr/vr_current_right.jsonl`
+- 第一处修复后：`outputs/tmp_vr/vr_after_headfix_right.jsonl`
+- 第二处修复后（最终现场确认）：`outputs/tmp_vr/vr_abs_palm_right.jsonl`
+- 报告：`outputs/vr_quickcheck/vr_abs_palm.json`
+- 控制台：`outputs/tmp_vr/vr_abs_palm_console.log`
+
+### 测试
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+32 passed
+py_compile src/teleoperation/inputs/visionpro_frames.py  exit 0
+git diff --check                                        exit 0
+
+pytest tests -q
+796 passed, 5 skipped, 563 subtests passed
+5 failed: tests/test_robot_command_recording.py
+```
+
+那 5 个失败是既有环境限制：该用例用 `python -E -s runtime_environment.py -c ...`
+起子进程，`-E -s` 去掉了 `PYTHONPATH`，本机 `h5py` 只在
+`E:\python3.11.7\Lib\site-packages` 里，子进程报 `ModuleNotFoundError: h5py`，
+与本次 VR 改动无关。
+
+### 边界与如实声明
+
+- 本轮只完成 **遥操作验证**：手臂三点、肘弯、掌面朝向已现场确认；`pickcube`
+  本 trial 仍是 `success=false`（90 s 到墙钟上限，没有完成抓取），**不能写成
+  “pickcube 已成功”**。
+- 关闭 PyBullet 后主循环退出 1 是物理服务器断开，不是遥操作失败。
+- 腕 `roll` 有 117/931 帧贴到 `-1.972 rad` 下限；这是 G1 腕行程的物理上限，
+  不是映射又翻号。若后续需要更大的掌心朝向范围，要单独评估，不要用世界轴固定
+  角度补偿糊过去。
+- 回退点：改动前 `checkpoint-20261208-0012-before-vr-live-head-frame`、
+  `checkpoint-20261208-0026-before-vr-absolute-palm`；现场确认后的 good tag
+  `checkpoint-20261208-0030-vr-arm-and-palm-aligned-good`。
