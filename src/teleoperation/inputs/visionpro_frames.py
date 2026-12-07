@@ -30,12 +30,17 @@ FOREARM_M = 0.24
 #: MediaPipe pose-world（X 右 / **Y 上** / Z 朝相机，原点=髋中点）。``arm_realtime`` 的
 #: ``world_arms`` 就是后者口径，所以腕/肘/肩点必须先换过来，否则「往前抬」会变成「往后抬」
 #: （2026-12-07 现场第一次跑通数据流后看到的现象）。
-AVP_TO_MEDIAPIPE = np.array([[1.0, 0.0, 0.0],
+AVP_TO_MEDIAPIPE = np.array([[-1.0, 0.0, 0.0],
                              [0.0, 0.0, 1.0],
                              [0.0, -1.0, 0.0]])
 #: 现场翻转用：``VR_AXIS_MODE=identity`` 关掉变换，``=flip`` 把前后/上下同时反向。
 AXIS_MODES = {
+    # 默认：X 取反（佩戴者右手 = 画面左侧）+ 前→-Z + 上→+Y
     "avp": AVP_TO_MEDIAPIPE,
+    # 不取反 X（左撇子/站到机器人背后时用）
+    "mirror": np.array([[1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0],
+                        [0.0, -1.0, 0.0]]),
     "identity": np.eye(3),
     "flip": np.array([[1.0, 0.0, 0.0],
                       [0.0, 0.0, -1.0],
@@ -212,8 +217,11 @@ class VisionProFrameSource:
             raw_frame[f"world_{side}"] = points
             wrist = _to_mediapipe(_wrist_position(wrists.get(side)))
             elbow = _to_mediapipe(self._elbow_position(observation, side))
-            if wrist is not None and elbow is not None:
+            source = _arm_source()
+            if source == "forearm" and wrist is not None and elbow is not None:
                 # 真前臂：``forearmArm`` 就是肘，肩沿前臂反向延长（AVP 不给肩）。
+                # 注意：这样算出来的手臂永远伸直，``arm_map=posture`` 从中解不出方向，
+                # 实测手臂几乎不动（2026-12-07）—— 所以默认不用它。
                 arms[side] = _arm_from_forearm(wrist, elbow)
             else:
                 shoulder = (None if wrist is None else
@@ -307,6 +315,13 @@ def _arm_from_forearm(wrist, elbow) -> np.ndarray:
     direction = forearm / length
     shoulder = elbow + direction * UPPER_ARM_M
     return np.stack([shoulder, elbow, wrist])
+
+
+def _arm_source() -> str:
+    """肩从哪来：``head``（默认，头显+腕估肩，跟踪最好）/ ``forearm``（用 AVP 前臂）。"""
+    import os
+
+    return str(os.environ.get("VR_ARM_SOURCE", "head")).strip().lower()
 
 
 def _axis_matrix() -> np.ndarray:

@@ -63,6 +63,16 @@ paper_figures/vr_<robot>/task_NN_<task>/{process/start,grasp,lift,release,final,
 
 我按这三样出 **VR 列 vs Vision 列 vs 论文 Vision 列** 的对比表 + 三条可比性声明。
 
+## 3.5 方向不对时的一键切换（不用改代码）
+
+```powershell
+$env:VR_AXIS_MODE="avp"       # 默认：佩戴者右手 = 画面左（和相机列同口径）
+$env:VR_AXIS_MODE="mirror"    # 左右镜像反了时用
+$env:VR_AXIS_MODE="identity"  # 完全不做坐标变换（调试用）
+$env:VR_ARM_SOURCE="head"     # 默认：头显+腕估肩（跟踪最好）
+$env:VR_ARM_SOURCE="forearm"  # 用 AVP 前臂关节（手臂会一直伸直，通常不用）
+```
+
 ## 4. 出问题时的快速定位
 
 | 现象 | 原因 | 处理 |
