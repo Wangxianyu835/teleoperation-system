@@ -211,24 +211,36 @@ class VisionProFrameSource:
                 "source_scale": 1.0,
             },
         }
+        head_matrix = _head_frame(observation)
         for side in SIDES:
-            points = _hand_points(observation, side)
+            # 手部点：默认保留真实朝向（腕部旋转需要它）。
+            canonical = _hand_points(observation, side)
+            if _hand_frame_mode() == "canonical":
+                points = canonical
+            else:
+                points = _hand_points_raw(observation, side)
+                if points is None:
+                    points = canonical
             raw_frame[side] = points
             raw_frame[f"world_{side}"] = points
             wrist = _to_mediapipe(_wrist_position(wrists.get(side)))
             elbow = _to_mediapipe(self._elbow_position(observation, side))
-            source = _arm_source()
-            if source == "forearm" and wrist is not None and elbow is not None:
-                # 真前臂：``forearmArm`` 就是肘，肩沿前臂反向延长（AVP 不给肩）。
-                # 注意：这样算出来的手臂永远伸直，``arm_map=posture`` 从中解不出方向，
-                # 实测手臂几乎不动（2026-12-07）—— 所以默认不用它。
+            shoulder = _to_mediapipe(_shoulder_from_head(head_matrix, side))
+            if (wrist is not None and elbow is not None
+                    and _arm_source() == "forearm"):
+                # 只有前臂、没有肩时是共线手臂（会伸不直也弯不了），保留作调试选项。
                 arms[side] = _arm_from_forearm(wrist, elbow)
+            elif wrist is not None and shoulder is not None:
+                # 真肩（头显姿态）+ 真肘（AVP 前臂）：三点不共线，肘部才会真的弯。
+                arms[side] = (np.stack([shoulder, elbow, wrist])
+                              if elbow is not None
+                              else _synthetic_arm(shoulder, wrist))
             else:
-                shoulder = (None if wrist is None else
+                fallback = (None if wrist is None else
                             (head + SHOULDER_FROM_HEAD_M if head is not None
                              else wrist + SHOULDER_FROM_WRIST_M))
                 arms[side] = (None if wrist is None or points is None
-                              else _synthetic_arm(shoulder, wrist))
+                              else _synthetic_arm(fallback, wrist))
         missing = {side: "visionpro: hand not tracked in this frame"
                    for side in SIDES if raw_frame[side] is None}
         if missing:
@@ -317,6 +329,13 @@ def _arm_from_forearm(wrist, elbow) -> np.ndarray:
     return np.stack([shoulder, elbow, wrist])
 
 
+def _hand_frame_mode() -> str:
+    """``raw``（默认，保留真实朝向）/ ``canonical``（掌面标准化，腕部转不动）。"""
+    import os
+
+    return str(os.environ.get("VR_HAND_FRAME", "raw")).strip().lower()
+
+
 def _arm_source() -> str:
     """肩从哪来：``head``（默认，头显+腕估肩，跟踪最好）/ ``forearm``（用 AVP 前臂）。"""
     import os
@@ -339,6 +358,25 @@ def _to_mediapipe(point):
     if value.shape != (3,) or not np.isfinite(value).all():
         return None
     return _axis_matrix() @ value
+
+
+def _head_frame(observation):
+    """头显 4x4（AVP 坐标）；回放/实时都取得到。"""
+    metadata = getattr(observation, "metadata", None) or {}
+    matrix = metadata.get("head_transform")
+    return None if matrix is None else np.asarray(matrix, dtype=np.float64)
+
+
+def _shoulder_from_head(head_matrix, side: str):
+    """头显姿态 → 肩：头坐标系里「侧向 ±17 cm、后 2 cm、下 23 cm」。"""
+    if head_matrix is None:
+        return None
+    value = np.asarray(head_matrix, dtype=np.float64)
+    if value.shape != (4, 4) or not np.isfinite(value).all():
+        return None
+    sign = 1.0 if side == "right" else -1.0
+    offset = np.array([sign * 0.17, -0.02, -0.23])   # AVP: X 右 / Y 前 / Z 上
+    return value[:3, :3] @ offset + value[:3, 3]
 
 
 def _wrist_position(wrist):
@@ -382,6 +420,29 @@ def _hand_points(observation, side):
         # 适配器给的是 AVP 的 25 关节（掌面坐标、米制）；任务流水线要 MediaPipe 的 21 点。
         points = points[AVP25_TO_MEDIAPIPE21]
     return points if points.shape == (21, 3) and np.isfinite(points).all() else None
+
+
+def _hand_points_raw(observation, side):
+    """AVP 原始关节平移 → 21 点（**保留真实朝向**，腕部旋转靠它）。
+
+    ``VisionProMetricAdapter`` 会把掌面标准化到 canonical-right，朝向信息就没了，
+    ``RealtimeArmBridge`` 于是算不出掌面法向 —— 现场表现是「手腕完全转不动」
+    （2026-12-07）。这里直接用 25 个关节的平移：换到 MediaPipe 轴 + 去中心（MediaPipe
+    world 的口径是「手的几何中心」），朝向原样保留。
+    """
+    hands = getattr(observation, "hands", None) or {}
+    value = hands.get(side)
+    if value is None:
+        return None
+    matrices = np.asarray(value, dtype=np.float64)
+    if matrices.shape != (25, 4, 4) or not np.isfinite(matrices).all():
+        return None
+    points = matrices[:, :3, 3]
+    matrix = _axis_matrix()
+    points = points @ matrix.T
+    points = points[AVP25_TO_MEDIAPIPE21]
+    points = points - points.mean(axis=0, keepdims=True)
+    return points if np.isfinite(points).all() else None
 
 
 def main(argv=None) -> int:
