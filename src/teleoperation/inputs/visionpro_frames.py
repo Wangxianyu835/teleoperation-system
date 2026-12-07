@@ -371,11 +371,23 @@ def detect_up_axis(head, wrist):
     2026-12-07 实测两次会话拿到两种约定（上午 Z 向上，换热点后 Y 向上 = OpenXR 口径），
     硬编码必然一半时间是错的，所以在第一帧上量一次。
     """
-    if head is None or wrist is None:
+    if wrist is None:
         return None
-    delta = np.asarray(head, dtype=np.float64) - np.asarray(wrist, dtype=np.float64)
+    value = np.asarray(wrist, dtype=np.float64)
+    if not np.isfinite(value).all():
+        return None
+    # ① 原点在地面：腕高一般 0.85-1.7 m —— 2026-12-07 下午那组 [-0.121, 1.137, -0.356]
+    #    就是这一种（y 是高度）。**先判这个**，因为头显原点常被设在头上，
+    #    用 head - wrist 会算成 ~0 从而误判到别的轴（当天实测：误报成 Z-up）。
+    for index, name in enumerate(("x", "y", "z")):
+        if 0.85 <= abs(float(value[index])) <= 1.70:
+            return name
+    if head is None:
+        return None
+    delta = np.asarray(head, dtype=np.float64) - value
     if not np.isfinite(delta).all():
         return None
+    # ② 原点在头显：腕在头下方 0.15-0.95 m —— 上午那组 [0.063, 0.323, 0.873]
     for index, name in enumerate(("x", "y", "z")):
         if 0.15 <= float(delta[index]) <= 0.95:
             return name

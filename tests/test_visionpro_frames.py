@@ -117,6 +117,13 @@ class UpAxisDetectionTests(unittest.TestCase):
         self.assertEqual("y", detect_up_axis([0.0, 1.55, 0.0],
                                              [-0.121, 1.137, -0.356]))
 
+    def test_head_origin_stream_is_not_mistaken_for_z_up(self):
+        # 2026-12-07 15:28 现场：原点在头时 head-wrist ~ 0，曾被误判成 Z-up
+        from teleoperation.inputs.visionpro_frames import detect_up_axis
+
+        self.assertEqual('y', detect_up_axis([0.0, 0.0, 0.0],
+                                             [-0.121, 1.137, -0.356]))
+
     def test_missing_or_absurd_input_returns_none(self):
         from teleoperation.inputs.visionpro_frames import detect_up_axis
 
