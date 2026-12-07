@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from teleoperation.applications.lta_calibration import STEPS
+from teleoperation.applications.lta_calibration import SCHEMA, STEPS
 from teleoperation.cli import main
 from teleoperation.inputs.linker_ta_can import LinkerTACANReplay, LinkerTACANSource
 
@@ -62,6 +62,41 @@ def _block(values):
 
 
 class LTACalibrationSessionTests(unittest.TestCase):
+    def test_bent_elbow_actions_review_with_the_exported_zero_and_rest_pose(self):
+        model = "h1_2"
+        actions = {"shoulder-yaw": 3, "forearm-twist": 5, "wrist-pitch": 6, "wrist-deviation": 7}
+        state = {
+            "schema": SCHEMA, "reuse_elbows": False, "confirmed": {}, "accepted": {},
+            "neutral": {"positions_rad": {"left": {}, "right": {}}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for side, first in (("left", 60), ("right", 50)):
+                for action, axis in actions.items():
+                    source = f"joint{first + axis}"
+                    state["neutral"]["positions_rad"][side][source] = 0.2 if side == "left" else -0.3
+                    state["accepted"][f"{side}/{action}"] = {
+                        "source": source, "local_zero_rad": 1.0, "recording": f"{side}-{action}-001.jsonl",
+                    }
+            (folder / "session.json").write_text(json.dumps(state), encoding="utf-8")
+
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                for side in ("left", "right"):
+                    for action in actions:
+                        with self.subTest(side=side, action=action):
+                            args = ["robot", "calibrate-ta", "--resume", str(folder)]
+                            selection = [model, side, action, "1"]
+                            self.assertEqual(main([*args, "--review", *selection]), 0)
+                            self.assertEqual(main([*args, "--confirm", *selection]), 0)
+                            preview = folder / f"{model}-{side}-{action}-review.json"
+                            exported = folder / f"{model}-calibrated.json"
+                            review = json.loads(preview.read_text(encoding="utf-8"))
+                            final = json.loads(exported.read_text(encoding="utf-8"))
+                            row, = review[side]
+                            self.assertEqual(row["source_zero_rad"], state["neutral"]["positions_rad"][side][row["source"]])
+                            self.assertIn(row, final[side])
+                            self.assertEqual(review["rest_pose_rad"], final["rest_pose_rad"])
+
     def test_q_records_one_action_and_resume_retries_then_finishes_all_axes(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory) / "lta"

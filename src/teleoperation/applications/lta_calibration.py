@@ -258,15 +258,8 @@ def _review(folder, state, request, *, confirm):
     if not math.isfinite(gain) or gain == 0:
         raise ValueError('GAIN must be finite and nonzero')
     base = _profile(model)
-    row = _binding(base, model, state, side, action, gain)
     profile = dict(base, left=[], right=[])
-    preview_row = dict(row)
-    if action in ('shoulder-yaw', 'forearm-twist', 'wrist-pitch', 'wrist-deviation'):
-        # Review the direction from the pose used during that movement.
-        preview_row['source_zero_rad'] = state['accepted'][step]['local_zero_rad']
-        elbow = base[side][0]['target']
-        profile['rest_pose_rad'][side][elbow] -= math.radians(45)
-    profile[side] = [preview_row]
+    profile[side] = [_binding(base, model, state, side, action, gain)]
     preview = folder / f'{model}-{side}-{action}-review.json'
     if confirm:
         reviewed = json.loads(preview.read_text(encoding='utf-8')) if preview.is_file() else None

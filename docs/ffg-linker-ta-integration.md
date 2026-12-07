@@ -38,6 +38,8 @@ python -m teleoperation robot calibrate-ta --resume outputs/lta-calibration-sess
   --confirm h1_2 left shoulder-pitch 1
 ```
 
+单轴回放与最终映射均使用本次会话采集的双臂下垂零位及该型号的下垂参考姿势。上臂旋转、前臂翻掌、腕屈伸和腕侧偏仍按屈肘姿势录制。旧会话可以用原录制重新运行 `--review`，按新的回放配置验收后再执行 `--confirm`。
+
 在 PowerShell 执行终端输出的回放命令时，`$python` 应指向当前使用的 Python。动作名称依次为 `elbow`、`shoulder-pitch`、`shoulder-roll`、`shoulder-yaw`、`forearm-twist`、`wrist-pitch`、`wrist-deviation`。
 
 ### 单项录制
