@@ -5008,13 +5008,38 @@ class CameraPolicy:
             # force-closed.  Keep the wrist still while the hand controller
             # raises preload and waits for the friction margin to recover.
             wanted = tuple(float(value) for value in frame_start_command)
+        current_points = self.adapter.arm_points(self.side)
         current_shoulder = np.asarray(
-            self.adapter.to_base(self.adapter.arm_points(self.side)["upper"]),
+            self.adapter.to_base(current_points["upper"]),
             dtype=np.float64)
         shoulder_shift = current_shoulder - self.arm_anchor_base
         wanted = tuple(float(value + shift) for value, shift in zip(wanted, shoulder_shift))
-        elbow = (None if target.elbow is None else
-                 tuple(float(value + shift) for value, shift in zip(target.elbow, shoulder_shift)))
+        elbow = None
+        if (getattr(self.bridge, "elbow_task", False)
+                and target.elbow is not None):
+            elbow = tuple(
+                float(value + shift)
+                for value, shift in zip(target.elbow, shoulder_shift))
+        vr_reach_limited = False
+        vr_reach_limit_m = None
+        if getattr(self.source, "is_visionpro", False):
+            upper = np.asarray(
+                self.adapter.to_base(current_points["elbow"]),
+                dtype=np.float64)
+            wrist_now = np.asarray(
+                self.adapter.to_base(current_points["wrist"]),
+                dtype=np.float64)
+            links = float(np.linalg.norm(upper - current_shoulder)
+                          + np.linalg.norm(wrist_now - upper))
+            if np.isfinite(links) and links > 0.0:
+                vr_reach_limit_m = 0.97 * links
+                offset = np.asarray(wanted, dtype=np.float64) - current_shoulder
+                distance = float(np.linalg.norm(offset))
+                if distance > vr_reach_limit_m:
+                    wanted = tuple(float(value) for value in (
+                        current_shoulder
+                        + offset * (vr_reach_limit_m / distance)))
+                    vr_reach_limited = True
         target_world = np.asarray(
             self.adapter.target_in_world(wanted, "base"), dtype=np.float64)
         orientation = None
@@ -5161,6 +5186,10 @@ class CameraPolicy:
             },
             "shoulder_shift_mm": round(
                 1000.0 * float(np.linalg.norm(shoulder_shift)), 2),
+            "vr_reach_limited": bool(vr_reach_limited),
+            "vr_reach_limit_m": (
+                None if vr_reach_limit_m is None
+                else round(float(vr_reach_limit_m), 5)),
             "solution_residual_mm": round(solution_residual_mm, 2),
             "unmapped_joints": list(self.unmapped),
         }

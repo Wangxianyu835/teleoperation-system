@@ -738,3 +738,42 @@ robot palm extent         94.59 deg
 
 - `outputs/vr_quickcheck/vr_real_relative_palm_20261207.json`
 - `outputs/tmp_vr/vr_real_relative_palm_20261207_right.jsonl`
+
+## 20:39：VR 目标按机器人自身臂长限幅
+
+30 秒长测复现了高位冻结：首次抬腕目标达到 `z=1.497 m` 后，G1 实际腕停在
+`z=1.299 m`，随后 525 帧均因 IK 残差超过 100 mm 被拒绝。该目标的半径超过
+G1 由当前肩、肘、腕 FK 实测出的约 0.25 m 可达范围。
+
+修复只作用于 VR：
+
+- 用当前 `arm_points()` 实测上臂 + 前臂长度；
+- 将腕目标限制在肩点周围 `0.97 * (upper + fore)` 的球面内；
+- 记录 `vr_reach_limited` 与 `vr_reach_limit_m`；
+- `elbow_task=False` 时不再把 posture 的肘点误传给 IK，肘由 IK 自行选择；
+- 手臂姿态仍使用真实 AVP world skeleton。
+
+修复后的 30 秒 G1 长测：
+
+```text
+frames                    600
+hand valid                570 / 600 = 95%
+tracking                  True
+IK rejected               0 frames
+wrist task error          median 11.54 mm, p90 26.90 mm
+IK residual               median 11.84 mm, p95 35.09 mm
+target z range            0.763-0.915 m
+reach clamp active         204 frames
+wrist roll travel         190.00 deg
+wrist pitch travel        217.99 deg
+wrist yaw travel          195.21 deg
+```
+
+高位目标不再把机器人锁死。报告中绝对 `hand_frame_error` 仍比较高，是因为该
+指标比较的是 `hand_base` 绝对掌框，而 VR 实际使用
+`relative_palm_wrist_rotation`；不能用它判断本路径的腕跟踪。
+
+报告与遥测：
+
+- `outputs/vr_quickcheck/vr_reach_clamp_30s_20261207.json`
+- `outputs/tmp_vr/vr_reach_clamp_30s_20261207_right.jsonl`
