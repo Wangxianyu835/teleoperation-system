@@ -3691,7 +3691,10 @@ class CameraPolicy:
             orientation_mode="hand_base", hand_roll_deg=180.0,
             # 论文的「肘位置任务」：只给腕位置时 7 自由度冗余链会让整条臂几乎不动
             # （仓库注释实测 0.01 度），屈肘还会卡住抽搐。VR 源有真实肘点，交给 IK。
-            elbow_task=bool(getattr(source, "is_visionpro", False)),
+            # VR 默认开；现场可用 VR_ELBOW_TASK=0 关掉做对照（抽搐时先试这个）。
+            elbow_task=(bool(getattr(source, "is_visionpro", False))
+                        and __import__("os").environ.get(
+                            "VR_ELBOW_TASK", "1") != "0"),
             calibration_frames=int(calibrate_frames),
             calibrate_mode=self.arm_calibrate_mode,
             jitter_filter=True)
@@ -4801,6 +4804,16 @@ class CameraPolicy:
         targets = self.bridge.update(arms_world=upper, hands=raw, frame_dt=delta)
         target = targets[self.env.robot_type][self.side]
         self.last_target = target.describe()
+        # VR 现场诊断（2026-12-07）：每 20 帧打一行，直接回答「手腕为什么不转」
+        if getattr(self.source, "is_visionpro", False) and self.frames % 20 == 0:
+            counts = getattr(self.bridge, "counts", {}) or {}
+            print("[vr] frame %4d  pos=%s  orientation=%s  palm_held=%s  held=%s"
+                  "  arm_source=%s"
+                  % (self.frames,
+                     "ok" if target.position is not None else "None",
+                     "ok" if target.orientation is not None else "None",
+                     counts.get("palm_held"), bool(target.held),
+                     target.source), flush=True)
         self._note_progress(raw, target)
         if self.preview and not self._draw_preview(raw, upper, target):
             self.stopped = True
