@@ -492,6 +492,32 @@ wrist yaw travel     51.0 deg
 两组腕位置误差都只有约 `0–6 mm`，说明腕目标在物理上被准确兑现；需要根据
 现场青/黄掌面轴是否同向，决定最终 `hand_roll` 符号。
 
+### 直接腕旋转接入
+
+原始 AVP 采样确认输入并非静止：一次翻腕中 `right_wrist` 旋转变化最高约
+`70°`，25 点掌面法向变化约 `28°`。此前 G1 的 `hand_frame_error` 为 0
+是因为手点窗口未就绪时没有姿态目标，而不是输入没有转动。
+
+现在输入源新增：
+
+- `paper_wrist_rotation()`：`OpenXR wrist 4x4 -> Unitree wrist-link rotation`；
+- `VisionProFrameSource.wrist_orientation()`：输出 xyzw 四元数；
+- 正式 `CameraPolicy` 在 VR 源提供该四元数时优先直接送入 IK；
+- 报告记录 `direct_wrist_orientation`。
+
+现场默认 G1 结果：
+
+```text
+direct_wrist_orientation = True
+right_wrist_roll travel   = 145.6 deg
+right_wrist_pitch travel  = 185.0 deg
+right_wrist_yaw travel    = 101.3 deg
+solution rejected         = 1 frame
+```
+
+因此“AVP 没给旋转”和“G1 腕关节没收到旋转”都已排除。若可视手掌仍不翻转，
+下一步只检查 G1 手部可视网格和 `hand_frame_local` mount，不再改输入或 IK。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`

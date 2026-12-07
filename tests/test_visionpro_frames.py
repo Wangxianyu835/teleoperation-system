@@ -127,6 +127,18 @@ class OperatorAxesTests(unittest.TestCase):
         # OpenXR +X right maps to robot +Y left; wrist is below/right of head.
         np.testing.assert_allclose(target, [0.35, -0.2, -0.05], atol=1e-12)
 
+    def test_wrist_rotation_uses_the_unitree_wrist_convention(self):
+        from scipy.spatial.transform import Rotation
+        from teleoperation.inputs.visionpro_frames import paper_wrist_rotation
+
+        wrist = np.eye(4)
+        rotation = paper_wrist_rotation(wrist, "y", "right")
+        expected = np.array([[1.0, 0.0, 0.0],
+                             [0.0, 0.0, 1.0],
+                             [0.0, -1.0, 0.0]])
+        np.testing.assert_allclose(rotation, expected)
+        np.testing.assert_allclose(Rotation.from_matrix(rotation).as_matrix(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

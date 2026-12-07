@@ -66,6 +66,12 @@ PAPER_WAIST_OFFSET_M = {
     "gr1_t2": np.array([0.0, 0.0, 0.42]),
     "g1": np.array([0.15, 0.0, 0.45]),
 }
+T_TO_UNITREE_LEFT_ARM = np.array([[1.0, 0.0, 0.0],
+                                  [0.0, 0.0, -1.0],
+                                  [0.0, 1.0, 0.0]])
+T_TO_UNITREE_RIGHT_ARM = np.array([[1.0, 0.0, 0.0],
+                                   [0.0, 0.0, 1.0],
+                                   [0.0, -1.0, 0.0]])
 #: AVP 的 25 关节（腕 + 五指×5）→ MediaPipe 的 21 点。
 #:
 #: AVP 每根手指多一个 ``*Metacarpal``（掌骨），MediaPipe 的 21 点没有它；拇指两边都是
@@ -309,6 +315,20 @@ class VisionProFrameSource:
             self._paper_head, self._paper_wrists.get(side),
             _active_up_axis(), robot_type)
 
+    def wrist_orientation(self, side):
+        """AVP wrist rotation in the robot wrist-link convention (xyzw)."""
+        matrix = self._paper_wrists.get(side)
+        if matrix is None:
+            return None
+        rotation = paper_wrist_rotation(matrix, _active_up_axis(), side)
+        if rotation is None:
+            return None
+        from teleoperation.retargeting.arm.wrist_targets import (
+            rotation_matrix_to_quaternion,
+        )
+
+        return rotation_matrix_to_quaternion(rotation)
+
     # -- 内部 ---------------------------------------------------------------
     def _elbow_position(self, observation, side):
         """前臂末端（肘）：实时取 ``*_arm`` 的 ``forearmArm``，回放取 metadata。"""
@@ -403,6 +423,25 @@ def paper_wrist_position(head, wrist, up_axis, robot_type):
     position = yaw.T @ (wrist_position - head_position)
     position += PAPER_WAIST_OFFSET_M[robot_type]
     return tuple(float(value) for value in position)
+
+
+def paper_wrist_rotation(wrist, up_axis, side):
+    """OpenXR wrist 4x4 -> Unitree wrist-link rotation matrix."""
+    wrist = np.asarray(wrist, dtype=np.float64)
+    if wrist.shape != (4, 4) or not np.isfinite(wrist).all():
+        return None
+    basis = (np.array([[0.0, 0.0, -1.0],
+                       [-1.0, 0.0, 0.0],
+                       [0.0, 1.0, 0.0]])
+             if up_axis == "y"
+             else np.array([[0.0, 1.0, 0.0],
+                            [-1.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0]]))
+    robot_basis = basis @ wrist[:3, :3] @ basis.T
+    initial = (T_TO_UNITREE_RIGHT_ARM if side == "right"
+               else T_TO_UNITREE_LEFT_ARM)
+    rotation = robot_basis @ initial
+    return rotation if np.isfinite(rotation).all() else None
 
 
 def _active_up_axis():

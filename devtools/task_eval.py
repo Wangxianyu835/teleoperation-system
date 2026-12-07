@@ -5025,7 +5025,12 @@ class CameraPolicy:
             hand_frame, capture_frame, ball_capture_hold)
         if grasp_settle_hold and settle_frame is not None:
             hand_frame = np.asarray(settle_frame, dtype=np.float64).copy()
-        if self.wrist_pose and hand_frame is not None:
+        direct_wrist = (self.source.wrist_orientation(self.side)
+                        if self.wrist_pose
+                        and hasattr(self.source, "wrist_orientation") else None)
+        if self.wrist_pose and direct_wrist is not None:
+            orientation = direct_wrist
+        elif self.wrist_pose and hand_frame is not None:
             orientation = self.adapter.hand_target_orientation(
                 self.side, hand_frame, source="base")
         elif self.wrist_pose:
@@ -5134,6 +5139,7 @@ class CameraPolicy:
                 if hand_frame is not None and not hand_orientation_in_first_pass
                 else "combined"),
             "wrist_pose": self.wrist_pose,
+            "direct_wrist_orientation": direct_wrist is not None,
             "hand_frame_source": ("hand_base" if hand_frame is not None
                                   else "wrist_relative"),
             "hand_world_fingers": _frame_column(world_hand_frame, 0),
