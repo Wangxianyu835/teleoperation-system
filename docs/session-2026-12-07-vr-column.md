@@ -409,6 +409,29 @@ pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
 正式 G1 回归窗口因 Tracking Streamer 再次停流，20 秒无数据，未形成新的
 trial 报告。当前结论只以代码边界和单元测试为准，等待下一次现场直臂上举验证。
 
+### 默认同路径现场验证
+
+恢复 `task_eval.py = a599c5f` 后重跑默认 G1/right/pickcube：
+
+```text
+frames                  240
+hand valid              87.5%
+target wrist z span     306.6 mm
+actual wrist z span     357.0 mm
+last wrist residual     32.09 mm
+last IK residual        31.39 mm
+solution rejected       0
+joint travel            1.9722 rad
+```
+
+报告/遥测：
+
+- `outputs/vr_quickcheck/vr_shared_path_20261207.json`
+- `outputs/tmp_vr/vr_shared_path_20261207_right.jsonl`
+
+这证明默认正式入口已重新跟随右臂上举；“完全不动”的回归已消除。
+本次没有完成 pickcube 是动作测试本身没有执行抓取，不代表手臂链路失败。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`
