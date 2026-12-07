@@ -56,7 +56,7 @@ $py="E:\cache\envs\teleop-pin\python.exe"
 
 ### 现场数据入口
 
-两次尝试以下命令均因 AVP 20 秒无数据而超时，退出码 `1`：
+15:36 左右两次尝试以下命令均因 AVP 20 秒无数据而超时，退出码 `1`：
 
 ```powershell
 & $py -m teleoperation.inputs.visionpro_frames --ip 10.23.254.126 --frames 20
@@ -83,3 +83,76 @@ $py="E:\cache\envs\teleop-pin\python.exe"
 - `outputs/tmp_probe/vr_tel_right.jsonl`
 
 工作区开始时不干净：存在未跟踪目录 `.dsh-acl-recovery/`，本记录未处理。
+
+## 15:44-15:47：恢复 AVP 后的现场验证
+
+### 15:44 普通 quickcheck
+
+AVP 已恢复数据流，自动识别为 Y-up。结果：
+
+- `frames=300`、`hand%=90.0`、`tracking=True`、`joint_travel=2.1728 rad`
+- 高抬手目标 `z=1.5291 m`，实际 `z=1.3335 m`
+- `wrist res=198.17 mm`、`IK residual=236.69 mm`
+- 300 帧中 `solution_rejected_frames=254`
+
+报告：`outputs/vr_quickcheck/vr_check_pickcube_20261207_154347.json`。
+
+这说明换轴修复让方向/手性判据正常，但高位出界仍未解决。
+
+### 15:46 可达范围内逐帧遥测
+
+同一链路录制 240 帧：
+
+- 手有效 `183/240 = 76.25%`
+- `wrist_task_mm` 中位 `12.25`、p90 `48.47`、最大 `125.81`
+- `forearm_dir_error_deg` 中位 `3.58`、p90 `12.56`
+- `solution_rejected_frames=2`
+- `joint_travel=1.9447 rad`
+
+报告/遥测：
+
+- `outputs/vr_quickcheck/vr_axis_probe_20261207.json`
+- `outputs/tmp_vr/vr_axis_probe_20261207_right.jsonl`
+
+可达范围内手腕和屈肘已能跟随，前臂上下反向在现场未再出现。
+
+### 15:47 高抬手逐帧遥测
+
+本次 200 帧中只有 `33` 帧手有效，低于 `60%` 现场判据，因此不能作为
+任务成败样本；但它完整复现了高位症状：
+
+- 腕目标 `z=1.4286 m`，实际 `z=1.2545 m`
+- `wrist res=181.84 mm`、`IK residual=184.60 mm`
+- `solution_rejected_frames=152`
+- 遥测末期 `shoulder_shift_mm=191.59`
+
+前 26 帧操作者腕上移约 `0.34 m` 后，机器人目标从 `z=0.766 m` 升到
+`z=1.371 m`，并且肩点相对加载位置漂移约 `0.19 m`。之后手部跟踪丢失，
+AVP 的腕值保持不变，但目标继续被推高并连续被 IK 拒绝。
+
+报告/遥测：
+
+- `outputs/vr_quickcheck/vr_high_probe_20261207.json`
+- `outputs/tmp_vr/vr_high_probe_20261207_right.jsonl`
+
+### 剩余根因与边界
+
+剩余根因在 `CameraPolicy`：
+
+```text
+posture 目标（机器人加载肩点 + 机器人自己的两段臂长）
+    + current_shoulder - load_shoulder
+```
+
+第二项在 G1 抬手时会随 IK 改变肩链接位置，目标继续向上追，形成正反馈。
+只保留固定加载肩点，目标最大高度就会受 G1 自身 `0.266 m` 可达半径约束。
+
+但该行位于共用文件 `devtools/task_eval.py`，相机列也使用它。按照本轮
+“VR 只改 `vr/` 与 `visionpro_frames.py`”的红线，这里没有继续修改。
+下一步需要二选一：
+
+1. 允许加一个仅 `source=vr` 生效的旁路，去除动态肩移；
+2. 只改 `vr/` 的专用策略/入口，不触碰相机行为。
+
+在手部丢失的 15:47 样本中，还必须处理 AVP 返回冻结腕值的问题；
+当前 `tracking=True` 只表示流曾启动，不代表这一帧手仍在跟踪。
