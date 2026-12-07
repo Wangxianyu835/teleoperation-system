@@ -66,6 +66,70 @@ def solve_matrix(forward_avp, up_avp, right_avp) -> np.ndarray:
     return target @ source.T
 
 
+class _Canvas:
+    """pybullet GUI 画布：把「头 / 肩 / 腕」画出来，标定过程能看见数据在动。"""
+
+    def __init__(self, enabled: bool = True):
+        self.p = None
+        if not enabled:
+            return
+        import pybullet as p
+
+        self.p = p
+        self.cid = p.connect(p.GUI)
+        p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=self.cid)
+        p.configureDebugVisualizer(p.COV_ENABLE_SHADOWS, 0, physicsClientId=self.cid)
+        p.resetDebugVisualizerCamera(
+            2.0, 45, -15, [0.0, 1.3, 0.0], physicsClientId=self.cid)
+        self._ids = []
+
+    @property
+    def alive(self) -> bool:
+        if self.p is None:
+            return True
+        return bool(self.p.isConnected(self.cid))
+
+    def draw(self, head, shoulder, wrist, text_value: str) -> None:
+        if self.p is None:
+            return
+        p = self.p
+        for item in self._ids:
+            try:
+                p.removeUserDebugItem(item, physicsClientId=self.cid)
+            except Exception:
+                pass
+        self._ids = []
+        points = []
+        if head is not None:
+            points.append(("head", np.asarray(head, dtype=float), [0.2, 0.6, 1.0]))
+        if shoulder is not None:
+            points.append(("shoulder", np.asarray(shoulder, dtype=float),
+                           [0.9, 0.8, 0.2]))
+        if wrist is not None:
+            points.append(("wrist", np.asarray(wrist, dtype=float), [0.2, 0.9, 0.3]))
+        for _name, point, color in points:
+            self._ids.append(p.addUserDebugLine(
+                point + [0, 0, 0], point + [0, 0.01, 0], color,
+                lineWidth=8, physicsClientId=self.cid))
+        if shoulder is not None and wrist is not None:
+            self._ids.append(p.addUserDebugLine(
+                shoulder, wrist, [0.85, 0.85, 0.85],
+                lineWidth=3, physicsClientId=self.cid))
+        if head is not None:
+            self._ids.append(p.addUserDebugText(
+                text_value, np.asarray(head, dtype=float) + [0.0, 0.12, 0.0],
+                textColorRGB=[1, 1, 1], textSize=1.4, physicsClientId=self.cid))
+        p.stepSimulation(physicsClientId=self.cid)
+
+    def close(self) -> None:
+        if self.p is not None:
+            try:
+                self.p.disconnect(self.cid)
+            except Exception:
+                pass
+            self.p = None
+
+
 def _record(source, seconds: float, label: str) -> np.ndarray:
     """采集一段时间里「腕 - 肩」的平均向量（三个姿势各给一个方向）。"""
     print(f"  {label} ... 保持不动 {seconds:.1f} s", flush=True)
@@ -77,15 +141,18 @@ def _record(source, seconds: float, label: str) -> np.ndarray:
             break
         source.next_frame()
         sample = source.wrist_target("right")
-        if sample is None:
-            time.sleep(0.01)
-            continue
-        offset = (np.asarray(sample["wrist"], dtype=np.float64)
-                  - np.asarray(sample["shoulder"], dtype=np.float64))
-        if not np.isfinite(offset).all() or float(np.linalg.norm(offset)) < 0.02:
-            time.sleep(0.01)
-            continue
-        samples.append(offset)
+        remaining = max(0.0, deadline - time.monotonic())
+        if sample is not None:
+            wrist = np.asarray(sample["wrist"], dtype=np.float64)
+            shoulder = np.asarray(sample["shoulder"], dtype=np.float64)
+            head = shoulder - np.array([0.0, 0.23, 0.0])
+            if _CANVAS is not None:
+                _CANVAS.draw(head, shoulder, wrist,
+                             "%s  %.1fs" % (label, remaining))
+            offset = wrist - shoulder
+            if np.isfinite(offset).all() and float(np.linalg.norm(offset)) >= 0.02:
+                samples.append(offset)
+        time.sleep(0.01)
     if not samples:
         raise RuntimeError(
             f"{label}: 8 秒内没有收到腕/头数据。连上了但没帧 —— 在头显上把 "
@@ -96,12 +163,18 @@ def _record(source, seconds: float, label: str) -> np.ndarray:
     return values.mean(axis=0)
 
 
+_CANVAS = None
+
+
 def main(argv=None) -> int:
+    global _CANVAS
     parser = argparse.ArgumentParser(prog="calibrate_axes")
     parser.add_argument("--ip", required=True, help="Tracking Streamer 显示的 AVP 地址")
     parser.add_argument("--seconds", type=float, default=2.0,
                         help="每个姿势采集多久（默认 2 s）")
     parser.add_argument("--output", type=Path, default=OUT_PATH)
+    parser.add_argument("--no-window", action="store_true",
+                        help="不开 pybullet 窗口（只看终端）")
     args = parser.parse_args(argv)
 
     import sys
@@ -118,6 +191,8 @@ def main(argv=None) -> int:
     except RuntimeError as error:
         print(f"[ERROR] {error}", flush=True)
         return 2
+    _CANVAS = _Canvas(enabled=not args.no_window)
+    print("窗口里：蓝=头、黄=肩、绿=腕；标题会显示当前姿势和剩余秒数。", flush=True)
     print("标定开始：只做三个动作，每个保持 2 秒左右。", flush=True)
     try:
         forward = _record(source, args.seconds, "① 手臂伸直朝前")
@@ -129,6 +204,8 @@ def main(argv=None) -> int:
         return 2
     finally:
         source.release()
+        if _CANVAS is not None:
+            _CANVAS.close()
 
     matrix = solve_matrix(forward, up - forward, right - forward)
     arm = float(np.linalg.norm(forward)) * 2.0      # 粗略：伸直手臂长度 ≈ 2×腕到头
