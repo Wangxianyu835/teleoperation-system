@@ -99,3 +99,36 @@ class VisionProFrameSourceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AxisCalibrationTests(unittest.TestCase):
+    """vr/calibrate_axes.py 的矩阵求解：已知映射必须能被原样恢复。"""
+
+    @staticmethod
+    def _solve():
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vr"))
+        from calibrate_axes import solve_matrix
+
+        return solve_matrix
+
+    def test_solve_matrix_recovers_a_known_axis_map(self):
+        solve_matrix = self._solve()
+        expected = np.array([[-1.0, 0.0, 0.0],
+                             [0.0, 0.0, 1.0],
+                             [0.0, -1.0, 0.0]])
+        forward = np.array([0.0, 1.0, 0.0])     # AVP 前方
+        up = np.array([0.0, 0.0, 1.0])          # AVP 上方
+        right = np.array([1.0, 0.0, 0.0])       # AVP 右方
+        matrix = solve_matrix(forward, up, right)
+        np.testing.assert_allclose(matrix, expected, atol=1e-9)
+        np.testing.assert_allclose(matrix @ forward, [0, 0, -1], atol=1e-9)
+        np.testing.assert_allclose(matrix @ up, [0, 1, 0], atol=1e-9)
+        np.testing.assert_allclose(matrix @ right, [-1, 0, 0], atol=1e-9)
+
+    def test_degenerate_samples_still_yield_a_rotation(self):
+        solve_matrix = self._solve()
+        matrix = solve_matrix([0, 0, 0], [0, 0, 0], [0, 0, 0])
+        self.assertEqual((3, 3), matrix.shape)
+        np.testing.assert_allclose(matrix @ matrix.T, np.eye(3), atol=1e-6)

@@ -346,11 +346,41 @@ def _arm_source() -> str:
     return str(os.environ.get("VR_ARM_SOURCE", "head")).strip().lower()
 
 
+_CALIBRATED: dict = {}
+
+
+def _calibrated_axes():
+    """``outputs/vr_calibration/axes.json``（``vr/calibrate_axes.py`` 生成）。"""
+    if "matrix" in _CALIBRATED:
+        return _CALIBRATED["matrix"]
+    from pathlib import Path
+
+    path = (Path(__file__).resolve().parents[3] / "outputs" / "vr_calibration"
+            / "axes.json")
+    matrix = None
+    if path.is_file():
+        try:
+            import json
+
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            value = np.asarray(payload["matrix"], dtype=np.float64)
+            if value.shape == (3, 3) and np.isfinite(value).all():
+                matrix = value
+        except Exception:
+            matrix = None
+    _CALIBRATED["matrix"] = matrix
+    _CALIBRATED["path"] = path
+    return matrix
+
+
 def _axis_matrix() -> np.ndarray:
     import os
 
-    mode = str(os.environ.get("VR_AXIS_MODE", "avp")).strip().lower()
-    return AXIS_MODES.get(mode, AVP_TO_MEDIAPIPE)
+    mode = os.environ.get("VR_AXIS_MODE")
+    if mode:
+        return AXIS_MODES.get(str(mode).strip().lower(), AVP_TO_MEDIAPIPE)
+    calibrated = _calibrated_axes()
+    return AVP_TO_MEDIAPIPE if calibrated is None else calibrated
 
 
 def _to_mediapipe(point):
