@@ -97,6 +97,26 @@ class VisionProFrameSourceTests(unittest.TestCase):
         self.assertIsNone(source.arms())
 
 
+class OperatorAxesTests(unittest.TestCase):
+    """AVP vertical must reach the bridge's Y-down frame, not stay Y-up."""
+
+    def test_both_axis_modes_preserve_a_proper_rotation(self):
+        from teleoperation.inputs.visionpro_frames import AVP_TO_MEDIAPIPE, YUP_TO_MEDIAPIPE
+
+        self.assertAlmostEqual(np.linalg.det(AVP_TO_MEDIAPIPE), 1.0)
+        self.assertAlmostEqual(np.linalg.det(YUP_TO_MEDIAPIPE), 1.0)
+
+    def test_up_maps_to_robot_up_in_both_axis_modes(self):
+        from teleoperation.inputs.visionpro_frames import AVP_TO_MEDIAPIPE, YUP_TO_MEDIAPIPE
+        from teleoperation.simulation.arm_realtime import AxisMap
+
+        for matrix, raw_up in ((AVP_TO_MEDIAPIPE, [0.0, 0.0, 1.0]),
+                               (YUP_TO_MEDIAPIPE, [0.0, 1.0, 0.0])):
+            operator_up = matrix @ np.asarray(raw_up)
+            robot_up = AxisMap().apply(operator_up)
+            np.testing.assert_allclose(robot_up, [0.0, 0.0, 1.0], atol=1e-12)
+
+
 if __name__ == "__main__":
     unittest.main()
 

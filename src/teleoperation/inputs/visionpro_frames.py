@@ -26,25 +26,23 @@ from teleoperation.contracts.observations import RawHandFrame, UpperBodyObservat
 SIDES = ("left", "right")
 UPPER_ARM_M = 0.26
 FOREARM_M = 0.24
-#: AVP 坐标（X 右 / **Y 前** / **Z 上**，``docs/RETARGETING_PIPELINE.md`` §4.6 实测）→
-#: MediaPipe pose-world（X 右 / **Y 上** / Z 朝相机，原点=髋中点）。``arm_realtime`` 的
-#: ``world_arms`` 就是后者口径，所以腕/肘/肩点必须先换过来，否则「往前抬」会变成「往后抬」
-#: （2026-12-07 现场第一次跑通数据流后看到的现象）。
+#: AVP 坐标（X 右 / Y 前 / Z 上，``docs/RETARGETING_PIPELINE.md`` §4.6 实测）→
+#: ``arm_realtime`` 的操作者口径（图像 X 右 / Y 向下 / Z 远离相机）。
+#: 两个矩阵都必须是真旋转；竖直轴符号写反会同时造成“抬手变压手”和掌面手性翻转。
 AVP_TO_MEDIAPIPE = np.array([[-1.0, 0.0, 0.0],
-                             [0.0, 0.0, 1.0],
+                             [0.0, 0.0, -1.0],
                              [0.0, -1.0, 0.0]])
 #: 现场翻转用：``VR_AXIS_MODE=identity`` 关掉变换，``=flip`` 把前后/上下同时反向。
-#: Y 向上（OpenXR 默认：x 右 / y 上 / z 后）→ MediaPipe pose 系。
-#: 与 Z-up 的差别只在「不再交换 Y/Z」：前 = -Z 已对上，上 = +Y 已对上，X 仍取反。
+#: Y 向上（OpenXR 默认：x 右 / y 上 / z 后）→ 同一操作者口径：x/y 取反，z 保持。
 YUP_TO_MEDIAPIPE = np.array([[-1.0, 0.0, 0.0],
-                             [0.0, 1.0, 0.0],
+                             [0.0, -1.0, 0.0],
                              [0.0, 0.0, 1.0]])
 
 #: 第一帧自动识别出的「上」轴（``y`` / ``z``），由 VisionProFrameSource 写入。
 _ACTIVE_AXIS: dict = {}
 
 AXIS_MODES = {
-    # 默认：X 取反（佩戴者右手 = 画面左侧）+ 前→-Z + 上→+Y
+    # 默认：X/Y 取反（佩戴者右手 = 画面左侧，上 -> Y 向下），前后与操作者同号
     "avp": AVP_TO_MEDIAPIPE,
     "yup": YUP_TO_MEDIAPIPE,
     # 不取反 X（左撇子/站到机器人背后时用）
