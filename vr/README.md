@@ -1,5 +1,15 @@
 # VR 列（Apple Vision Pro）的跑法
 
+## 每次新开终端，先贴这三行
+
+```powershell
+cd F:\simulation_platform
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$py="E:\cache\envs\teleop-pin\python.exe"
+```
+
+**每次开新进程前，先在 AVP 上把 Tracking Streamer 停止 → 重新 Start**（它没有客户端就停流）。
+
 ## 队友从这里开始（三步）
 
 ```powershell
