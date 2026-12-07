@@ -3689,6 +3689,9 @@ class CameraPolicy:
             robot_links=links, anchors=anchors,
             orientation=("on" if self.wrist_pose else "off"),
             orientation_mode="hand_base", hand_roll_deg=180.0,
+            # 论文的「肘位置任务」：只给腕位置时 7 自由度冗余链会让整条臂几乎不动
+            # （仓库注释实测 0.01 度），屈肘还会卡住抽搐。VR 源有真实肘点，交给 IK。
+            elbow_task=bool(getattr(source, "is_visionpro", False)),
             calibration_frames=int(calibrate_frames),
             calibrate_mode=self.arm_calibrate_mode,
             jitter_filter=True)
