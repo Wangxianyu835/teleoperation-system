@@ -15,7 +15,8 @@ from teleoperation.simulation.robot_output import RobotOutput
 class RobotControlSession:
     def __init__(self,backends,*,backend='dex',checkpoints=None,device='cpu',
                  arm_calibrate_frames=15,source_kind='camera',command_options=None,hand_selection=None,
-                 grasp_intent='off',camera_arms=None,ffg_hand=None,ta_mappers=None,ta_age_ms=100.):
+                 grasp_intent='off',camera_arms=None,ffg_hand=None,ta_mappers=None,ta_age_ms=100.,
+                 initial_positions=None):
         if grasp_intent not in ('off', 'pinch-fist'):
             raise ValueError('Unknown grasp-intent mode')
         if grasp_intent != 'off' and (source_kind != 'camera' or not any(
@@ -30,7 +31,8 @@ class RobotControlSession:
         self.specs={n:b.spec for n,b in backends.items()}; self.source_kind=source_kind
         initial={}
         for name,b in backends.items():
-            base=b.spec.reference_frame(0,0.); values=b.read_state()
+            base=b.spec.reference_frame(0,0.)
+            values=b.read_state() if initial_positions is None else initial_positions[name]
             initial[name]=replace(base,parts={k:replace(p,positions=values[k]) for k,p in base.parts.items()})
         self.assembler=RobotCommandAssembler(self.specs,initial)
         self.ta_arms = None

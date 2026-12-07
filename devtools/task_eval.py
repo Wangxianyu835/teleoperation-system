@@ -7240,6 +7240,14 @@ def build_actions(policy: str, env, path: str = None, steps: int = None,
     if policy == "idle":
         return None, {"policy": "idle"}
     if policy == "camera":
+        ffg = options.pop("ffg", None)
+        if ffg is not None:
+            from task_ffg import FFGTaskPolicy
+
+            live = FFGTaskPolicy(env, ffg, arm_force=options["arm_force"],
+                                 hand_force=options["hand_force"],
+                                 telemetry_path=options.get("telemetry_path"))
+            return live, {"policy": "camera", "source": "ffg_lta", "control_side": "both"}
         # VR 接口：数据采集层换成 Apple Vision Pro，下游（重定向/IK/抓取/判据/报告）不变。
         vr_ip = options.pop("vr_ip", None)
         vr_h5 = options.pop("vr_h5", None)
@@ -7324,6 +7332,7 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
     sphere_correction_total_m = 0.0
     before = joint_positions(env)
     t0 = time.time()
+    advances_physics = getattr(actions, "advances_physics", False)
     for step in range(int(max_steps)):
         if callable(actions):
             try:
@@ -7345,7 +7354,8 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
                 actions.apply_action(env)
             else:
                 env.task.apply_action(action, joint_indices=env.action_joint_indices)
-        p.stepSimulation(physicsClientId=env.client)
+        if not advances_physics:
+            p.stepSimulation(physicsClientId=env.client)
         if hasattr(actions, "post_step"):
             actions.post_step(env)
         criterion = bool(env.task.check_success())
@@ -7375,7 +7385,7 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
         if max_wall_s is not None and (step % 24) == 23 and time.time() - t0 > max_wall_s:
             wall_hit = True
             break
-        if env._render and step % progress == 0:
+        if env._render and not advances_physics and step % progress == 0:
             time.sleep(DT)
     after = joint_positions(env)
     travel = (float(np.abs(after - before).max())
@@ -8253,6 +8263,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vr-ip", default=None,
                         help="用 Apple Vision Pro 代替摄像头（VR 接口）：填 AVP 的 IP。"
                              "数据采集层换成 avp_stream，下游重定向/IK/判据完全不变")
+    from task_ffg import add_ffg_arguments
+
+    add_ffg_arguments(parser)
     parser.add_argument("--camera-telemetry", default=None,
                         help="逐摄像头帧写入 JSONL：手势、关节、球速、接触与抓取状态")
     parser.add_argument("--side", default="right", choices=["left", "right", "both"],
@@ -8374,8 +8387,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
-    if (args.policy == "camera" and args.camera_hand == "on"
+    from task_ffg import ffg_arguments, validate_ffg_arguments
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    ffg = ffg_arguments(args)
+    if any(ffg.values()):
+        if args.policy != "camera" or args.vr_ip or args.vr_h5 or args.camera_input_npz:
+            parser.error("FFG + LTA requires the camera task layout and no other input source")
+        if args.allow_gui_mouse_picking or args.setup_gui_mouse_picking:
+            parser.error("Mouse picking is disabled for FFG + LTA task evaluation")
+        try:
+            validate_ffg_arguments(ffg)
+        except ValueError as error:
+            parser.error(str(error))
+    else:
+        ffg = None
+    if (ffg is None and args.policy == "camera" and args.camera_hand == "on"
             and args.hand_backend == "dex"):
         # The GUI simulation loads native graphics/math DLLs. Torch's Windows
         # shm dependency must be resolved before those libraries narrow the
@@ -8446,6 +8474,7 @@ def main(argv=None) -> int:
                    "camera_height": args.camera_height,
                    "camera_backend": args.camera_backend,
                    "input_npz": args.camera_input_npz,
+                   "ffg": ffg,
                    "vr_ip": args.vr_ip, "vr_h5": args.vr_h5,
                    "telemetry_path": args.camera_telemetry,
                    "substeps": args.substeps, "calibrate_frames": args.calibrate_frames,

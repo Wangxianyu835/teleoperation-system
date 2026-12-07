@@ -17,6 +17,7 @@ from paper_figures import (
     update_index,
     write_task_note,
 )
+from task_ffg import add_ffg_arguments, ffg_arguments, validate_ffg_arguments
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,12 +27,16 @@ DEFAULT_ROBOT = "gr1_t2"
 
 
 def _output_root(robot: str, source: str = "camera") -> Path:
+    if source == "ffg":
+        return ROOT / "outputs" / "paper_eval" / f"ffg30_{robot}"
     stem = "camera30_20261128" if source == "camera" else "vr30_20261207"
     name = stem if robot == "h1_2" else f"{stem}_{robot}"
     return ROOT / "outputs" / "paper_eval" / name
 
 
 def _figure_root(robot: str, source: str = "camera") -> Path:
+    if source == "ffg":
+        return _output_root(robot, source) / "figures"
     root = ROOT / "paper_figures"
     if source != "camera":
         return root / (f"vr_{robot}" if robot != "h1_2" else "vr_h1_2")
@@ -135,8 +140,15 @@ def _worker_python() -> str:
     return str(candidate if candidate.exists() else Path(sys.executable))
 
 
-def _environment() -> dict[str, str]:
+def _environment(source: str = "camera") -> dict[str, str]:
     env = os.environ.copy()
+    if source == "ffg":
+        paths = [str(ROOT / path) for path in ("src", "lib", "gloves/src")]
+        if env.get("PYTHONPATH"):
+            paths.append(env["PYTHONPATH"])
+        env["PYTHONPATH"] = os.pathsep.join(paths)
+        env["PYTHONUTF8"] = "1"
+        return env
     env["PYTHONPATH"] = os.pathsep.join((
         str(ROOT / "src"),
         str(ROOT / "lib"),
@@ -164,10 +176,10 @@ def _environment() -> dict[str, str]:
 
 def task_command(entry: dict, *, robot: str, source: str, report: Path,
                  telemetry: Path, figure_paths: dict, vr_ip=None,
-                 vr_h5=None, render: bool = True) -> list:
+                 vr_h5=None, render: bool = True, ffg=None) -> list:
     """拼出 ``task_eval.py`` 的命令行：相机列与 VR 列只差数据源那几个开关。"""
     command = [
-        _worker_python(),
+        sys.executable if source == "ffg" else _worker_python(),
         str(DEVTOOLS / "task_eval.py"),
         "--task", entry["task"],
         "--robot", robot,
@@ -182,11 +194,15 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
         "--hand-smoothing", "0.50",
         "--camera-arm-calibrate-mode", "track",
         "--camera-startup-orientation-deg", "15",
-        "--camera-grasp-assist", "on",
+        "--camera-grasp-assist", "off" if source == "ffg" else "on",
         "--max-sim-s", "120",
         "--max-wall-s", "300",
-        "--allow-gui-mouse-picking",
     ]
+    if source == "ffg":
+        for flag, value in ffg.items():
+            command.extend([flag, *value] if flag == "--ta-can" else [flag, value])
+    else:
+        command.append("--allow-gui-mouse-picking")
     if render:
         command.append("--render")
         if source == "camera":
@@ -205,13 +221,17 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
 
 def run_task(number: int, force: bool = False, robot: str = DEFAULT_ROBOT,
              source: str = "camera", vr_ip: str = None,
-             vr_h5: str = None, render: bool = True) -> int:
+             vr_h5: str = None, render: bool = True, ffg=None) -> int:
     """跑一个编号任务；``source="vr"`` 时数据采集换成 Apple Vision Pro。
 
     相机列与 VR 列共用同一套判据、抓取逻辑、报告、图库，只有输入源不同。
     """
     if source == "vr" and not (vr_ip or vr_h5):
         raise ValueError("VR source needs --vr-ip (live) or --vr-h5 (replay)")
+    if source == "ffg":
+        if ffg is None:
+            raise ValueError("FFG source needs serial, calibration and CAN options")
+        validate_ffg_arguments(ffg)
     entry = _entry(number)
     out_root = _output_root(robot, source)
     state_dir = out_root / "_state"
@@ -239,10 +259,9 @@ def run_task(number: int, force: bool = False, robot: str = DEFAULT_ROBOT,
     command = task_command(
         entry, robot=robot, source=source, report=report,
         telemetry=telemetry, figure_paths=figure_paths,
-        vr_ip=vr_ip, vr_h5=vr_h5, render=render)
+        vr_ip=vr_ip, vr_h5=vr_h5, render=render, ffg=ffg)
 
-    lock_path = state_dir / ("camera30.lock" if source == "camera"
-                             else "vr30.lock")
+    lock_path = state_dir / f"{source}30.lock"
     lock = _open_run_lock(lock_path)
     try:
         lock.write(f"pid={os.getpid()} task={entry['id']}\n")
@@ -258,7 +277,8 @@ def run_task(number: int, force: bool = False, robot: str = DEFAULT_ROBOT,
         update_index(load_manifest(), figure_root=figure_root, robot=robot)
         print(
             f"=== TASK {int(entry['id']):02d}/30: {entry['task']} | "
-            f"robot={robot} | side={entry['side']} | "
+            f"robot={robot} | layout_side={entry['side']} | "
+            f"control_side={'both' if source == 'ffg' else entry['side']} | "
             f"strategy={entry['strategy']} ===",
             flush=True,
         )
@@ -267,7 +287,7 @@ def run_task(number: int, force: bool = False, robot: str = DEFAULT_ROBOT,
         print(f"figures: {figure_paths['root']}", flush=True)
         try:
             completed = subprocess.run(
-                command, cwd=ROOT, env=_environment(), check=False)
+                command, cwd=ROOT, env=_environment(source), check=False)
             if completed.returncode != 0 or not report.exists():
                 raise RuntimeError(
                     "Task did not produce a complete report "
@@ -315,17 +335,23 @@ def main(argv=None) -> int:
         "--force", action="store_true",
         help="debug only: ignore completed previous-task markers")
     parser.add_argument(
-        "--source", choices=("camera", "vr"), default="camera",
-        help="camera = MediaPipe 单目视觉；vr = Apple Vision Pro")
+        "--source", choices=("camera", "vr", "ffg"), default="camera",
+        help="camera = MediaPipe；vr = Apple Vision Pro；ffg = FFG + LTA")
     parser.add_argument("--vr-ip", default=None,
                         help="--source vr：Tracking Streamer 显示的 AVP 地址")
     parser.add_argument("--vr-h5", default=None,
                         help="--source vr：用 Vision Pro 录制文件回放")
+    add_ffg_arguments(parser)
     args = parser.parse_args(argv)
+    ffg = ffg_arguments(args)
+    if args.source != "ffg" and any(ffg.values()):
+        parser.error("FFG + LTA options require --source ffg")
+    if args.source == "ffg" and (args.vr_ip or args.vr_h5):
+        parser.error("--source ffg cannot be combined with VR options")
     try:
         return run_task(args.task_number, force=args.force, robot=args.robot,
-                        source=args.source, vr_ip=args.vr_ip,
-                        vr_h5=args.vr_h5)
+                        source=args.source, vr_ip=args.vr_ip, vr_h5=args.vr_h5,
+                        ffg=ffg if args.source == "ffg" else None)
     except (FileExistsError, RuntimeError, ValueError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         return 2
