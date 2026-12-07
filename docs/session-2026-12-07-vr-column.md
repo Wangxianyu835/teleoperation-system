@@ -777,3 +777,65 @@ wrist yaw travel          195.21 deg
 
 - `outputs/vr_quickcheck/vr_reach_clamp_30s_20261207.json`
 - `outputs/tmp_vr/vr_reach_clamp_30s_20261207_right.jsonl`
+
+## 23:44：恢复正式隐藏场景、实时响应与腕姿态
+
+### 根因
+
+此前要求回退时，工作区被恢复成了 `9dc51fd` 的纯提交版本。该版本与用户
+指定的正式入口相比少了两部分：
+
+- `task_eval.py` 没有 VR 专用的滤波关闭和 `--hide-task-scene`，现场只能改用
+  控制循环不同的独立空场景工具；
+- 该回退同时带回了固定 4 个子步的物理推进，实际物理时间约为墙钟的 1/5，
+  并重新启用了相机用的抖动/腕姿态限速。
+
+因此现场表现为反应慢、翻腕被吃掉。后续只恢复这两部分，没有恢复
+`+90/-90/+120` 腕偏置、AVP 腕矩阵覆盖 21 点或操作者肘任务。
+
+### 改动
+
+- 正式 `task_eval.py` 在 VR 源下关闭相机低通和腕姿态速率/单帧限幅；
+- 新增 `--hide-task-scene`，仅隐藏桌子、任务物体与目标的显示，物理和控制
+  链路保持原样；
+- 空场景工具的物理子步按实际帧间隔换算，腕关节限幅默认关闭；
+- VR 腕姿态继续使用 `bridge.orientation_target()` 和
+  `orientation_frame="neutral"`。
+
+### 现场命令
+
+```powershell
+& $py devtools\task_eval.py `
+  --robot g1 --task pickcube --trials 1 --policy camera --side right `
+  --vr-ip 172.20.10.10 --render --hide-task-scene `
+  --camera-telemetry outputs\tmp_vr\vr_formal_hidden_restored_20261207.jsonl `
+  --json outputs\vr_quickcheck\vr_formal_hidden_restored_20261207.json `
+  --max-wall-s 120 --demo-keep-open
+```
+
+### 验证
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+32 passed
+py_compile devtools/task_eval.py vr/run_vr_arm_quickcheck.py
+exit 0
+```
+
+现场 178 帧遥测：
+
+```text
+wrist position error   median 7.47 mm, p90 42.53 mm, max 70.67 mm
+wrist roll travel      184.00 deg
+wrist pitch travel      55.59 deg
+wrist yaw travel        60.33 deg
+last wrist error        27.34 mm
+```
+
+操作者现场确认这一版的响应和翻腕恢复。该轮只验证手臂/腕遥操作，没有完成
+`pickcube`；关闭 PyBullet 后主循环因物理服务器已断开而退出 1，因此没有生成
+最终任务 JSON，不能据此声明任务成功。
+
+遥测：
+
+- `outputs/tmp_vr/vr_formal_hidden_restored_20261207_right.jsonl`

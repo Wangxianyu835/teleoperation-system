@@ -74,24 +74,22 @@ def _bridge_inputs(driver):
     return links, anchors
 
 
-def _solve_and_apply(driver, side, positions, hand_frame):
+def _solve_and_apply(driver, side, positions, orientation):
     """Match the paper: send the wrist pose only and let IK choose the elbow."""
     reports = {}
     for robot, adapter in driver.ik.items():
         if driver.track_posture:
             adapter.record_posture(side)
-        hand_orientation = adapter.hand_target_orientation(
-            side, hand_frame, source="base") if hand_frame is not None else None
         if robot == "g1":
             values = adapter.solve(
                 side, positions[robot], source="base",
-                orientation=hand_orientation, orientation_frame="absolute")
+                orientation=orientation, orientation_frame="neutral")
         else:
             values = adapter.solve(side, positions[robot], source="base")
-            if hand_orientation is not None:
+            if orientation is not None:
                 values = adapter.refine_orientation(
-                    side, positions[robot], hand_orientation, source="base",
-                    orientation_frame="absolute", arm_values=values)
+                    side, positions[robot], orientation, source="base",
+                    orientation_frame="neutral", arm_values=values)
         reports[robot] = {"joints": values}
     driver.apply_solutions(side, reports)
 
@@ -223,6 +221,16 @@ def build_parser() -> argparse.ArgumentParser:
                         help="paper = Unitree-style absolute head-relative wrist")
     parser.add_argument("--hand-roll", type=float, default=180.0,
                         help="roll about the finger axis before native-hand mapping")
+    parser.add_argument("--wrist-step-deg", type=float, default=0.0,
+                        help="max wrist-joint change per frame; 0 disables")
+    parser.add_argument("--arm-filter", choices=("on", "off"), default="off",
+                        help="adaptive camera-arm filter; normally off for AVP")
+    parser.add_argument("--orientation-rate-deg-s", type=float, default=0.0,
+                        help="relative palm rate clamp; 0 disables")
+    parser.add_argument("--orientation-step-deg", type=float, default=0.0,
+                        help="relative palm per-frame clamp; 0 disables")
+    parser.add_argument("--physics-steps", type=int, default=8,
+                        help="240 Hz physics substeps per control frame; 8 is realtime at 30 fps")
     parser.add_argument("--robot", action="append", choices=ROBOTS,
                         help="run only this robot (repeatable)")
     parser.add_argument("--report", type=Path, default=None)
@@ -233,7 +241,9 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     robots = tuple(dict.fromkeys(args.robot or ROBOTS))
     sides = ("left", "right") if args.side == "both" else (args.side,)
-    from teleoperation.applications.three_robot_scene import ThreeRobotHandScene
+    from teleoperation.applications.three_robot_scene import (
+        PHYSICS_DT, ThreeRobotHandScene,
+    )
     from teleoperation.inputs.visionpro_frames import VisionProFrameSource
     from teleoperation.simulation.arm_profiles import profile_for
     from teleoperation.simulation.arm_realtime import RealtimeArmBridge
@@ -243,7 +253,8 @@ def main(argv=None) -> int:
                    ROOT / "outputs" / "vr_arm_quickcheck" /
                    f"vr_arm_{time.strftime('%Y%m%d_%H%M%S')}.json")
     scene = ThreeRobotHandScene(
-        sides=sides, gui=True, steps_per_frame=4, robot_types=robots)
+        sides=sides, gui=True, steps_per_frame=args.physics_steps,
+        robot_types=robots)
     if scene.gui and len(robots) == 1:
         from teleoperation.applications.three_robot_scene import LAYOUT_X
 
@@ -262,7 +273,8 @@ def main(argv=None) -> int:
         driver = ArmSceneDriver(
             scene, sides=sides, robots=robots, ik_mode="pose",
             rest_poses="current", lock_others=True,
-            orientation_scope="wrist", wrist_joint_step_deg=20.0,
+            orientation_scope="wrist",
+            wrist_joint_step_deg=args.wrist_step_deg,
             ik_solver="paper")
         links, anchors = _bridge_inputs(driver)
         bridge = RealtimeArmBridge(
@@ -270,7 +282,9 @@ def main(argv=None) -> int:
             robot_links=links, anchors=anchors, map_mode=args.arm_map,
             orientation="on", orientation_mode="hand_base",
             hand_roll_deg=args.hand_roll, calibration_frames=args.calibrate_frames,
-            calibrate_mode="track", jitter_filter=True)
+            calibrate_mode="track", jitter_filter=(args.arm_filter == "on"),
+            max_orientation_rate_deg_s=args.orientation_rate_deg_s,
+            max_orientation_step_deg=args.orientation_step_deg)
         source = VisionProFrameSource(ip=args.vr_ip, side=args.side)
         print("[vr-arm] cyan=VR target, yellow=robot actual, red=elbow error",
               flush=True)
@@ -288,6 +302,10 @@ def main(argv=None) -> int:
             now = time.monotonic()
             frame_dt = max(now - last, 1e-3)
             last = now
+            # Keep simulation time aligned with wall time. At 12 Hz input,
+            # four fixed substeps run five times slower than reality.
+            scene.steps_per_frame = max(
+                1, min(48, int(round(frame_dt / PHYSICS_DT))))
             # A straight raised hand often leaves the 25-point hand model
             # before the wrist/arm transforms do. The arm source remains valid.
             if upper is None:
@@ -295,7 +313,7 @@ def main(argv=None) -> int:
                 continue
             targets = bridge.update(
                 arms_world=upper, hands=raw, frame_dt=frame_dt)
-            hand_frames = bridge.hand_frame_target()
+            orientations = bridge.orientation_target()
             for side in sides:
                 if args.target_mode == "paper":
                     raw_positions = {
@@ -322,9 +340,8 @@ def main(argv=None) -> int:
                 if (len(positions) == len(robots)
                         and all(position is not None
                                 for position in positions.values())):
-                    hand_frame = (None if args.target_mode == "paper"
-                                  else hand_frames[side])
-                    _solve_and_apply(driver, side, positions, hand_frame)
+                    _solve_and_apply(
+                        driver, side, positions, orientations[side])
                 _draw_arm_debug(scene, driver, bridge, targets, side, stats)
             scene.step()
             processed += 1

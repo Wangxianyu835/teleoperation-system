@@ -3684,14 +3684,28 @@ class CameraPolicy:
             "wrist": list(self.adapter.to_base(wrist))}}}
         self.arm_anchor_base = np.asarray(
             anchors[env.robot_type][self.side]["shoulder"], dtype=np.float64)
+        bridge_options = {
+            "orientation_mode": "hand_base",
+            "hand_roll_deg": 180.0,
+            "calibration_frames": int(calibrate_frames),
+            "calibrate_mode": self.arm_calibrate_mode,
+            # Camera landmarks need the adaptive low-pass; the AVP stream is
+            # already stable and this filter adds visible teleoperation lag.
+            "jitter_filter": not bool(
+                getattr(source, "is_visionpro", False)),
+        }
+        if getattr(source, "is_visionpro", False):
+            # Do not apply the camera-oriented 540 deg/s / 30 deg-frame clamp
+            # to the high-rate VR wrist stream.
+            bridge_options.update({
+                "max_orientation_rate_deg_s": 0.0,
+                "max_orientation_step_deg": 0.0,
+            })
         self.bridge = RealtimeArmBridge(
             [profile], sides=(self.side,), map_mode=self.arm_map,
             robot_links=links, anchors=anchors,
             orientation=("on" if self.wrist_pose else "off"),
-            orientation_mode="hand_base", hand_roll_deg=180.0,
-            calibration_frames=int(calibrate_frames),
-            calibrate_mode=self.arm_calibrate_mode,
-            jitter_filter=True)
+            **bridge_options)
         self.names = {name: index for index, name in enumerate(env.action_joint_names)}
         self.arm_names = set(env.robot_loader.arm_joints.get(self.side, []))
         for name in self.adapter.joint_values(self.side):
@@ -7865,7 +7879,8 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                   success_hold_steps: int = SUCCESS_HOLD_STEPS,
                   stop_on_success: bool = True,
                   allow_gui_mouse_picking: bool = False,
-                  setup_gui_mouse_picking: bool = False) -> dict:
+                  setup_gui_mouse_picking: bool = False,
+                  hide_task_scene: bool = False) -> dict:
     """一个任务跑 N 个 trial，返回 report（含每个 trial 的 JSON 段）。"""
     from teleoperation.simulation.environment import SimulationEnv
 
@@ -8020,6 +8035,20 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                                  0.98 if policy == "camera"
                                                  and task_name == "pickplacecube"
                                                  else 0.80))
+                if hide_task_scene:
+                    hidden = []
+                    for body in set(env.task.objects.values()) | set(
+                            getattr(task_scene, "extra_bodies", ())):
+                        try:
+                            p.changeVisualShape(
+                                body, -1, rgbaColor=[0.0, 0.0, 0.0, 0.0],
+                                physicsClientId=env.client)
+                            hidden.append(body)
+                        except p.error:
+                            continue
+                    scene_report["hidden_visual_bodies"] = hidden
+                    print("[scene] hidden task visuals (physics remains active)",
+                          flush=True)
                 if workspace:
                     scene_report["camera_workspace"] = dict(workspace)
                 if policy == "camera":
@@ -8384,6 +8413,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--settle-steps", type=int, default=SETTLE_STEPS,
                         help="场景摆好后空转多少步（默认 600 = 2.5 s）")
     parser.add_argument("--no-scene", action="store_true", help="不套场景层（baseline 原样跑）")
+    parser.add_argument("--hide-task-scene", action="store_true",
+                        help="隐藏桌子、任务物体和目标的显示；物理和控制链路不变")
     parser.add_argument("--verify", action="store_true",
                         help="跑四项检查（30 个任务过场景层），不跑 trial")
     parser.add_argument("--render", action="store_true", help="GUI 渲染（默认 DIRECT）")
@@ -8542,7 +8573,8 @@ def main(argv=None) -> int:
                                allow_gui_mouse_picking=(
                                    args.allow_gui_mouse_picking),
                                setup_gui_mouse_picking=(
-                                   args.setup_gui_mouse_picking))
+                                   args.setup_gui_mouse_picking),
+                               hide_task_scene=args.hide_task_scene)
         reports.append(report)
         summary = report["summary"]
         print("[%s] %s/%s: %d/%d success, mean %s s" % (
