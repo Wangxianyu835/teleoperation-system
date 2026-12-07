@@ -5182,7 +5182,7 @@ class CameraPolicy:
         现场（2026-12-07）：``map_mode=posture`` 把操作者的三点姿态折到机器人上，屈肘不
         跟手，腕目标还会被推到 z=1.40 m（超出 G1 可达高度）。论文的做法（``tv_wrapper_*``）
         是直接把**腕的位置**交给 IK，肘由 IK 自己解。这里同思路：
-        机器人腕目标 = 机器人肩锚点 + (操作者腕 − 操作者肩) × (机器人臂长 / 操作者臂长)。
+        机器人腕目标 = 机器人肩锚点 + (操作者腕 - 操作者肩) × (机器人臂长 / 操作者臂长)。
         """
         source = getattr(self, "source", None)
         if source is None or not getattr(source, "is_visionpro", False):
