@@ -231,7 +231,13 @@ class VisionProFrameSource:
                 "source_scale": 1.0,
             },
         }
-        head_matrix = _head_frame(observation)
+        # The live input carries no ``metadata['head_transform']``; only the
+        # streamer has it.  Without passing the streamer the shoulder is always
+        # ``None``, so the real AVP elbow (world skeleton index 26) is dropped and
+        # every frame falls back to the head+wrist synthetic triangle -- whose
+        # fallback shoulder sits above the head in this Y-down convention.  Read
+        # the live head so the source feeds MediaPipe's (shoulder, elbow, wrist).
+        head_matrix = _head_frame(observation, self._streamer)
         paper_head = _head_frame(observation, self._streamer)
         if paper_head is not None:
             self._paper_head = paper_head
