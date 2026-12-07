@@ -5025,11 +5025,10 @@ class CameraPolicy:
             hand_frame, capture_frame, ball_capture_hold)
         if grasp_settle_hold and settle_frame is not None:
             hand_frame = np.asarray(settle_frame, dtype=np.float64).copy()
-        direct_wrist = (self.source.wrist_orientation(self.side)
-                        if self.wrist_pose
-                        and hasattr(self.source, "wrist_orientation") else None)
-        if self.wrist_pose and direct_wrist is not None:
-            orientation = direct_wrist
+        vr_relative_palm = bool(
+            getattr(self.source, "is_visionpro", False))
+        if self.wrist_pose and vr_relative_palm:
+            orientation = self.bridge.orientation_target()[self.side]
             orientation_frame = "neutral"
         elif self.wrist_pose and hand_frame is not None:
             orientation = self.adapter.hand_target_orientation(
@@ -5046,7 +5045,8 @@ class CameraPolicy:
         # elbow branch, while threshold-based switching adds task-dependent
         # branch chatter.
         hand_orientation_in_first_pass = (
-            hand_frame is not None and self.env.robot_type == "g1")
+            not vr_relative_palm
+            and hand_frame is not None and self.env.robot_type == "g1")
         solve_orientation = camera_first_pass_orientation(
             hand_frame, orientation, self.env.robot_type)
         arm_state_before = {
@@ -5140,7 +5140,6 @@ class CameraPolicy:
                 if hand_frame is not None and not hand_orientation_in_first_pass
                 else "combined"),
             "wrist_pose": self.wrist_pose,
-            "direct_wrist_orientation": direct_wrist is not None,
             "hand_frame_source": ("hand_base" if hand_frame is not None
                                   else "wrist_relative"),
             "hand_world_fingers": _frame_column(world_hand_frame, 0),

@@ -53,6 +53,18 @@ class AddressValidationTests(unittest.TestCase):
 
 
 class SyntheticArmTests(unittest.TestCase):
+    def test_zero_elbow_transform_is_not_used(self):
+        source = VisionProFrameSource(side="right", streamer=FakeStreamer())
+        latest = FakeLatest(right_arm=np.zeros((27, 4, 4)))
+
+        class Streamer:
+            def get_latest(self):
+                return latest
+
+        source._streamer = Streamer()
+        observation = type("Observation", (), {"metadata": {}})()
+        self.assertIsNone(source._elbow_position(observation, "right"))
+
     def test_elbow_keeps_both_bone_lengths(self):
         shoulder = np.array([0.0, 1.4, 0.0])
         wrist = np.array([0.25, 1.15, 0.20])
@@ -71,6 +83,88 @@ class SyntheticArmTests(unittest.TestCase):
 
 
 class VisionProFrameSourceTests(unittest.TestCase):
+    def test_zero_filled_avp_fingers_are_treated_as_missing(self):
+        from types import SimpleNamespace
+
+        from teleoperation.inputs.visionpro_frames import _hand_points_raw
+
+        matrices = np.zeros((25, 4, 4), dtype=np.float64)
+        matrices[:, 3, 3] = 1.0
+        matrices[0] = np.eye(4)
+        observation = SimpleNamespace(
+            hands={"left": None, "right": matrices})
+        self.assertIsNone(_hand_points_raw(observation, "right"))
+
+    def test_wrist_roll_builds_a_mediapipe_palm_basis(self):
+        from teleoperation.inputs.visionpro_frames import (
+            _synthetic_wrist_hand)
+
+        arm = np.array([[0.0, 0.0, 0.0],
+                        [0.0, 0.0, -0.20],
+                        [0.0, -0.20, -0.20]])
+        neutral = _synthetic_wrist_hand(arm, 0.0)
+        quarter = _synthetic_wrist_hand(arm, np.pi / 2.0)
+        normal = lambda points: np.cross(
+            points[5] - points[0], points[17] - points[0])
+        first = normal(neutral)
+        second = normal(quarter)
+        first /= np.linalg.norm(first)
+        second /= np.linalg.norm(second)
+        forearm = np.array([0.0, -1.0, 0.0])
+        self.assertAlmostEqual(float(first @ second), 0.0, places=9)
+        self.assertAlmostEqual(float(np.cross(first, second) @ forearm),
+                               1.0, places=9)
+        # The synthetic palm includes the inverse of the bridge's fixed
+        # 180-degree palm-face convention.
+        neutral_plane = np.cross(arm[1] - arm[0],
+                                 arm[2] - arm[1])
+        neutral_plane /= np.linalg.norm(neutral_plane)
+        self.assertAlmostEqual(float(first @ neutral_plane), -1.0, places=9)
+
+    def test_wrist_roll_can_be_zeroed_at_the_first_pose(self):
+        arm = np.array([[0.0, 0.0, 0.0],
+                        [0.0, 0.0, -0.20],
+                        [0.0, -0.20, -0.20]])
+        from teleoperation.inputs.visionpro_frames import (
+            _synthetic_wrist_hand)
+
+        raw_base = -2.1
+        raw_now = raw_base
+        relative = (raw_now - raw_base + np.pi) % (2.0 * np.pi) - np.pi
+        points = _synthetic_wrist_hand(arm, relative)
+        normal = np.cross(points[5] - points[0],
+                          points[17] - points[0])
+        expected = _synthetic_wrist_hand(arm, 0.0)
+        expected_normal = np.cross(expected[5] - expected[0],
+                                   expected[17] - expected[0])
+        np.testing.assert_allclose(normal, expected_normal, atol=1e-12)
+
+    def test_avp_transforms_become_mediapipe_world_points(self):
+        import os
+        from types import SimpleNamespace
+
+        from teleoperation.inputs.visionpro_frames import (
+            AVP25_TO_MEDIAPIPE21, YUP_TO_MEDIAPIPE, _hand_points_raw)
+
+        matrices = np.repeat(np.eye(4)[None, :, :], 25, axis=0)
+        matrices[:, :3, 3] = np.arange(75, dtype=np.float64).reshape(25, 3)
+        observation = SimpleNamespace(
+            hands={"left": None, "right": matrices})
+        previous = os.environ.get("VR_AXIS_MODE")
+        os.environ["VR_AXIS_MODE"] = "yup"
+        try:
+            points = _hand_points_raw(observation, "right")
+        finally:
+            if previous is None:
+                os.environ.pop("VR_AXIS_MODE", None)
+            else:
+                os.environ["VR_AXIS_MODE"] = previous
+
+        expected = matrices[:, :3, 3] @ YUP_TO_MEDIAPIPE.T
+        expected = expected[AVP25_TO_MEDIAPIPE21]
+        expected -= expected.mean(axis=0, keepdims=True)
+        np.testing.assert_allclose(points, expected, atol=1e-12)
+
     def test_frames_and_arms_use_the_visionpro_source(self):
         source = VisionProFrameSource(side="both", streamer=FakeStreamer())
         for _ in range(3):
@@ -126,45 +220,6 @@ class OperatorAxesTests(unittest.TestCase):
         self.assertIsNotNone(target)
         # OpenXR +X right maps to robot +Y left; wrist is below/right of head.
         np.testing.assert_allclose(target, [0.35, -0.2, -0.05], atol=1e-12)
-
-    def test_wrist_rotation_uses_the_unitree_wrist_convention(self):
-        from scipy.spatial.transform import Rotation
-        from teleoperation.inputs.visionpro_frames import paper_wrist_rotation
-
-        wrist = np.eye(4)
-        rotation = paper_wrist_rotation(wrist, "y", "right")
-        expected = np.array([[1.0, 0.0, 0.0],
-                             [0.0, 0.0, 1.0],
-                             [0.0, -1.0, 0.0]])
-        np.testing.assert_allclose(rotation, expected)
-        np.testing.assert_allclose(Rotation.from_matrix(rotation).as_matrix(), expected)
-
-    def test_source_wrist_orientation_is_relative_to_its_first_pose(self):
-        from scipy.spatial.transform import Rotation
-
-        wrist = _wrist(0.2)
-        latest = FakeLatest(
-            head=np.eye(4), left_wrist=None, right_wrist=wrist,
-            left_fingers=None, right_fingers=None)
-
-        class Streamer:
-            def get_latest(self):
-                return latest
-
-        source = VisionProFrameSource(side="right", streamer=Streamer())
-        source.next_frame()
-        initial = source.wrist_orientation("right")
-        self.assertIsNotNone(initial)
-        self.assertAlmostEqual(
-            float(Rotation.from_quat(initial).magnitude()), 0.0, places=6)
-
-        moved = np.eye(4)
-        moved[:3, :3] = Rotation.from_euler("x", 90, degrees=True).as_matrix()
-        latest["right_wrist"] = moved
-        source.next_frame()
-        relative = Rotation.from_quat(source.wrist_orientation("right"))
-        self.assertAlmostEqual(float(relative.magnitude()), np.pi / 3, places=6)
-
 
 if __name__ == "__main__":
     unittest.main()

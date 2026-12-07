@@ -546,9 +546,195 @@ solution rejected        = 2 frames
 相比绝对腕姿态，roll 不再直接顶到 `±1.972 rad` 限位；现场是否消除“先折 90 度”
 还需操作者确认。
 
+### 旋转轴共轭修正
+
+现场反馈相对腕旋转仍绕“垂直于小臂”的轴。根因是局部相对旋转右乘到了机器人
+中性姿态：
+
+```text
+错误：R_robot = R_robot_neutral * (R_neutral^T R_now)
+```
+
+操作者局部腕轴和 G1 局部腕轴并不相同。改为先在共同机器人基坐标系中计算变化，
+再左乘机器人中性姿态：
+
+```text
+delta_base = R_now R_neutral^T
+R_target   = delta_base R_robot_neutral
+```
+
+现场 12 秒翻腕：
+
+```text
+direct_wrist_orientation = True
+wrist roll travel        = 89.3 deg
+wrist pitch travel       = 72.3 deg
+wrist yaw travel         = 130.8 deg
+```
+
+三轴都产生运动，且未出现之前绝对姿态的固定 90 度折叠；最终“是否绕小臂轴”
+以操作者现场观察为准。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`
   -> `27 passed in 5.47s`
 - `py_compile` 退出码 `0`
 - `devtools/check_gbk_safe.py --strict` 退出码 `0`
+
+## 19:48：恢复“只替换输入”的 MediaPipe 共用路径
+
+现场确认手腕仍会反向，继续在 IK/关节层补符号不符合项目边界。根因是 VR 输入
+契约没有完全等同于 MediaPipe：
+
+- MediaPipe 输入是 21 点 world 手，腕姿态由 `RealtimeArmBridge` 的掌面基计算；
+- AVP 输入是 25 个关节 `4x4` 变换，之前又额外把 `right_wrist` 矩阵直接送进
+  `CameraPolicy`，绕过了共用掌面姿态路径；
+- AVP 与 MediaPipe 的腕矩阵原点、轴方向及左右手手性不同，因此同一动作会多出
+  一层符号差。
+
+本轮只改数据适配：
+
+- `AVP 25x4x4 -> 21 点 world` 继续由 `_hand_points_raw()` 完成；
+- 删除 `VisionProFrameSource.wrist_orientation()` 和
+  `CameraPolicy` 的 VR 专用直传分支；
+- VR 现在重新和 MediaPipe 一样，从 `world_right`/`world_left` 21 点经
+  `RealtimeArmBridge.hand_frame_target()` 进入原腕姿态与 IK 链路；
+- 新增测试锁定 `AVP25_TO_MEDIAPIPE21`、坐标轴变换和 21 点中心化口径。
+
+验证：
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+28 passed
+py_compile exit=0
+git diff --check exit=0
+```
+
+现场验证第一次尝试在 30 秒内未收到 AVP 帧，未生成报告，不计成功或失败。
+重新启动 Tracking Streamer 后完成 15 秒 G1 右手复测：
+
+```text
+frames                  300
+hand valid              270 / 300 = 90%
+tracking                True
+last wrist residual     17.91 mm
+IK residual             10.55 mm
+solution rejected       1 frame
+wrist task error        median 3.86 mm, p90 28.21 mm
+hand frame error        4.69 deg
+shoulder travel         113.72 deg
+wrist joint travel      roll 71.86 / pitch 95.86 / yaw 98.56 deg
+wrist step p95          roll 3.72 / pitch 4.90 / yaw 7.31 deg
+```
+
+这证明只做 AVP 25 点变换并复用 MediaPipe 掌面姿态链路时，数据已经能够驱动
+G1 腕部三个关节，且位置与掌面目标都在毫米级/数度级兑现。没有直传腕矩阵，
+也没有 VR 专用 IK 分支。
+
+报告与遥测：
+
+- `outputs/vr_quickcheck/vr_shared_input_20261207.json`
+- `outputs/tmp_vr/vr_shared_input_20261207_right.jsonl`
+
+## 20:10：手部骨架零填充与腕滚转定位
+
+原始 `avp_stream.get_latest()` 检查结果：
+
+```text
+right_fingers shape        (25, 4, 4)
+non-zero translations      0 / 25
+valid rotation matrices    1 / 25
+right_arm shape            (27, 4, 4)
+arm translation variation  0
+right_wrist                valid
+right_wrist_roll           valid continuous scalar
+```
+
+当前 Tracking Streamer 只可靠发送头显、腕位姿和腕滚转；手指与肘部的
+25/27 关节骨架是零填充。旧代码把全零 `right_arm[-1]` 当成真实肘点，导致手臂
+几何被错误固定到下方。
+
+本轮输入适配修正：
+
+- 全零手指矩阵判为“手骨架缺失”，不再构造退化掌面；
+- 全零或距离腕点不在 8–60 cm 的肘点判废，改用肩/腕合成臂；
+- 仅在手骨架缺失且 `wrist_roll` 有效时，用前臂方向和腕滚转构造 21 点掌面，
+  并标记 `hand_geometry_source=avp_wrist_roll`；
+- 腕滚转使用首帧零点后的相对值；
+- VR 使用桥接层已有的相对掌面姿态路径，不绕过 MediaPipe 的
+  `relative_palm_wrist_rotation`。
+
+最新 G1 现场试验：
+
+```text
+frames                240
+hand valid            210 / 240
+tracking              True
+IK rejected           0 frames
+wrist roll travel     76.25 deg
+wrist roll at limit   0 frames
+wrist pitch travel    57.80 deg
+wrist yaw travel      30.65 deg
+operator palm motion  relative rotation max 38.69 deg
+robot palm motion     relative rotation max 39.89 deg
+upper direction err   median 4.73 deg, p90 16.01 deg
+forearm direction err median 3.37 deg, p90 13.71 deg
+```
+
+腕关节已收到并执行滚转，未再卡在 `-1.972 rad` 限位。相对姿态路径下报告的
+`hand_frame_error` 比较的是未采用的绝对掌框，不能作为本轮腕跟踪误差。
+
+剩余阻塞在上游数据：没有非零手指/前臂骨架，就无法恢复真实肘位置和手掌
+形状；继续修改 IK 只能拟合合成的向下肘。
+
+报告与遥测：
+
+- `outputs/vr_quickcheck/vr_relative_palm_20261207.json`
+- `outputs/tmp_vr/vr_relative_palm_20261207_right.jsonl`
+
+## 20:32：改用官方 world 骨架
+
+在 Tracking Streamer 中进入沉浸模式后，底层 protobuf 复测显示右手 27 个关节
+全部有效；随后 `avp_stream.get_latest().right` 也返回 27 个 world 矩阵，其中
+25 个关节原点不重合，`forearmArm` 有效。此前判断“App 只发送腕”是手尚未进入
+tracking 状态时的读数，不能当成稳定结论。
+
+真正的问题是项目读取了错误字段：
+
+- `right_fingers` / `right_arm` 是腕局部坐标，不是 MediaPipe world 坐标；
+- 旧代码把 `right_arm[-1]` 的局部平移直接当世界肘点；
+- 官方推荐字段是 `TrackingData.right` / `TrackingData.left`。
+
+输入适配现在改为：
+
+- `VisionProInput` 优先从 `latest.right/left[:25]` 生成 21 点 world 手；
+- `_elbow_position()` 优先读取 world skeleton 的 index 26 `forearmArm`；
+- 只有 world skeleton 不可用时，才回退到 wrist-roll 合成掌面和合成肘。
+
+最新 G1、真实 world 骨架 + 标定相对掌面姿态现场结果：
+
+```text
+frames                    240
+hand valid                210 / 240 = 87.5%
+tracking                  True
+IK rejected               1 frame
+wrist task error          median 8.90 mm, p90 16.70 mm
+upper direction error     median 2.70 deg, p90 9.16 deg
+forearm direction error   median 3.18 deg, p90 6.29 deg
+wrist roll travel         176.65 deg
+wrist roll at limit       0 frames
+wrist pitch travel        77.82 deg
+wrist yaw travel          65.79 deg
+operator palm extent      90.68 deg
+robot palm extent         94.59 deg
+```
+
+这证明腕关节不再卡死，手臂位置、上臂和前臂方向也都由真实 AVP 骨架驱动。
+`pickcube` 本 trial 未成功，因为该 12 秒验证只做手臂/腕动作，不能据此评价
+抓取任务。
+
+报告与遥测：
+
+- `outputs/vr_quickcheck/vr_real_relative_palm_20261207.json`
+- `outputs/tmp_vr/vr_real_relative_palm_20261207_right.jsonl`

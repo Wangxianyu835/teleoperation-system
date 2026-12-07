@@ -66,12 +66,6 @@ PAPER_WAIST_OFFSET_M = {
     "gr1_t2": np.array([0.0, 0.0, 0.42]),
     "g1": np.array([0.15, 0.0, 0.45]),
 }
-T_TO_UNITREE_LEFT_ARM = np.array([[1.0, 0.0, 0.0],
-                                  [0.0, 0.0, -1.0],
-                                  [0.0, 1.0, 0.0]])
-T_TO_UNITREE_RIGHT_ARM = np.array([[1.0, 0.0, 0.0],
-                                   [0.0, 0.0, 1.0],
-                                   [0.0, -1.0, 0.0]])
 #: AVP 的 25 关节（腕 + 五指×5）→ MediaPipe 的 21 点。
 #:
 #: AVP 每根手指多一个 ``*Metacarpal``（掌骨），MediaPipe 的 21 点没有它；拇指两边都是
@@ -206,7 +200,7 @@ class VisionProFrameSource:
         self._arms = None
         self._paper_head = None
         self._paper_wrists = {}
-        self._wrist_orientation_base = {}
+        self._wrist_roll_base = {}
         self._start_time = time.time()
 
     # -- 一帧 ---------------------------------------------------------------
@@ -265,10 +259,16 @@ class VisionProFrameSource:
                 points = _hand_points_raw(observation, side)
                 if points is None:
                     points = canonical
-            raw_frame[side] = points
-            raw_frame[f"world_{side}"] = points
-            wrist = _to_mediapipe(_wrist_position(wrists.get(side)))
+            wrist_value = _wrist_position(wrists.get(side))
+            if wrist_value is None and wrist_matrix is not None:
+                wrist_value = wrist_matrix[:3, 3].copy()
+            wrist = _to_mediapipe(wrist_value)
+            roll = _wrist_roll_value(observation, self._streamer, side)
             elbow = _to_mediapipe(self._elbow_position(observation, side))
+            if elbow is not None and wrist is not None:
+                elbow_distance = float(np.linalg.norm(elbow - wrist))
+                if not 0.08 <= elbow_distance <= 0.60:
+                    elbow = None
             shoulder = _to_mediapipe(_shoulder_from_head(head_matrix, side))
             if (wrist is not None and elbow is not None
                     and _arm_source() == "forearm"):
@@ -283,8 +283,23 @@ class VisionProFrameSource:
                 fallback = (None if wrist is None else
                             (head + SHOULDER_FROM_HEAD_M if head is not None
                              else wrist + SHOULDER_FROM_WRIST_M))
-                arms[side] = (None if wrist is None or points is None
+                arms[side] = (None if wrist is None
+                              or (points is None and roll is None)
                               else _synthetic_arm(fallback, wrist))
+            if points is None and arms[side] is not None:
+                if roll is not None:
+                    base = self._wrist_roll_base.setdefault(side, float(roll))
+                    relative_roll = (
+                        float(roll) - base + np.pi) % (2.0 * np.pi) - np.pi
+                    points = _synthetic_wrist_hand(
+                        arms[side], relative_roll)
+                    raw_frame["metadata"].setdefault(
+                        "hand_geometry_source", {})[side] = (
+                            "avp_wrist_roll")
+            if points is None:
+                arms[side] = None
+            raw_frame[side] = points
+            raw_frame[f"world_{side}"] = points
         missing = {side: "visionpro: hand not tracked in this frame"
                    for side in SIDES if raw_frame[side] is None}
         if missing:
@@ -316,22 +331,6 @@ class VisionProFrameSource:
             self._paper_head, self._paper_wrists.get(side),
             _active_up_axis(), robot_type)
 
-    def wrist_orientation(self, side):
-        """Wrist rotation relative to its calibrated neutral pose (xyzw)."""
-        matrix = self._paper_wrists.get(side)
-        if matrix is None:
-            return None
-        rotation = paper_wrist_rotation(matrix, _active_up_axis(), side)
-        if rotation is None:
-            return None
-        base = self._wrist_orientation_base.setdefault(side, rotation.copy())
-        relative = base.T @ rotation
-        from teleoperation.retargeting.arm.wrist_targets import (
-            rotation_matrix_to_quaternion,
-        )
-
-        return rotation_matrix_to_quaternion(relative)
-
     # -- 内部 ---------------------------------------------------------------
     def _elbow_position(self, observation, side):
         """前臂末端（肘）：实时取 ``*_arm`` 的 ``forearmArm``，回放取 metadata。"""
@@ -352,6 +351,15 @@ class VisionProFrameSource:
             return None
         if latest is None or not hasattr(latest, "get"):
             return None
+        world_hand = getattr(latest, side, None)
+        if world_hand is not None:
+            matrices = np.asarray(world_hand, dtype=np.float64)
+            if (matrices.ndim == 3 and matrices.shape[1:] == (4, 4)
+                    and len(matrices) >= 27
+                    and np.isfinite(matrices[26]).all()):
+                point = matrices[26, :3, 3].copy()
+                if np.linalg.norm(point) > 1e-6:
+                    return point
         arm = latest.get(f"{side}_arm")
         if arm is None:
             return None
@@ -361,7 +369,8 @@ class VisionProFrameSource:
             return None
         if len(matrices) < 2:
             return None
-        return matrices[-1][:3, 3].copy()
+        point = matrices[-1][:3, 3].copy()
+        return point if np.isfinite(point).all() and np.linalg.norm(point) > 1e-6 else None
 
     def _head_position(self, observation=None):
         """头显位置：回放时从 ``metadata['head_transform']`` 拿，实时从 streamer 拿。"""
@@ -426,25 +435,6 @@ def paper_wrist_position(head, wrist, up_axis, robot_type):
     position = yaw.T @ (wrist_position - head_position)
     position += PAPER_WAIST_OFFSET_M[robot_type]
     return tuple(float(value) for value in position)
-
-
-def paper_wrist_rotation(wrist, up_axis, side):
-    """OpenXR wrist 4x4 -> Unitree wrist-link rotation matrix."""
-    wrist = np.asarray(wrist, dtype=np.float64)
-    if wrist.shape != (4, 4) or not np.isfinite(wrist).all():
-        return None
-    basis = (np.array([[0.0, 0.0, -1.0],
-                       [-1.0, 0.0, 0.0],
-                       [0.0, 1.0, 0.0]])
-             if up_axis == "y"
-             else np.array([[0.0, 1.0, 0.0],
-                            [-1.0, 0.0, 0.0],
-                            [0.0, 0.0, 1.0]]))
-    robot_basis = basis @ wrist[:3, :3] @ basis.T
-    initial = (T_TO_UNITREE_RIGHT_ARM if side == "right"
-               else T_TO_UNITREE_LEFT_ARM)
-    rotation = robot_basis @ initial
-    return rotation if np.isfinite(rotation).all() else None
 
 
 def _active_up_axis():
@@ -618,8 +608,9 @@ def _hand_points_raw(observation, side):
 
     ``VisionProMetricAdapter`` 会把掌面标准化到 canonical-right，朝向信息就没了，
     ``RealtimeArmBridge`` 于是算不出掌面法向 —— 现场表现是「手腕完全转不动」
-    （2026-12-07）。这里直接用 25 个关节的平移：换到 MediaPipe 轴 + 去中心（MediaPipe
-    world 的口径是「手的几何中心」），朝向原样保留。
+    （2026-12-07）。这里直接用 25 个关节的平移，但不能只换全局轴：AVP SDK 的
+    关节坐标还要先经过 ``VisionProMetricAdapter.AXES[side]`` 的逐侧解剖轴变换，
+    否则掌面法向仍不是 MediaPipe 语义，腕滚转会一路顶到限位。
     """
     hands = getattr(observation, "hands", None) or {}
     value = hands.get(side)
@@ -633,7 +624,83 @@ def _hand_points_raw(observation, side):
     points = points @ matrix.T
     points = points[AVP25_TO_MEDIAPIPE21]
     points = points - points.mean(axis=0, keepdims=True)
-    return points if np.isfinite(points).all() else None
+    if not np.isfinite(points).all():
+        return None
+    # Some Tracking Streamer builds advertise a 25x4x4 hand array but send
+    # only the wrist transform and zero-filled joints.  Treat that as missing
+    # hand geometry instead of manufacturing a degenerate palm frame.
+    return (points if float(np.ptp(points, axis=0).max()) > 1e-4
+            else None)
+
+
+def _wrist_roll_value(observation, streamer, side):
+    """AVP axial wrist roll in radians, when the SDK provides it."""
+    metadata = getattr(observation, "metadata", None) or {}
+    value = (metadata.get("wrist_roll") or {}).get(side)
+    if value is None and streamer is not None:
+        try:
+            latest = streamer.get_latest()
+            value = (None if latest is None
+                     else latest.get(f"{side}_wrist_roll"))
+        except Exception:
+            value = None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if np.isfinite(value) else None
+
+
+def _synthetic_wrist_hand(arm, wrist_roll):
+    """Build a MediaPipe-shaped open hand rotated by AVP's axial wrist roll.
+
+    Tracking Streamer can provide valid wrist and arm poses while every finger
+    joint is zero-filled.  The shared MediaPipe bridge only needs a palm basis
+    for wrist orientation, so construct that basis from the measured forearm
+    and the SDK's explicit ``wrist_roll`` scalar.
+    """
+    points = np.asarray(arm, dtype=np.float64)
+    if points.shape != (3, 3) or not np.isfinite(points).all():
+        return None
+    upper = points[1] - points[0]
+    forearm = points[2] - points[1]
+    length = float(np.linalg.norm(forearm))
+    if not np.isfinite(length) or length <= 1e-9:
+        return None
+    x_axis = forearm / length
+    normal = np.cross(upper, x_axis)
+    if float(np.linalg.norm(normal)) <= 1e-6:
+        normal = np.cross([0.0, -1.0, 0.0], x_axis)
+    length = float(np.linalg.norm(normal))
+    if not np.isfinite(length) or length <= 1e-9:
+        normal = np.cross([0.0, 0.0, 1.0], x_axis)
+        length = float(np.linalg.norm(normal))
+    if not np.isfinite(length) or length <= 1e-9:
+        return None
+    normal /= length
+    # The shared MediaPipe bridge applies its historical 180-degree palm-face
+    # convention after this frame (`hand_roll_deg=180`).  Pre-rotate the
+    # synthetic palm by the same half-turn so that convention cancels here
+    # instead of consuming the G1 wrist roll range and pinning the joint.
+    roll = float(wrist_roll) + np.pi
+    z_axis = (np.cos(roll) * normal
+              + np.sin(roll) * np.cross(x_axis, normal))
+    y_axis = np.cross(z_axis, x_axis)
+    y_axis /= max(1e-9, float(np.linalg.norm(y_axis)))
+
+    joint = np.zeros((21, 3), dtype=np.float64)
+    chains = {
+        1: (-0.65, (0.25, 0.45, 0.60, 0.72)),
+        5: (0.32, (0.35, 0.65, 0.92, 1.15)),
+        9: (0.0, (0.38, 0.72, 1.02, 1.28)),
+        13: (0.32, (0.35, 0.65, 0.92, 1.15)),
+        17: (-0.65, (0.30, 0.55, 0.78, 0.98)),
+    }
+    for first, (lateral, reaches) in chains.items():
+        for offset, reach in enumerate(reaches):
+            joint[first + offset] = (
+                reach * x_axis - lateral * y_axis)
+    return joint - joint.mean(axis=0, keepdims=True)
 
 
 def main(argv=None) -> int:

@@ -37,7 +37,14 @@ class VisionProInput:
         wrists = {}
         for side in sides:
             value = latest.get(side + "_fingers")
-            hands[side] = None if value is None else np.asarray(value)
+            # Prefer the official TrackingData world skeleton.  The legacy
+            # ``*_fingers`` array is wrist-local and must not be consumed as a
+            # MediaPipe world point cloud.
+            world = getattr(latest, side, None)
+            hands[side] = (None if world is None
+                           else np.asarray(world)[:25].copy())
+            if hands[side] is None and value is not None:
+                hands[side] = np.asarray(value)
             matrix = latest.get(side + "_wrist")
             signature = (None if matrix is None else np.asarray(matrix).tobytes(),
                          None if value is None else np.asarray(value).tobytes())
@@ -47,7 +54,15 @@ class VisionProInput:
             tracked = (fresh and now - self._side_changed.get(side, now) < 1.
                        and bool(latest.get(side + "_is_tracked", True)))
             wrists[side] = vr_wrist(matrix, self._sample_timestamp, tracked=tracked)
-        return RawHandFrame(hands, timestamp, "visionpro", {"side": self.side},
+        wrist_roll = {}
+        for side in sides:
+            value = latest.get(side + "_wrist_roll")
+            wrist_roll[side] = (float(value)
+                                if value is not None and np.isfinite(value)
+                                else None)
+        return RawHandFrame(
+            hands, timestamp, "visionpro",
+            {"side": self.side, "wrist_roll": wrist_roll},
                             {side: "transforms25" for side in sides}, wrists=wrists)
 
     def close(self):
