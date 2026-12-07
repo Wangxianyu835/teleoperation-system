@@ -213,3 +213,44 @@ trial 报告。现场仍需在 Tracking Streamer `Stop -> Start` 后复跑。
 - 腕目标 z 不再超过约 `1.27 m`；
 - `solution_rejected_frames` 从高位旧样本的 `152/200` 明显下降；
 - 翻腕仍能跟随，且相机列测试与行为不变。
+
+## 16:00：VR 三机器人空场景肘方向检查
+
+新增 `vr/run_vr_arm_quickcheck.py`：场景里只有地面和三台机器人，没有任务物体；
+同一份 AVP 右臂数据同时驱动 H1-2 / GR1-T2 / G1。窗口内颜色约定：
+
+- 青色：VR 映射后的目标上臂/前臂；
+- 黄色：机器人实际的上臂/前臂；
+- 红色：目标肘点与实际肘点之间的偏差；
+- 文字：`VR elbow` / `robot elbow`。
+
+命令：
+
+```powershell
+cd F:\simulation_platform
+$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
+$py="E:\cache\envs\teleop-pin\python.exe"
+& $py vr\run_vr_arm_quickcheck.py --vr-ip 10.23.254.126 `
+  --side right --seconds 30 `
+  --report outputs\vr_arm_quickcheck\vr_arm_elbow_20261207.json
+```
+
+现场运行 138 帧，三台同时可见：
+
+| 机器人 | 上臂方向误差 中位/p90 | 前臂方向误差 中位/p90 | 肘位置误差 中位/p90 |
+|---|---:|---:|---:|
+| H1-2 | 19.49 / 28.82 deg | 8.77 / 11.20 deg | 21.44 / 41.99 mm |
+| GR1-T2 | 11.04 / 14.67 deg | 3.59 / 7.29 deg | 8.94 / 12.52 mm |
+| G1 | 13.67 / 23.43 deg | 3.07 / 12.58 deg | 8.20 / 25.73 mm |
+
+三台使用同一份 VR 目标，因此青色目标臂相同；黄色实际臂的差异直接说明每台
+IK/关节限位的兑现程度不同。当前 GR1-T2 最接近目标，H1-2 偏差最大。
+
+报告：`outputs/vr_arm_quickcheck/vr_arm_elbow_20261207.json`
+
+验证：
+
+- `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`
+  -> `27 passed in 5.47s`
+- `py_compile` 退出码 `0`
+- `devtools/check_gbk_safe.py --strict` 退出码 `0`

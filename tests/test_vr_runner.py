@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "devtools"))
 
 import run_vr_all  # noqa: E402
 import run_camera_task  # noqa: E402
+import run_vr_arm_quickcheck  # noqa: E402
 
 
 class TaskParsingTests(unittest.TestCase):
@@ -113,6 +114,15 @@ class ShoulderShiftTests(unittest.TestCase):
             [0.2, -0.1, 1.1], [0.0, 0.0, 0.9], object())
         np.testing.assert_allclose(applied, [0.2, -0.1, 0.2])
         np.testing.assert_allclose(applied, observed)
+
+
+class VRArmQuickcheckTests(unittest.TestCase):
+    def test_direction_error_uses_the_angle_between_segments(self):
+        self.assertAlmostEqual(
+            run_vr_arm_quickcheck.direction_error_deg([1, 0, 0], [0, 1, 0]),
+            90.0)
+        self.assertIsNone(
+            run_vr_arm_quickcheck.direction_error_deg([0, 0, 0], [0, 1, 0]))
 
 
 if __name__ == "__main__":
