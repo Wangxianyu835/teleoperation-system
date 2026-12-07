@@ -96,7 +96,6 @@ class VisionProFrameSourceTests(unittest.TestCase):
         self.assertIsNone(source.next_frame())
         self.assertIsNone(source.arms())
 
-
 class OperatorAxesTests(unittest.TestCase):
     """AVP vertical must reach the bridge's Y-down frame, not stay Y-up."""
 

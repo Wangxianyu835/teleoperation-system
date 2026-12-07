@@ -432,6 +432,21 @@ joint travel            1.9722 rad
 这证明默认正式入口已重新跟随右臂上举；“完全不动”的回归已消除。
 本次没有完成 pickcube 是动作测试本身没有执行抓取，不代表手臂链路失败。
 
+### 真实肘节点接入失败并回退
+
+尝试把 AVP `right_arm[-1]` 当真实肘节点优先使用时，现场目标升到
+`z≈1.50 m`，超过 G1 可达范围，168 帧 IK 被拒，机械臂停在腕限位高处。
+该分支已立即移除，恢复用户验证过能升降的合成肩肘输入。
+
+复测单元测试：
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+27 passed
+```
+
+恢复时 checkpoint：`checkpoint-20261207-1641-before-vr-real-elbow`。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`
