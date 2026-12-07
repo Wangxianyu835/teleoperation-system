@@ -67,7 +67,7 @@ def solve_matrix(forward_avp, up_avp, right_avp) -> np.ndarray:
 
 
 def _record(source, seconds: float, label: str) -> np.ndarray:
-    """采集一段时间里「腕相对头」的平均向量。"""
+    """采集一段时间里「腕 − 肩」的平均向量（三个姿势各给一个方向）。"""
     print(f"  {label} ... 保持不动 {seconds:.1f} s", flush=True)
     deadline = time.monotonic() + seconds
     samples = []
@@ -75,21 +75,17 @@ def _record(source, seconds: float, label: str) -> np.ndarray:
     while time.monotonic() < deadline:
         if not samples and time.monotonic() > give_up:
             break
-        observation = source.next_observation()
-        if observation is None:
+        source.next_frame()
+        sample = source.wrist_target("right")
+        if sample is None:
             time.sleep(0.01)
             continue
-        wrists = getattr(observation, "wrists", None) or {}
-        wrist = wrists.get("right")
-        head = None
-        metadata = getattr(observation, "metadata", None) or {}
-        matrix = metadata.get("head_transform")
-        if matrix is not None:
-            head = np.asarray(matrix, dtype=np.float64)[:3, 3]
-        if wrist is None or getattr(wrist, "position", None) is None or head is None:
+        offset = (np.asarray(sample["wrist"], dtype=np.float64)
+                  - np.asarray(sample["shoulder"], dtype=np.float64))
+        if not np.isfinite(offset).all() or float(np.linalg.norm(offset)) < 0.02:
             time.sleep(0.01)
             continue
-        samples.append(np.asarray(wrist.position, dtype=np.float64) - head)
+        samples.append(offset)
     if not samples:
         raise RuntimeError(
             f"{label}: 8 秒内没有收到腕/头数据。连上了但没帧 —— 在头显上把 "
@@ -111,19 +107,17 @@ def main(argv=None) -> int:
     import sys
 
     sys.path.insert(0, str(ROOT / "src"))
-    from teleoperation.inputs.visionpro import VisionProInput
-    from teleoperation.inputs.visionpro_frames import _build_streamer, is_local_ipv4
+    from teleoperation.inputs.visionpro_frames import (
+        VisionProFrameSource, is_local_ipv4)
 
     if not is_local_ipv4(args.ip):
         print(f"[ERROR] 「{args.ip}」不是合法 IP（形如 172.20.10.10）", flush=True)
         return 2
     try:
-        streamer = _build_streamer(args.ip, float(
-            __import__("os").environ.get("VR_CONNECT_TIMEOUT_S", "20")))
+        source = VisionProFrameSource(ip=args.ip, side="right")
     except RuntimeError as error:
         print(f"[ERROR] {error}", flush=True)
         return 2
-    source = VisionProInput(ip=args.ip, side="right", streamer=streamer)
     print("标定开始：只做三个动作，每个保持 2 秒左右。", flush=True)
     try:
         forward = _record(source, args.seconds, "① 手臂伸直朝前")
@@ -131,14 +125,10 @@ def main(argv=None) -> int:
         right = _record(source, args.seconds, "③ 手臂向右侧平举")
     except RuntimeError as error:
         print(f"[ERROR] {error}", flush=True)
-        close = getattr(source, "close", None)
-        if callable(close):
-            close()
+        source.release()
         return 2
     finally:
-        close = getattr(source, "close", None)
-        if callable(close):
-            close()
+        source.release()
 
     matrix = solve_matrix(forward, up - forward, right - forward)
     arm = float(np.linalg.norm(forward)) * 2.0      # 粗略：伸直手臂长度 ≈ 2×腕到头
