@@ -216,9 +216,10 @@ def main(args=None):
         print(f'--- {side} ---')
         print(f'  数据 {N_MOVABLE} 个可动维度 -> 原装手可表达 {len(mapping)} 个 '
               f'（覆盖率 {coverage(args.robot, side, mapping) * 100:.0f}%）')
-        print(f'  {"数据维度":<22} {"语义":<18} {"原装手关节":<36} 符号')
-        for d, jn, sg, lo, hi in mapping:
-            print(f'  dim{d:<4}{DIM_NAMES[d]:<18} {jn:<36} {sg:+.0f}')
+        print(f'  {"数据维度":<22} {"语义":<18} {"原装手关节":<36} 符号×折算')
+        for d, jn, sg, lo, hi, *rest in mapping:
+            scale = float(rest[0]) if rest else 1.0
+            print(f'  dim{d:<4}{DIM_NAMES[d]:<18} {jn:<36} {sg:+.0f}×{scale:.3f}')
         print(f'  丢弃 {len(dropped)} 个维度（原装手没有这些自由度）:')
         print(f'    {[DIM_NAMES[d] for d in dropped]}')
 

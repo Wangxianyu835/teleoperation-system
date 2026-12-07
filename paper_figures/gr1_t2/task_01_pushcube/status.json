@@ -1,0 +1,17 @@
+{
+  "task_id": 1,
+  "task": "pushcube",
+  "robot": "gr1_t2",
+  "status": "failed",
+  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\vision_01_pushcube.json",
+  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\telemetry_01_pushcube.jsonl",
+  "error": "RuntimeError: Task did not produce a complete report (exit=1)",
+  "image_counts": {
+    "start": 1,
+    "grasp": 0,
+    "release": 0,
+    "final": 0,
+    "legacy": 6
+  },
+  "updated": "2026-12-06 11:47:04"
+}

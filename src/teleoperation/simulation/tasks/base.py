@@ -200,7 +200,7 @@ class BaseTask(ABC):
                 float(wall_z),
             ])
             orientations.append(
-                p.getQuaternionFromEuler([0.0, 0.0, float(angle)]))
+                p.getQuaternionFromEuler([0.0, 0.0, float(angle) + math.pi / 2.0]))
         shape_types = [p.GEOM_BOX] * (segments + 1)
         half_extents = [bottom_half] + [wall_half] * segments
         collision = p.createCollisionShapeArray(

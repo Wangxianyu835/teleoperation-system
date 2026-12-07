@@ -7,6 +7,7 @@ shape distance.
 """
 
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -43,6 +44,15 @@ class NativeHandPinchSignalTests(unittest.TestCase):
         self.assertEqual(strength, 1.0)
         self.assertLess(ratio, 0.10)
 
+    def test_index_pinch_is_not_overridden_by_partially_curled_neighbours(self):
+        from teleoperation.robots.native_hand import pinch_signal_details
+
+        world = self._hand([0.00, 0.50, 0.0], [0.00, 0.50, 0.0])
+        image = self._hand([0.00, 0.50, 0.0], [0.00, 0.50, 0.0])
+        details = pinch_signal_details(world, image)
+        self.assertEqual(details["selected"][0], "index")
+        self.assertNotEqual(details["selected"][0], "fist")
+
     def test_open_image_overrides_a_false_world_fist(self):
         from teleoperation.robots.native_hand import pinch_signal_details
 
@@ -65,6 +75,35 @@ class NativeHandPinchSignalTests(unittest.TestCase):
         self.assertEqual(details["source"], "world+image")
         self.assertEqual(details["selected"][0], "fist")
         self.assertGreater(details["selected"][1], 0.5)
+
+    def test_strong_world_fist_survives_an_image_space_false_pinch(self):
+        from teleoperation.robots.native_hand import pinch_signal_details
+
+        world = self._hand([0.00, 0.50, 0.0], [0.00, 0.49, 0.0],
+                           curled=True)
+        image = self._hand([0.00, 0.50, 0.0], [0.00, 0.50, 0.0])
+        details = pinch_signal_details(world, image)
+        self.assertEqual(details["world"]["finger"], "fist")
+        self.assertEqual(details["image"]["finger"], "index")
+        self.assertEqual(details["source"], "world-fist-over-image-pinch")
+        self.assertEqual(details["selected"][0], "fist")
+        self.assertGreaterEqual(details["selected"][1], 0.85)
+
+    def test_partial_occlusion_fist_accepts_moderately_curled_fingers(self):
+        from teleoperation.robots.native_hand import _pinch_measurement
+
+        points = np.zeros((21, 3), dtype=np.float64)
+        points[0] = [0.0, 0.0, 0.0]
+        points[4] = [0.8, 0.8, 0.0]
+        for mcp, tip in ((5, 8), (9, 12), (13, 16), (17, 20)):
+            points[mcp] = [0.01 * mcp, 0.0, 0.0]
+            points[tip] = points[mcp] + [0.0, 0.60, 0.0]
+        with patch(
+                "teleoperation.robots.native_hand._hand_scale",
+                return_value=1.0):
+            measurement = _pinch_measurement(points, allow_fist=True)
+        self.assertEqual("fist", measurement[0])
+        self.assertGreaterEqual(measurement[1], 0.65)
 
     def test_contact_hold_bridges_occlusion_then_releases(self):
         from teleoperation.robots.native_hand import PinchSignalStabilizer

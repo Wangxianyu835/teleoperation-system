@@ -39,6 +39,10 @@ import pybullet as p
 
 #: 手腕到物体的「抓取容差」（米）：进这个圈内才允许挂约束。
 GRASP_TOLERANCE_M = 0.10
+#: Extra clearance is measured from the object surface, not its centre.  A
+#: fixed centre-distance gate rejects large pots, pans and kettles even when
+#: the palm is physically close to a graspable surface.
+GRASP_SURFACE_CLEARANCE_M = 0.06
 #: 每多少个物理步解一次 IK（8 步 = 30 Hz；每步都解太慢，且和 20 fps 的相机同量级）
 IK_EVERY_STEPS = 8
 #: 规划用的默认末端速度（米/秒），决定每段走多少步
@@ -130,6 +134,7 @@ class ScriptedPolicy:
 
         self.constraint = None
         self.held = None
+        self.frozen_masses = {}
         #: 抓住时「物体 - 腕点」的偏移：搬运时按物体目标点反推腕点目标（否则松手差 5-8 cm）
         self.grasp_offset = np.zeros(3)
         self.log = []
@@ -209,6 +214,15 @@ class ScriptedPolicy:
             for index in self.palm_links]
         return min(dists) if dists else float("inf")
 
+    def grasp_tolerance(self, key: str) -> float:
+        """Distance to the centre that still means the hand reached the object."""
+        body = self.env.task.objects.get(key)
+        if body is None:
+            return GRASP_TOLERANCE_M
+        low, high = object_aabb(self.env, key)
+        radius = 0.5 * float(np.linalg.norm(high - low))
+        return max(GRASP_TOLERANCE_M, GRASP_SURFACE_CLEARANCE_M + radius)
+
 
     def wrist_world(self) -> np.ndarray:
         return np.asarray(self.ik.arm_points(self.side)["wrist"], dtype=np.float64)
@@ -231,21 +245,46 @@ class ScriptedPolicy:
             print("[scripted] " + text, flush=True)
 
     # ---------------------------------------------------------------- 抓/放
+    def freeze_for_grasp(self, key: str) -> None:
+        """Keep a small target fixed until the palm has completed its approach."""
+        body = self.env.task.objects.get(key)
+        if body is None or key in self.frozen_masses:
+            return
+        mass = float(p.getDynamicsInfo(
+            body, -1, physicsClientId=self.env.client)[0])
+        if mass <= 0.0:
+            return
+        p.changeDynamics(body, -1, mass=0.0, physicsClientId=self.env.client)
+        self.frozen_masses[key] = mass
+        self._note("freeze %s for pre-grasp (mass %.3f kg)" % (key, mass))
+
+    def _restore_grasp_mass(self, key: str) -> None:
+        mass = self.frozen_masses.pop(key, None)
+        body = self.env.task.objects.get(key)
+        if mass is None or body is None:
+            return
+        p.changeDynamics(
+            body, -1, mass=float(mass),
+            activationState=p.ACTIVATION_STATE_WAKE_UP,
+            physicsClientId=self.env.client)
+
     def _attach(self, key: str) -> bool:
         body = self.env.task.objects.get(key)
         if body is None:
             self._note("grasp skipped: no object %r" % (key,))
             return False
+        self._restore_grasp_mass(key)
         if not self.grasp_assist:
             self._note("grasp assist off: %r untouched" % (key,))
             return False
         if self.constraint is not None:
             self._release()
         gap = self.hand_distance(key)
-        if gap > GRASP_TOLERANCE_M:
+        tolerance = self.grasp_tolerance(key)
+        if gap > tolerance:
             # 够不着就不许挂：宁可这条失败，也不要「隔空抓物」把成功率做成假的
             self._note("grasp MISSED %s: hand gap %.3f m > tol %.3f m"
-                       % (key, gap, GRASP_TOLERANCE_M))
+                       % (key, gap, tolerance))
             return False
         link = p.getLinkState(self.env.robot_id, self.hand_link,
                               computeForwardKinematics=True,
@@ -328,7 +367,7 @@ class ScriptedPolicy:
 
 
     def _grasp_ready(self, key: str) -> bool:
-        return self.hand_distance(key) <= GRASP_TOLERANCE_M
+        return self.hand_distance(key) <= self.grasp_tolerance(key)
 
 
 
@@ -417,6 +456,11 @@ class ScriptedPolicy:
             self._release()
         except Exception:  # noqa: BLE001 - 断连后删约束会抛，收尾不该盖住 trial 结果
             pass
+        for key in list(self.frozen_masses):
+            try:
+                self._restore_grasp_mass(key)
+            except Exception:  # noqa: BLE001 - resource cleanup is best effort
+                self.frozen_masses.pop(key, None)
 
 
 def _joint_positions(env) -> np.ndarray:
@@ -458,6 +502,7 @@ def pick(env, policy, key: str, grip_dz: float = 0.03, label: str = None) -> lis
     """胸前 -> 上抬 -> 物体正上方 -> 下探到抓取高度 -> 停一下 -> 挂上约束。"""
     name = label or key
     pos = object_position(env, key)
+    policy.freeze_for_grasp(key)
     approach = approach_above(env, policy, pos + np.array([0.0, 0.0, grip_dz]))
     return approach + [Segment(None, steps=SETTLE_STEPS, label="settle %s" % name),
                        Segment(None, steps=1, grasp=key, label="grasp %s" % name)]
@@ -527,7 +572,7 @@ def script_pickplacecube(env, policy) -> list:
 
 
 def script_balltrashcan(env, policy) -> list:
-    return _pick_place(env, policy, "ball", _onto(env, "trashcan", 0.12), label="trashcan")
+    return _pick_place(env, policy, "ball", _onto(env, "trashcan", 0.06), label="trashcan")
 
 
 def script_ballmug(env, policy) -> list:
@@ -536,7 +581,7 @@ def script_ballmug(env, policy) -> list:
 
 def script_ballbimanual(env, policy) -> list:
     ball = object_position(env, "ball")
-    return pick(env, policy, "ball") + carry_to(ball + np.array([0.0, -ball[1], 0.22]),
+    return pick(env, policy, "ball") + carry_to(ball + np.array([0.0, -ball[1], 0.45]),
                                                 label="ball center")
 
 
@@ -557,7 +602,11 @@ def script_stackboxes(env, policy) -> list:
 
 
 def script_panhearth(env, policy) -> list:
-    return _pick_place(env, policy, "pan", _onto(env, "hearth", 0.06), label="hearth")
+    lid = object_position(env, "lid")
+    lid_side = lid + np.array([0.16, -0.10, 0.02])
+    return (_pick_place(env, policy, "lid", lid_side, label="lid")
+            + _pick_place(env, policy, "pan", _onto(env, "hearth", 0.06),
+                          label="hearth"))
 
 
 def script_tidyuptable(env, policy) -> list:
@@ -568,8 +617,12 @@ def script_tidyuptable(env, policy) -> list:
 
 def script_pottomatoout(env, policy) -> list:
     pot = object_position(env, "pot")
-    return _pick_place(env, policy, "tomato", pot + np.array([0.16, 0.0, 0.03]),
-                       label="beside pot")
+    lid = object_position(env, "lid")
+    lid_side = lid + np.array([0.16, -0.10, 0.02])
+    return (_pick_place(env, policy, "lid", lid_side, label="lid")
+            + _pick_place(env, policy, "tomato",
+                          pot + np.array([0.16, 0.0, 0.03]),
+                          label="beside pot"))
 
 
 def script_plateoven(env, policy) -> list:
@@ -577,7 +630,11 @@ def script_plateoven(env, policy) -> list:
 
 
 def script_pottomatoplate(env, policy) -> list:
-    return _pick_place(env, policy, "tomato", _onto(env, "plate", 0.04), label="plate")
+    lid = object_position(env, "lid")
+    lid_side = lid + np.array([0.16, -0.10, 0.02])
+    return (_pick_place(env, policy, "lid", lid_side, label="lid")
+            + _pick_place(env, policy, "tomato", _onto(env, "plate", 0.04),
+                          label="plate"))
 
 
 def script_penbrushpot(env, policy) -> list:
@@ -627,11 +684,15 @@ def script_rotatefaucet(env, policy) -> list:
     handle = object_position(env, "handle")
     segments = pick(env, policy, "handle") + carry_to(handle + np.array([0.0, 0.0, 0.10]),
                                                       label="handle")
-    joint = _arm_joint(policy, "elbow", "roll")
-    if joint:
-        segments += [Segment(None, steps=220, rotate={joint: 100.0}, label="turn handle"),
-                     Segment(None, steps=SETTLE_STEPS, label="settle turn")]
+    segments += rotate_in_place(
+        policy, 120.0, keyword="yaw", steps=300, label="turn handle")
     return segments + [Segment(None, steps=1, release=True, label="release handle")]
+
+
+def script_rotatehearth(env, policy) -> list:
+    """Grasp the stove knob and turn it while keeping the robot attached."""
+    return pick(env, policy, "knob") + rotate_in_place(
+        policy, 120.0, keyword="yaw", steps=300, label="turn knob")
 
 
 def script_pourwater(env, policy) -> list:
@@ -668,6 +729,7 @@ SCRIPT_BUILDERS = {
     "stacktoyblocks": script_stacktoyblocks,
     "uprearcup": script_uprearcup,
     "rotatefaucet": script_rotatefaucet,
+    "rotatehearth": script_rotatehearth,
     "pourwater": script_pourwater,
 }
 

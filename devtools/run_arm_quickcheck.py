@@ -213,7 +213,8 @@ def digest(report: "Path | None") -> None:
               + ", ".join(f"{robot} {_num(value, 0)} mm" for robot, value in gap.items())
               + " (worst)")
     if counts:
-        wanted = ("palm_late", "orientation_clamped", "fallback", "gain_guarded")
+        wanted = ("palm_late", "palm_held", "palm_carried", "orientation_clamped",
+                  "fallback", "gain_guarded")
         print("  counts        : " + " | ".join(
             f"{key} left={((counts.get(key) or {}).get('left'))}"
             f" right={((counts.get(key) or {}).get('right'))}" for key in wanted))

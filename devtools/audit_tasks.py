@@ -100,7 +100,7 @@ ORACLE = {
     # ---- Level 1 基础拾取放置 ----
     "pushcube": [("copy_pose", "cube", "target")],
     "pickcube": [("set_z", "cube", 0.72)],
-    "pickplacecube": [("above", "cube", "plate", 0.06)],
+    "pickplacecube": [("above", "cube", "plate", 0.025)],
     "uprearcup": [("upright", "cup", 0.46)],
     "balltrashcan": [("above", "ball", "trashcan", 0.02)],
     # ---- Level 2 工具操作 ----
@@ -112,7 +112,7 @@ ORACLE = {
     "closedrawer": [("align", "drawer", "cabinet")],
     "liftmug": [("raise", "lid", 0.10)],
     "openlaptop": [("rotate", "laptop_screen", (1.2, 0.0, 0.0))],
-    "ballmug": [("above", "ball", "mug", 0.06)],
+    "ballmug": [("above", "ball", "mug", 0.0)],
     "pourwater": [("set_z", "kettle", 0.55), ("rotate", "kettle", (1.2, 0.0, 0.0))],
     "breadtoaster": [("above", "bread", "toaster", 0.06),
                      ("move_by", "button", (0.0, -0.04, 0.0))],

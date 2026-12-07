@@ -1,0 +1,17 @@
+{
+  "task_id": 5,
+  "task": "balltrashcan",
+  "robot": "gr1_t2",
+  "status": "success",
+  "report": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\vision_05_balltrashcan.json",
+  "telemetry": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\telemetry_05_balltrashcan.jsonl",
+  "error": null,
+  "image_counts": {
+    "start": 1,
+    "grasp": 4,
+    "release": 4,
+    "final": 1,
+    "legacy": 1
+  },
+  "updated": "2026-12-02 21:36:34"
+}

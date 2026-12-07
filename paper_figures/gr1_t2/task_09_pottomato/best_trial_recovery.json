@@ -1,0 +1,23 @@
+{
+  "schema": "recovered_best_trial_summary_v1",
+  "formal_trial_report": false,
+  "recovery_source": "F:\\simulation_platform\\outputs\\paper_eval\\camera30_20261128_gr1_t2\\telemetry_09_pottomato_right.jsonl",
+  "task": "pottomato",
+  "robot": "gr1_t2",
+  "side": "right",
+  "success": true,
+  "completion_time_s": null,
+  "frames": 387,
+  "success_frames": 47,
+  "longest_success_frame_range": [345, 387],
+  "minimum_success_hold_physics_steps": 516,
+  "grasp_events": [
+    {"event": "attach", "frame": 128, "parent_link": "R_middle_intermediate", "anchor_world": [0.459201, -0.035103, 1.04838]},
+    {"event": "release", "frame": 139},
+    {"event": "attach", "frame": 254, "parent_link": "R_index_intermediate", "anchor_world": [0.430634, -0.117022, 1.05894]},
+    {"event": "release", "frame": 354}
+  ],
+  "proxy_constraint_active_frames": 111,
+  "user_confirmation": "番茄位于锅面边缘但未掉落，已确定在锅面上。",
+  "note": "该次试次满足 task_success 连续保持要求，但进程在写正式 JSON 前退出；本文件由遥测恢复，不冒充原始正式报告。"
+}

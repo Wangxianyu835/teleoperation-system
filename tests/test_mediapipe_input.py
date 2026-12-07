@@ -231,9 +231,11 @@ class MediaPipeCameraLifecycleTests(unittest.TestCase):
         self.assertEqual(options.base_options.model_asset_path, self.asset.name)
         self.assertEqual(options.running_mode, "VIDEO")
         self.assertEqual(options.num_hands, 2)
-        self.assertEqual(options.min_hand_detection_confidence, 0.5)
-        self.assertEqual(options.min_hand_presence_confidence, 0.5)
-        self.assertEqual(options.min_tracking_confidence, 0.5)
+        # 手部模型的门槛单独调低（2026-12-06：相机-手掌-手臂共线时 MediaPipe 会
+        # 整段丢手，手掌置信度掉到 0.5 以下；见 MIN_HAND_DET_CONF 的注释）。
+        self.assertEqual(options.min_hand_detection_confidence, 0.35)
+        self.assertEqual(options.min_hand_presence_confidence, 0.35)
+        self.assertEqual(options.min_tracking_confidence, 0.35)
 
     def test_rgb_video_timestamp_and_frame_metadata(self):
         camera = self.camera()

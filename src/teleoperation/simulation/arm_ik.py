@@ -59,6 +59,7 @@ from teleoperation.simulation.hand_mount import (
     measure_hand_frame,
     robot_hand_link_indices,
 )
+from teleoperation.robots.hand_spec import load_hand_spec
 from teleoperation.retargeting.arm.wrist_targets import rotation_matrix_to_quaternion
 
 PHYSICS_DT = 1.0 / 240.0
@@ -70,6 +71,45 @@ SHOULDER_KEYWORD = "shoulder"
 ELBOW_KEYWORD = "elbow"
 #: 「腕」关节（名字里含这个词的那些）：``orientation_scope="wrist"`` 里无条件放开它们。
 WRIST_KEYWORD = "wrist"
+#: ``frame @ G1_PALM_FRAME``: re-label g1's raw fingers/thumb measurement as the
+#: fingers / palm-side / palm-axis columns the operator's frame uses.
+#:
+#: Why it is needed (measured 2026-12-05, ``devtools/probe_hand_absolute_map.py``):
+#: ``compute_hand_frame`` builds ``e3 = e1 x e2`` from fingers x thumb, which is the
+#: palm axis only while the thumb lies in the palm plane (that is why h1_2 and gr1_t2
+#: can use the raw measurement).  g1's (Unitree 3-finger) thumb has both finger joints
+#: on axis +Z and its links along +Y -- right ``thumb_2`` at ``y=+65 mm``, left at
+#: ``-65 mm`` -- i.e. it sticks out of the palm face, so the raw e3 lands on the
+#: finger-spread axis, 90 degrees away from the palm face.
+#:
+#: Which face is the palm: the palm mesh spans 87 x 42 x 88 mm (thinnest along Y, so
+#: the plate's faces are +-Y) and the two fingers -- spread along z, flexing about +Z
+#: -- curl toward +Y, which is also the side the thumb comes from.  So +Y is the palm
+#: side on the right hand and -Y on the left (the left thumb sits at -Y).
+#:
+#: This relabelling puts the palm axis in column 3 for the left hand; ``_RIGHT`` below
+#: rolls it another 180 degrees because the two sides are mirror images and the bridge's
+#: operator frame is asymmetric in the same way (see ``g1_palm_frame``).
+G1_PALM_FRAME = np.array([
+    [1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0],
+    [0.0, -1.0, 0.0],
+])
+#: Right hand: 180-degree roll about the finger axis.
+#:
+#: The bridge rolls the operator palm frame by 180 degrees about the finger axis before
+#: targeting it (``--arm-hand-roll-deg 180``, see docs/multi-robot-arm.md 8.26.4).  That
+#: leaves column 3 on the **back of the hand** for the right hand and on the **palm** for
+#: the left -- exactly what h1_2 / gr1_t2 measure from their raw fingers x thumb
+#: (``f x t`` is the back on a right hand and the palm on a mirror-image left hand).
+#: g1's palm axis is -Y on both sides, so the left keeps the plain relabelling and the
+#: right needs the extra roll; both then read ``[fingers, +Z side, -Y palm/back axis]``.
+G1_PALM_FRAME_RIGHT = G1_PALM_FRAME @ np.diag([1.0, -1.0, -1.0])
+
+
+def g1_palm_frame(side: str) -> np.ndarray:
+    """``G1_PALM_FRAME`` for one side (``_RIGHT`` roll included); see those constants."""
+    return G1_PALM_FRAME if side == "left" else G1_PALM_FRAME_RIGHT
 #: ``_distal_joints`` 判「只滚不摆」时把单个关节拧开的角度（度），以及判据：
 #: 前臂方向变化 <= 这个角度、肘点位移 <= 1 mm，才算「转手不摆臂」。
 ROLL_PROBE_DEG = 30.0
@@ -439,8 +479,16 @@ class PyBulletArmIK:
         #: Wrist orientation at build time; the default pose target keeps it.
         self.neutral_orientation = {side: self._orientation(side) for side in self.sides}
         #: Native hand-base frame and geometric palm axes, measured at load time.
-        #: ``hand_frame_local`` columns are finger direction / thumb side / palm normal
-        #: in the hand-base frame; ``hand_mount`` is the fixed EE -> hand-base rotation.
+        #: ``hand_frame_local`` columns are finger direction / palm side / **back of
+        #: the hand** in the hand-base frame, i.e. the same convention the bridge's
+        #: 180-degree-rolled operator frame uses.  g1's raw finger/thumb measurement is
+        #: permuted once by ``G1_PALM_FRAME`` (its thumb points out of the palm face, so
+        #: the raw cross product lands on the finger-spread axis instead of the palm
+        #: axis).  ``hand_mount`` is the fixed EE -> hand-base rotation.  Because the
+        #: permutation is applied to the measurement itself,
+        #: ``hand_geometry_base`` and ``hand_target_orientation`` are exact inverses and
+        #: the operator frame can be used as-is, exactly like h1_2 / gr1_t2 -- no neutral
+        #: pair, no fixed offset to absorb.
         self.hand_base = {}
         self.hand_frame_local = {}
         self.hand_mount = {}
@@ -460,8 +508,8 @@ class PyBulletArmIK:
                 p.getMatrixFromQuaternion(self.neutral_orientation[side]),
                 dtype=np.float64).reshape(3, 3)
             links = robot_hand_link_indices(self.body, side, self.cid)
-            self.hand_frame_local[side] = measure_hand_frame(
-                self.body, state[4], state[5], self.cid, link_indices=links)
+            self.hand_frame_local[side] = self._measure_reference_hand_frame(
+                side, state[4], state[5], links)
             self.hand_mount[side] = ee_rotation.T @ hand_rotation
         #: Position of each movable joint inside a PyBullet IK solution vector.
         self.position_of = {index: position
@@ -531,6 +579,41 @@ class PyBulletArmIK:
             self.p.getMatrixFromQuaternion(orientation),
             dtype=np.float64).reshape(3, 3)
 
+    def _measure_reference_hand_frame(self, side: str, base_position,
+                                      base_orientation, link_indices):
+        """Measure palm axes in the canonical open pose, then restore joints.
+
+        ``measure_hand_frame`` derives axes from current finger-link positions.
+        Task-scene settling happens before this adapter is built and can leave
+        different finger flexion per task, which changes the measured palm
+        mount even though the robot and mapping code are identical.  Measure
+        the target hand at its canonical ``q_reference`` instead.
+        """
+        spec = load_hand_spec(self.robot_type, side)
+        reference = spec.expand(spec.q_reference)
+        saved = {}
+        for name, value in reference.items():
+            index = self.index_of.get(name)
+            if index is None:
+                continue
+            state = self.p.getJointState(
+                self.body, index, physicsClientId=self.cid)
+            saved[index] = (float(state[0]), float(state[1]))
+            self.p.resetJointState(
+                self.body, index, float(value), physicsClientId=self.cid)
+        try:
+            frame = measure_hand_frame(
+                self.body, base_position, base_orientation, self.cid,
+                link_indices=link_indices)
+            if self.robot_type == "g1" and frame is not None:
+                frame = frame @ g1_palm_frame(side)
+            return frame
+        finally:
+            for index, (position, velocity) in saved.items():
+                self.p.resetJointState(
+                    self.body, index, position, velocity,
+                    physicsClientId=self.cid)
+
     def hand_geometry_base(self, side: str):
         """Current native-hand geometric frame, expressed in the robot base frame."""
         index, _name = self.hand_base.get(side, (None, None))
@@ -559,10 +642,12 @@ class PyBulletArmIK:
         """EE-link quaternion that puts the native hand on a desired geometric frame.
 
         ``frame_base`` uses the same columns as MediaPipe's palm frame:
-        ``x`` = finger/forearm direction, ``y`` = thumb side, ``z`` = palm normal.
-        This is in one robot's base frame. The fixed wrist -> hand-base mount and the
-        native hand's own finger-axis convention are removed here, so the IK no longer
-        leaves the visible palm at the robot's load-time 90-degree mounting offset.
+        ``x`` = finger/forearm direction, ``y`` = palm side (thumb side), ``z`` = palm
+        normal.  This is in one robot's base frame. The fixed wrist -> hand-base mount
+        and the native hand's own finger-axis convention are removed here, so the IK no
+        longer leaves the visible palm at the robot's load-time 90-degree mounting
+        offset, and the frame goes in as-is on every robot (see ``G1_PALM_FRAME`` for
+        the one permutation that is applied to the *measurement*).
         """
         if source != "base":
             raise ValueError("hand_target_orientation currently accepts source='base'")
@@ -582,6 +667,27 @@ class PyBulletArmIK:
         ee_world = hand_base_world @ mount.T
         return tuple(float(value) for value in
                      rotation_matrix_to_quaternion(ee_world))
+
+    def hand_frame_at_ee(self, side: str, ee_orientation):
+        """Inverse of ``hand_target_orientation``: the palm a given EE pose shows.
+
+        Pure kinematics (no IK, no physics), so ``hand_frame_at_ee(side,
+        hand_target_orientation(side, frame)) == frame`` is exactly the contract the
+        camera bridge relies on: the operator frame goes in, the same visible palm
+        comes out.  A robot whose ``hand_frame_local`` uses a different axis
+        convention than the operator frame fails it by that permutation (measured
+        2026-12-05 on g1, 90 degrees about the finger axis).
+        """
+        if side not in self.sides:
+            raise ValueError(f"{side!r} is not a driven side ({list(self.sides)})")
+        local = self.hand_frame_local.get(side)
+        mount = self.hand_mount.get(side)
+        if local is None or mount is None or ee_orientation is None:
+            return None
+        ee_rotation = np.asarray(
+            self.p.getMatrixFromQuaternion(tuple(float(v) for v in ee_orientation)),
+            dtype=np.float64).reshape(3, 3)
+        return self.base_rotation().T @ ee_rotation @ mount @ local
 
     def _limb_link(self, side: str, keyword: str) -> int:
         """这一侧手臂里名字含 ``keyword`` 的第一个关节索引（= 它的子连杆索引）。

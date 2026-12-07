@@ -118,6 +118,11 @@ def run(args):
     import time
     import json
     from contextlib import ExitStack
+    # On this Windows runtime, importing the camera coordinate modules before
+    # torch can leave a partially loaded OpenMP DLL and make torch's shm.dll
+    # fail with WinError 127 when the Dex backend starts.
+    if args.backend == "dex":
+        import torch  # noqa: F401
     from teleoperation.robots.control_spec import load_robot_control_spec
     from teleoperation.simulation.robot_backends import SimulationGroup
     from teleoperation.simulation.robot_part_scene import RobotPartSceneBuilder

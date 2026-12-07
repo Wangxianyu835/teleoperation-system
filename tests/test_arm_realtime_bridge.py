@@ -1300,7 +1300,8 @@ class WristLocalOrientationTests(unittest.TestCase):
         """Absolute hand mode must give IK the current palm axes, not only a delta."""
         bridge = RealtimeArmBridge(
             PROFILES, sides=("right",), calibration_frames=self.FRAMES,
-            orientation="on", orientation_mode="hand_base", **self.RATE_OFF)
+            orientation="on", orientation_mode="hand_base", palm_carry_s=0.5,
+            **self.RATE_OFF)
         for _ in range(self.FRAMES):
             bridge.update(arms_world={"right": bent_arm("right")},
                           hands={"world_right": open_hand()}, frame_dt=0.1)
@@ -1313,7 +1314,55 @@ class WristLocalOrientationTests(unittest.TestCase):
                     @ np.diag([1.0, -1.0, -1.0]))
         np.testing.assert_allclose(
             bridge.hand_frame_target()["right"], expected, atol=1e-12)
+        np.testing.assert_allclose(
+            bridge.hand_frame_world_target()["right"],
+            anatomical_hand_frame(hand, arm, "right"), atol=1e-12)
+        previous = bridge.hand_frame_target()["right"].copy()
         bridge.update(arms_world={"right": arm}, hands=None, frame_dt=0.1)
+        np.testing.assert_allclose(
+            bridge.hand_frame_target()["right"], previous, atol=1e-12)
+        for _ in range(5):
+            bridge.update(arms_world={"right": arm}, hands=None, frame_dt=0.1)
+        self.assertIsNone(bridge.hand_frame_target()["right"])
+        self.assertIsNone(bridge.hand_frame_world_target()["right"])
+
+    def test_a_missing_hand_keeps_the_palm_frame_carried_by_the_forearm(self):
+        """手整个丢了、手臂还在：掌框跟着前臂转，而不是整只手腕冻住。
+
+        2026-12-06 现场：MediaPipe 在「相机-手掌-手臂一条直线」时整段丢手（那一场
+        43% 的帧，最长连续 167 帧）。之前掌框到期就变 None，相机侧于是没有姿态目标，
+        腕关节保持上一帧角度 —— 屏幕上就是「手臂在动、手腕不动，然后跳一下」。
+        现在掌框按 ``F_now = W_now @ W_last^T @ F_last`` 跟着前臂走（``PALM_CARRY_S``）。
+        """
+        bridge = RealtimeArmBridge(
+            PROFILES, sides=("right",), calibration_frames=self.FRAMES,
+            orientation="on", orientation_mode="hand_base", palm_carry_s=0.5,
+            **self.RATE_OFF)
+        arm = bent_arm("right")
+        hand = open_hand()
+        for _ in range(self.FRAMES + 1):
+            bridge.update(arms_world={"right": arm}, hands={"world_right": hand},
+                          frame_dt=0.1)
+        previous_world = bridge.hand_frame_world_target()["right"].copy()
+        angle = np.radians(30.0)
+        rotation = np.array([
+            [1.0, 0.0, 0.0],
+            [0.0, np.cos(angle), -np.sin(angle)],
+            [0.0, np.sin(angle), np.cos(angle)],
+        ])
+        turned = (rotation @ np.asarray(arm).T).T
+        bridge.update(arms_world={"right": turned}, hands=None, frame_dt=0.1)
+        expected_world = rotation @ previous_world
+        np.testing.assert_allclose(
+            bridge.hand_frame_world_target()["right"], expected_world, atol=1e-9)
+        np.testing.assert_allclose(
+            bridge.hand_frame_target()["right"],
+            bridge.axis_map.matrix() @ expected_world @ np.diag([1.0, -1.0, -1.0]),
+            atol=1e-9)
+        self.assertEqual(1, bridge.counts["palm_carried"]["right"])
+        # 窗口过了就如实停：不无限抬着一个看不见的手。
+        for _ in range(6):
+            bridge.update(arms_world={"right": turned}, hands=None, frame_dt=0.1)
         self.assertIsNone(bridge.hand_frame_target()["right"])
 
     def test_the_anatomical_frame_puts_thumb_side_on_positive_y_both_hands(self):

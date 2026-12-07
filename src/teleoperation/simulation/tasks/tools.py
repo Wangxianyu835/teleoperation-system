@@ -22,6 +22,16 @@ class RotateFaucet(BaseTask):
             self.objects['handle'], [0.5, 0.3, 0.46],
             p.getQuaternionFromEuler([0, 0, 0]),
             physicsClientId=self.client)
+        # Keep the handle on a real vertical pivot instead of letting a free
+        # box fall off the base while it is being turned.
+        p.createConstraint(
+            self.objects['base'], -1, self.objects['handle'], -1,
+            p.JOINT_POINT2POINT, [0, 0, 0],
+            parentFramePosition=[0.0, 0.0, 0.04],
+            childFramePosition=[0.0, 0.0, 0.0],
+            parentFrameOrientation=[0.0, 0.0, 0.0, 1.0],
+            childFrameOrientation=[0.0, 0.0, 0.0, 1.0],
+            physicsClientId=self.client)
 
     def check_success(self) -> bool:
         _, orn = self.get_object_pose('handle')
@@ -220,22 +230,29 @@ class BallMug(BaseTask):
         self.load_fixed_table()
         self.load_sphere('ball', 0.025, [0, 0, 0],
                          color=[1.0, 0.3, 0.3, 1.0], mass=0.02, friction=0.5)
-        self.load_cylinder('mug', 0.05, 0.1, [0, 0, 0],
-                           color=[0.3, 0.6, 0.3, 1.0], mass=0.1, friction=0.6)
+        self.load_hollow_cylinder(
+            'mug', 0.05, 0.1, [0, 0, 0],
+            color=[0.3, 0.6, 0.3, 1.0], mass=0.1, friction=0.6,
+            wall_thickness=0.006, bottom_thickness=0.006, segments=12)
 
     def _set_initial_positions(self):
         p.resetBasePositionAndOrientation(
-            self.objects['ball'], [0.5, -0.3, 0.43], [0, 0, 0, 1],
+            self.objects['ball'], [0.5, -0.3, 0.445], [0, 0, 0, 1],
             physicsClientId=self.client)
         p.resetBasePositionAndOrientation(
-            self.objects['mug'], [0.3, 0.3, 0.42], [0, 0, 0, 1],
+            self.objects['mug'], [0.3, 0.3, 0.47], [0, 0, 0, 1],
             physicsClientId=self.client)
 
     def check_success(self) -> bool:
         p_ball = self.get_object_position('ball')
         p_mug = self.get_object_position('mug')
         xy_dist = np.linalg.norm(p_ball[:2] - p_mug[:2])
-        return xy_dist < 0.03 and p_ball[2] > p_mug[2] + 0.04
+        # Ball radius 25 mm, wall 6 mm, outer radius 50 mm.
+        inside_xy = 0.05 - 0.006 - 0.025
+        inside_low = p_mug[2] - 0.05 + 0.006 + 0.025
+        inside_high = p_mug[2] + 0.05
+        return (xy_dist < inside_xy - 0.003
+                and inside_low - 0.005 < p_ball[2] < inside_high)
 
 
 @register_task('pourwater')
