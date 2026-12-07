@@ -3,16 +3,6 @@
 > 昨晚已经把代码写好并用**假的 AVP 录制**验证过整条链路（采集→重定向→IK→抓取→判据→报告→图库）。
 > 头显一开就能跑真机。
 
-## 每次新开终端，先贴这三行
-
-```powershell
-cd F:\simulation_platform
-$env:PYTHONPATH="F:\simulation_platform\src;F:\simulation_platform\lib;E:\cache\teleop-pin-path;E:\python3.11.7\Lib\site-packages"
-$py="E:\cache\envs\teleop-pin\python.exe"
-```
-
-**每次开新进程前，先在 AVP 上把 Tracking Streamer 停止 → 重新 Start**（它没有客户端就停流）。
-
 ## 0. 三条命令自检（2 分钟）
 
 ```powershell
