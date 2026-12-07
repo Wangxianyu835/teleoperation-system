@@ -26,6 +26,22 @@ from teleoperation.contracts.observations import RawHandFrame, UpperBodyObservat
 SIDES = ("left", "right")
 UPPER_ARM_M = 0.26
 FOREARM_M = 0.24
+#: AVP 坐标（X 右 / **Y 前** / **Z 上**，``docs/RETARGETING_PIPELINE.md`` §4.6 实测）→
+#: MediaPipe pose-world（X 右 / **Y 上** / Z 朝相机，原点=髋中点）。``arm_realtime`` 的
+#: ``world_arms`` 就是后者口径，所以腕/肘/肩点必须先换过来，否则「往前抬」会变成「往后抬」
+#: （2026-12-07 现场第一次跑通数据流后看到的现象）。
+AVP_TO_MEDIAPIPE = np.array([[1.0, 0.0, 0.0],
+                             [0.0, 0.0, 1.0],
+                             [0.0, -1.0, 0.0]])
+#: 现场翻转用：``VR_AXIS_MODE=identity`` 关掉变换，``=flip`` 把前后/上下同时反向。
+AXIS_MODES = {
+    "avp": AVP_TO_MEDIAPIPE,
+    "identity": np.eye(3),
+    "flip": np.array([[1.0, 0.0, 0.0],
+                      [0.0, 0.0, -1.0],
+                      [0.0, 1.0, 0.0]]),
+}
+
 #: 头显 → 肩的偏移（AVP 系，Y 向上、Z 朝后）：肩在头下方 20 cm、后方 5 cm。
 SHOULDER_FROM_HEAD_M = np.array([0.0, -0.20, 0.05])
 #: 没有头显数据时，肩相对手腕的兜底偏移（米）：从手腕往上、往身后放。
@@ -175,7 +191,7 @@ class VisionProFrameSource:
             self.last_raw_frame = None
             self._arms = None
             return None
-        head = self._head_position(observation)
+        head = _to_mediapipe(self._head_position(observation))
         wrists = getattr(observation, "wrists", None) or {}
         arms = {}
         raw_frame = {
@@ -194,8 +210,8 @@ class VisionProFrameSource:
             points = _hand_points(observation, side)
             raw_frame[side] = points
             raw_frame[f"world_{side}"] = points
-            wrist = _wrist_position(wrists.get(side))
-            elbow = self._elbow_position(observation, side)
+            wrist = _to_mediapipe(_wrist_position(wrists.get(side)))
+            elbow = _to_mediapipe(self._elbow_position(observation, side))
             if wrist is not None and elbow is not None:
                 # 真前臂：``forearmArm`` 就是肘，肩沿前臂反向延长（AVP 不给肩）。
                 arms[side] = _arm_from_forearm(wrist, elbow)
@@ -291,6 +307,23 @@ def _arm_from_forearm(wrist, elbow) -> np.ndarray:
     direction = forearm / length
     shoulder = elbow + direction * UPPER_ARM_M
     return np.stack([shoulder, elbow, wrist])
+
+
+def _axis_matrix() -> np.ndarray:
+    import os
+
+    mode = str(os.environ.get("VR_AXIS_MODE", "avp")).strip().lower()
+    return AXIS_MODES.get(mode, AVP_TO_MEDIAPIPE)
+
+
+def _to_mediapipe(point):
+    """AVP 点 → MediaPipe pose-world 点（None 原样返回）。"""
+    if point is None:
+        return None
+    value = np.asarray(point, dtype=np.float64)
+    if value.shape != (3,) or not np.isfinite(value).all():
+        return None
+    return _axis_matrix() @ value
 
 
 def _wrist_position(wrist):
