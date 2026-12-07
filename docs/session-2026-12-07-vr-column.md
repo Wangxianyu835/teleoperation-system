@@ -447,6 +447,35 @@ pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
 
 恢复时 checkpoint：`checkpoint-20261207-1641-before-vr-real-elbow`。
 
+## 16:46：默认路径抬臂/翻腕复测
+
+恢复共享 MediaPipe 路径后，现场完成一次 15 秒直臂上举 + 胸前翻腕：
+
+```text
+frames               300
+hand valid           68.3%
+target wrist z span  309.9 mm
+actual wrist z span  363.0 mm
+wrist residual       6.89 mm
+IK residual          6.88 mm
+solution rejected    0
+shoulder travel      111.95 deg
+elbow travel span    343.31 mm
+wrist roll travel    80.7 deg
+wrist pitch travel   106.0 deg
+wrist yaw travel     51.0 deg
+```
+
+这证明默认入口的手臂升降已恢复，腕关节也确实收到了旋转输入。视觉上仍存在
+掌面翻转方向不匹配，单独用诊断工具做 `hand_roll=0` A/B：
+
+```text
+三个机器人的 wrist position error median: 2.58 / 3.82 / 4.04 mm
+```
+
+即位置/旋转目标已经到达腕部，剩余问题集中在“操作者掌面轴到机器人可见手掌轴”
+的符号或轴向约定，而不是手臂 IK。
+
 验证：
 
 - `pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q`

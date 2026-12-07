@@ -207,6 +207,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--target-mode", choices=("posture", "paper"),
                         default="paper",
                         help="paper = Unitree-style absolute head-relative wrist")
+    parser.add_argument("--hand-roll", type=float, default=180.0,
+                        help="roll about the finger axis before native-hand mapping")
     parser.add_argument("--report", type=Path, default=None)
     return parser
 
@@ -242,7 +244,7 @@ def main(argv=None) -> int:
             [profile_for(robot) for robot in ROBOTS], sides=sides,
             robot_links=links, anchors=anchors, map_mode=args.arm_map,
             orientation="on", orientation_mode="hand_base",
-            hand_roll_deg=180.0, calibration_frames=args.calibrate_frames,
+            hand_roll_deg=args.hand_roll, calibration_frames=args.calibrate_frames,
             calibrate_mode="track", jitter_filter=True)
         source = VisionProFrameSource(ip=args.vr_ip, side=args.side)
         print("[vr-arm] cyan=VR target, yellow=robot actual, red=elbow error",
