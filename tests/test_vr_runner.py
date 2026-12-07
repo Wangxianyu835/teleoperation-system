@@ -133,6 +133,13 @@ class VRArmQuickcheckTests(unittest.TestCase):
         self.assertIsNone(
             run_vr_arm_quickcheck.direction_error_deg([0, 0, 0], [0, 1, 0]))
 
+    def test_paper_target_aligns_neutral_frames_without_scaling(self):
+        import numpy as np
+
+        target = run_vr_arm_quickcheck.aligned_paper_target(
+            [0.30, 1.00, 0.50], [0.20, 0.90, 0.40], [0.16, -0.10, 0.82])
+        np.testing.assert_allclose(target, [0.26, 0.0, 0.92])
+
 
 if __name__ == "__main__":
     unittest.main()

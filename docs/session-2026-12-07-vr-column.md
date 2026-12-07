@@ -351,14 +351,36 @@ GR1-T2 最接近，G1 和 H1-2 的上臂方向明显偏配。报告增加每台
 
 据此补了两处：
 
-1. 实时 `VisionProFrameSource` 现在通过 `streamer.get_latest()["head"]`
-   获取头显 4x4；此前实时路径只查 observation metadata，实际一直拿不到 head，
-   于是退化成合成肩肘。
+1. 论文式检查模式现在通过 `streamer.get_latest()["head"]` 获取头显 4x4。
+   正式默认链路仍保留用户已验证能抬手的合成肩肘几何，不把该 head 接入默认路径。
 2. 新增 `paper_wrist_position()`：直接按 televuer 的
    “OpenXR→机器人坐标、头显 yaw、腰点偏移”生成绝对腕位置。
    三机器人检查工具新增 `--target-mode paper`，可在不改正式任务默认值前 A/B。
 
 单元测试覆盖 Y-up 下的坐标变换和腰点偏移。
+
+### A/B 结果与边界
+
+绝对腕位置第一版直接套用 televuer 的 waist 偏移，三台都严重不可达；
+说明原版 waist 原点与当前 PyBullet URDF 的机器人基座原点并不一致。
+随后加入一次 `cal=ok` 中性对齐：
+
+```text
+target = robot_neutral_wrist + (paper_wrist_now - paper_wrist_neutral)
+```
+
+现场仍得到 G1 腕残差中位约 360 mm、H1-2 约 445 mm，因此该模式不能设为
+正式默认值。它保留在 `vr/run_vr_arm_quickcheck.py --target-mode paper`
+作为后续 A/B。
+
+正式任务入口当前保持：
+
+- 用户已验证能抬手的合成肩肘几何；
+- 动态肩移（回退固定肩锚点后的版本）；
+- VR 腕-only IK，不发送操作者肘任务。
+
+论文式绝对腕位置的剩余问题必须先把 televuer/Unitree waist 坐标与
+本项目 PyBullet 基座坐标严格对齐，不能直接使用固定 `0.45 m` 偏移冒充完成。
 
 验证：
 

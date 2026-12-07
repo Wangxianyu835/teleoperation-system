@@ -39,6 +39,19 @@ def direction_error_deg(first, second) -> float | None:
     return float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
 
 
+def aligned_paper_target(position, paper_origin, robot_origin):
+    """Apply an absolute wrist displacement after aligning both neutral frames."""
+    if position is None or paper_origin is None or robot_origin is None:
+        return None
+    position = np.asarray(position, dtype=np.float64)
+    paper_origin = np.asarray(paper_origin, dtype=np.float64)
+    robot_origin = np.asarray(robot_origin, dtype=np.float64)
+    if (position.shape != (3,) or paper_origin.shape != (3,)
+            or robot_origin.shape != (3,)):
+        return None
+    return tuple(float(v) for v in robot_origin + position - paper_origin)
+
+
 def _bridge_inputs(driver):
     """Measure each robot's own arm lengths and loaded shoulder/elbow/wrist."""
     links, anchors = {}, {}
@@ -216,6 +229,8 @@ def main(argv=None) -> int:
     processed = 0
     calibrated = False
     posture_summary = {}
+    paper_origins = {}
+    robot_origins = {}
     try:
         driver = ArmSceneDriver(
             scene, sides=sides, robots=ROBOTS, ik_mode="pose",
@@ -256,15 +271,31 @@ def main(argv=None) -> int:
             hand_frames = bridge.hand_frame_target()
             for side in sides:
                 if args.target_mode == "paper":
-                    positions = {
+                    raw_positions = {
                         robot: source.paper_wrist_position(side, robot)
+                        for robot in ROBOTS}
+                    if not bridge.calibrating:
+                        for robot in ROBOTS:
+                            key = (robot, side)
+                            if key not in paper_origins and raw_positions[robot] is not None:
+                                paper_origins[key] = raw_positions[robot]
+                                robot_origins[key] = driver.ik[robot].to_base(
+                                    driver.ik[robot].arm_points(side)["wrist"])
+                    positions = {
+                        robot: aligned_paper_target(
+                            raw_positions[robot], paper_origins.get((robot, side)),
+                            robot_origins.get((robot, side)))
                         for robot in ROBOTS}
                 else:
                     positions = {
                         robot: targets[robot][side].position for robot in ROBOTS
                         if targets[robot][side].position is not None}
-                if len(positions) == len(ROBOTS):
-                    _solve_and_apply(driver, side, positions, hand_frames[side])
+                if (len(positions) == len(ROBOTS)
+                        and all(position is not None
+                                for position in positions.values())):
+                    hand_frame = (None if args.target_mode == "paper"
+                                  else hand_frames[side])
+                    _solve_and_apply(driver, side, positions, hand_frame)
                 _draw_arm_debug(scene, driver, bridge, targets, side, stats)
             scene.step()
             processed += 1
@@ -297,7 +328,8 @@ def main(argv=None) -> int:
         "robots": list(ROBOTS),
         "sides": list(sides),
         "arm_map": args.arm_map,
-        "target_mode": args.target_mode,
+        "target_mode": ("paper_aligned" if args.target_mode == "paper"
+                        else args.target_mode),
         "frames": processed,
         "posture": posture_summary,
         "metrics": {

@@ -84,8 +84,8 @@ class VisionProFrameSourceTests(unittest.TestCase):
         self.assertIn("invalid_reasons", raw["metadata"])
         arms = source.arms()
         self.assertIsNotNone(arms)
-        self.assertEqual({"left": True, "right": True}, dict(arms.valid))
-        self.assertIsNotNone(arms.world_arms["right"])
+        self.assertEqual({"left": False, "right": False}, dict(arms.valid))
+        self.assertIsNone(arms.world_arms["right"])
 
     def test_source_without_frames_returns_none(self):
         class Empty:

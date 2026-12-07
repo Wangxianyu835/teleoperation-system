@@ -230,9 +230,10 @@ class VisionProFrameSource:
                 "source_scale": 1.0,
             },
         }
-        head_matrix = _head_frame(observation, self._streamer)
-        if head_matrix is not None:
-            self._paper_head = head_matrix
+        head_matrix = _head_frame(observation)
+        paper_head = _head_frame(observation, self._streamer)
+        if paper_head is not None:
+            self._paper_head = paper_head
         if "up" not in _ACTIVE_AXIS:
             head_value = self._head_position(observation)
             first_wrist = next(
