@@ -1183,3 +1183,47 @@ pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
 py_compile / git diff --check -> 0
 ```
 
+## 2026-12-08 22:00-22:12：任务 05 balltrashcan 真机成功；三指稳定焊接
+
+### 现场问题
+
+- 球在 **0 N / 2 个指腹**接触时就焊，球浮在手指外（现场截图）。
+- 用户要求：三指捏稳定 → 在手指与物体的接触点焊接 → 整体抬起，
+  看起来像纯物理抓取。
+
+### 改动
+
+- `devtools/task_eval.py`：
+  - 焊接增加真实法向力门 `GRASP_WELD_MIN_FORCE_N = 0.5`：0 N 的贴边/ speculative
+    接触不再触发焊接；报告新增 `grasp_rejected_force`（本轮拒绝了 309 次 0 N 接触）。
+  - VR 球类任务要求 **thumb + index + middle 三组指腹都真实接触**
+    （`ball_grasp_assist_contact_ready(..., two_finger_ok=False)`）；稳定 6 帧后
+    才焊，锚点仍取接触点。相机列保留原来的两指兼容。
+- `devtools/run_camera_task.py`：球类 VR 恢复 grasp assist，由力门负责防隔空。
+
+### 任务 05 成功证据
+
+```text
+success              = True
+completion_time_s    = 41.558 s
+success_streak_max   = 120 / 120
+contact grip stop    = ball on 3 hand links
+grasp attached       = ball -> right_hand_middle_1_link (hand gap 64 mm)
+ball initial/final   = [0.2080,-0.1228,0.8407] -> [0.2231,0.0544,0.8588]
+trashcan             = [0.2532,0.0398,0.8858]
+grasp attach/release = 1 / 1
+grasp_rejected_force = 309  (0 N 贴边接触被拒)
+hand_frame_error     = 1.05 deg
+solution_residual    = 5.63 mm
+```
+
+图库：`paper_figures/vr_g1/task_05_balltrashcan/{process/start,grasp,lift,release,final}`。
+报告：`outputs/paper_eval/vr30_20261207_g1/vision_05_balltrashcan.json`。
+
+### 边界
+
+- 三指稳定焊接只在 **VR 球类任务**生效；相机列仍保留两指兼容（`pinch_contact.py`
+  的历史原因写在函数 docstring 里）。
+- 鼠标 picking 按用户要求保留；本轮球的抓取是真实三指接触 + 接触点焊接，
+  球最终落在垃圾桶内。
+

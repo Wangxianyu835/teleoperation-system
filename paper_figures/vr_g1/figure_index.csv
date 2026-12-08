@@ -1,9 +1,9 @@
 ﻿id,task,side,strategy,status,start,grasp,lift,release,final,legacy,directory
 1,pushcube,right,cube_two_finger,success,1,1,0,1,1,2,task_01_pushcube
 2,pickcube,right,cube_two_finger,success,1,1,1,0,1,0,task_02_pickcube
-3,pickplacecube,right,cube_two_finger,pending,0,0,0,0,0,0,task_03_pickplacecube
-4,uprearcup,right,generic_contact,pending,0,0,0,0,0,0,task_04_uprearcup
-5,balltrashcan,right,ball_three_finger,pending,0,0,0,0,0,0,task_05_balltrashcan
+3,pickplacecube,right,cube_two_finger,success,1,1,1,1,1,0,task_03_pickplacecube
+4,uprearcup,right,generic_contact,success,1,1,0,0,1,0,task_04_uprearcup
+5,balltrashcan,right,ball_three_finger,success,1,1,1,1,1,17,task_05_balltrashcan
 6,ballmug,right,ball_three_finger,pending,0,0,0,0,0,0,task_06_ballmug
 7,ballbimanual,both,ball_three_finger,pending,0,0,0,0,0,0,task_07_ballbimanual
 8,potbimanual,both,generic_contact,pending,0,0,0,0,0,0,task_08_potbimanual

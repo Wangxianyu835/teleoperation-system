@@ -177,6 +177,10 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
     ]
     if source == "camera":
         command += ["--camera-backend", "dshow"]
+    # Ball welds stay enabled, but ``task_eval`` now refuses a weld until the
+    # contact has a real normal force (> GRASP_WELD_MIN_FORCE_N).  A 0 N
+    # speculative contact used to weld the ball while it floated outside the
+    # fingers (2026-12-08); real three-finger contact still welds.
     command += [
         "--camera-hand-force", "600",
         "--hand-smoothing", "0.50",

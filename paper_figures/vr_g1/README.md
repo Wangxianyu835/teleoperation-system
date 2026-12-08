@@ -21,15 +21,15 @@ paper_figures/
 
 图片是过程证据，不替代正式判据。成功与否只以对应 JSON 报告为准。
 
-更新时间：2026-12-08 21:53:03
+更新时间：2026-12-08 22:12:32
 
 | # | 任务 | 手别 | 策略 | 状态 | start | grasp | lift | release | final | legacy |
 |--:|---|---|---|---|--:|--:|--:|--:|--:|--:|
 | 01 | [pushcube](task_01_pushcube/README.md) | right | `cube_two_finger` | success | 1 | 1 | 0 | 1 | 1 | 2 |
 | 02 | [pickcube](task_02_pickcube/README.md) | right | `cube_two_finger` | success | 1 | 1 | 1 | 0 | 1 | 0 |
-| 03 | [pickplacecube](task_03_pickplacecube/README.md) | right | `cube_two_finger` | pending | 0 | 0 | 0 | 0 | 0 | 0 |
-| 04 | [uprearcup](task_04_uprearcup/README.md) | right | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 | 0 |
-| 05 | [balltrashcan](task_05_balltrashcan/README.md) | right | `ball_three_finger` | pending | 0 | 0 | 0 | 0 | 0 | 0 |
+| 03 | [pickplacecube](task_03_pickplacecube/README.md) | right | `cube_two_finger` | success | 1 | 1 | 1 | 1 | 1 | 0 |
+| 04 | [uprearcup](task_04_uprearcup/README.md) | right | `generic_contact` | success | 1 | 1 | 0 | 0 | 1 | 0 |
+| 05 | [balltrashcan](task_05_balltrashcan/README.md) | right | `ball_three_finger` | success | 1 | 1 | 1 | 1 | 1 | 17 |
 | 06 | [ballmug](task_06_ballmug/README.md) | right | `ball_three_finger` | pending | 0 | 0 | 0 | 0 | 0 | 0 |
 | 07 | [ballbimanual](task_07_ballbimanual/README.md) | both | `ball_three_finger` | pending | 0 | 0 | 0 | 0 | 0 | 0 |
 | 08 | [potbimanual](task_08_potbimanual/README.md) | both | `generic_contact` | pending | 0 | 0 | 0 | 0 | 0 | 0 |

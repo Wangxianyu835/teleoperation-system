@@ -127,6 +127,11 @@ GRASP_ANCHOR_DEPTH_M = {"cube": 0.006, "cup": 0.004, "ball": 0.0025}
 #: 关掉 = 回到旧行为：只要同名接触里有 thumb+index 就焊（一根指尖搭着也会吸住）。
 #: 现场若觉得「很难夹住」，把这一个开关关掉即可，不用改逻辑。
 CUBE_REQUIRE_BOTH_FINGERS = True
+#: A weld needs a real normal force on the contact.  A 0 N speculative contact
+#: let task 05 weld the ball while it visibly floated outside the fingers
+#: (2026-12-08 field report: "隔空抓").  Contacts below this force are ignored
+#: before they can become a grasp candidate.
+GRASP_WELD_MIN_FORCE_N = 0.5
 
 
 def anchor_depth_limit_m(key) -> float:
@@ -3742,6 +3747,7 @@ class CameraPolicy:
         self.grasp_hold_targets = {}
         self.grasp_open_steps = 0
         self.grasp_rejected_distance = 0
+        self.grasp_rejected_force = 0
         self.grasp_feedback = {
             "state": "none", "object": None, "contacts": 0,
             "normal_force_n": 0.0}
@@ -6157,6 +6163,12 @@ class CameraPolicy:
                     if (expected_side is not None
                             and contact_link_side(name) != expected_side):
                         continue
+                    if float(contact[9]) < GRASP_WELD_MIN_FORCE_N:
+                        # A 0 N contact is a speculative/near contact, not a
+                        # grasp.  Welding on it made task 05's ball float
+                        # outside the fingers (2026-12-08 field report).
+                        self.grasp_rejected_force += 1
+                        continue
                     contact_ready = (
                         "thumb" in name.lower()
                         or "index" in name.lower()
@@ -6195,7 +6207,15 @@ class CameraPolicy:
                     if key == "cube"
                     else cup_grasp_contact_ready(ready_names)
                     if key == "cup"
-                    else ball_grasp_assist_contact_ready(ready_names))
+                    else ball_grasp_assist_contact_ready(
+                        ready_names,
+                        # VR: wait for all three fingers (thumb/index/middle)
+                        # to be on the ball before welding, so the weld is at a
+                        # stable pinch instead of one index pad.  The camera
+                        # column keeps its documented two-finger allowance.
+                        two_finger_ok=not bool(getattr(
+                            getattr(self, "source", None),
+                            "is_visionpro", False))))
                     if key in CONTACT_WELD_OBJECTS
                     else len(contact_links) >= self.grasp_min_contacts)
                 if not contacts_ready:
@@ -6751,6 +6771,7 @@ class CameraPolicy:
                                   self.grasp_candidate_anchor_object_local]),
                 "grasp_max_attach_gap_m": self.grasp_max_attach_gap_m,
                 "grasp_rejected_distance": self.grasp_rejected_distance,
+                "grasp_rejected_force": self.grasp_rejected_force,
                 "grasp_feedback": dict(self.grasp_feedback),
                 "camera_resolution": list(self.camera_resolution),
                 "camera_backend": str(getattr(
