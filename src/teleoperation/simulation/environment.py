@@ -60,6 +60,7 @@ class SimulationEnv:
         #    而不是抛出难懂的 AttributeError: 'SimulationEnv' object has no
         #    attribute 'action_dim'
         self.robot_id = None
+        self.ground_id = None
         self.action_dim = None
         self.action_joint_names = []
         self.action_joint_indices = []
@@ -114,7 +115,7 @@ class SimulationEnv:
 
     def _load_ground(self):
         """加载地面"""
-        create_ground(p, physicsClientId=self.client)
+        self.ground_id = create_ground(p, physicsClientId=self.client)
 
     def step(self, action: np.ndarray = None, duration: float = 1.0 / 240.0):
         """

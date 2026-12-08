@@ -4369,6 +4369,26 @@ class TrialRunnerTests(unittest.TestCase):
         env.reset(randomize=False)
         return env
 
+    def test_falling_task_cube_ends_trial_on_ground_contact(self):
+        env = self._env()
+        try:
+            EVAL.p.setGravity(0, 0, -9.81, physicsClientId=env.client)
+            cube = env.task.objects["cube"]
+            # Place the cube below the table with room to fall before contact.
+            EVAL.p.resetBasePositionAndOrientation(
+                cube, (2, 0, 0.15), (0, 0, 0, 1), physicsClientId=env.client)
+            before_contact = EVAL.run_trial(env, None, 1)
+            self.assertIsNone(before_contact["failure_reason"])
+
+            result = EVAL.run_trial(env, None, 120)
+            self.assertFalse(result["success"])
+            self.assertEqual(result["failure_reason"], "object_ground_contact")
+            self.assertEqual(result["dropped_object"], "cube")
+            self.assertLess(result["steps"], 120)
+            self.assertFalse(result["wall_limit_hit"])
+        finally:
+            env.close()
+
     def test_ball_trial_never_teleports_the_sphere_out_of_penetration(self):
         env = SimpleNamespace(
             task_name="balltrashcan",

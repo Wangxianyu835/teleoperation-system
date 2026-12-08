@@ -7325,6 +7325,7 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
     completion = None
     step = 0
     wall_hit = False
+    dropped_object = None
     success_streak = 0
     success_streak_max = 0
     success_rejected_reason = ""
@@ -7356,6 +7357,13 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
                 env.task.apply_action(action, joint_indices=env.action_joint_indices)
         if not advances_physics:
             p.stepSimulation(physicsClientId=env.client)
+        dropped_object = task_object_touching_ground(env)
+        if dropped_object is not None:
+            success = False
+            completion = None
+            print(f"[FAIL] {dropped_object} hit the ground at {(step + 1) * DT:.3f} s",
+                  flush=True)
+            break
         if hasattr(actions, "post_step"):
             actions.post_step(env)
         criterion = bool(env.task.check_success())
@@ -7397,6 +7405,8 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
             "joint_travel_rad": round(travel, 4),
             "wall_s": round(time.time() - t0, 2),
             "wall_limit_hit": bool(wall_hit),
+            "failure_reason": "object_ground_contact" if dropped_object is not None else None,
+            "dropped_object": dropped_object,
             "success_hold_steps": max(1, int(success_hold_steps)),
             "success_streak_max_steps": int(success_streak_max),
             "success_rejected_reason": success_rejected_reason or None,
@@ -7413,6 +7423,19 @@ def object_positions(env) -> dict:
         except p.error:
             continue
     return out
+
+
+def task_object_touching_ground(env) -> str | None:
+    """Return the name of a movable task object in contact with the floor."""
+    ground = getattr(env, "ground_id", None)
+    if ground is None:
+        return None
+    touching = {point[2] for point in p.getContactPoints(
+        bodyA=ground, physicsClientId=env.client) if point[8] <= 0.0}
+    for name, body in env.task.objects.items():
+        if body in touching and p.getDynamicsInfo(body, -1, physicsClientId=env.client)[0] > 0:
+            return name
+    return None
 
 
 def task_objects_supported(env) -> tuple:
