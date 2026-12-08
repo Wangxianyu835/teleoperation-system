@@ -1138,19 +1138,30 @@ MediaPipe 一帧给两套手：`raw_frame[side]` = 2D 归一化图像点，
 `raw_frame[side]` 供捏取仲裁；`world_<side>` 仍是 3D 米制给 Dex。这样 VR 的
 捏取口径与 MediaPipe 的 image 槽一致。
 
-### 任务 02 结果：无效（鼠标拖动，不是遥操作）
+### 任务 02 初测无效（鼠标），复测真机成功
 
-21:48 的 trial 报告确实 `success=True`，但操作者确认是**用鼠标把方块拖起来**的。
-证据也吻合：
+21:48 的 trial 确实是**鼠标拖动**方块：`grasp_attach_count=0`、接触链里拇指
+0 次，不计入成功率；`.done` 和该 trial 的鼠标图已删除，VR 入口也已关闭
+`--allow-gui-mouse-picking`。
 
-- `grasp_attach_count=0`；
-- 接触链只有 `right_hand_middle_1_link`（32 帧，578 N）和
-  `right_hand_index_1_link`（6 帧，477 N），**拇指 0 次**；
-- cube final `[1.1684, -0.2119, 1.5011]` 是被鼠标抬到空中。
+21:52 复测（鼠标已关闭）是真正的遥操作：
 
-该 trial **不计入 VR 成功率**；`.done` 已删除，`paper_figures/vr_g1/task_02_pickcube`
-的鼠标证据已移除。`pickcube` 正式判据只查高度，所以报告 `success=True` 不能当作
-“捏住拿起”的证据。
+```text
+success              = True
+completion_time_s    = 18.400 s
+success_streak_max   = 120 / 120
+grasp attached       = cube -> right_hand_index_1_link (hand gap 50 mm)
+grasp_attach_count   = 1
+grasped_object       = cube
+cube initial         = [0.2401, -0.1275, 0.8307]
+cube final           = [0.2425, -0.0751, 1.0708]
+hand_frame_error     = 3.29 deg
+solution_residual    = 11.72 mm
+mouse_setup          = False
+```
+
+图库：`paper_figures/vr_g1/task_02_pickcube/{process/start,grasp,lift,final}`。
+报告：`outputs/paper_eval/vr30_20261207_g1/vision_02_pickcube.json`。
 
 ### 防再犯：VR 关闭鼠标 picking
 
@@ -1158,11 +1169,10 @@ MediaPipe 一帧给两套手：`raw_frame[side]` = 2D 归一化图像点，
 `--allow-gui-mouse-picking`；现在只对 `source="camera"` 传。VR 30 任务入口不再
 允许鼠标拖动方块。相机列参数不变。
 
-### 下一步
+### 备注
 
-G1 拇指没有贴到方块。需要查 `pinch_contact.py` 的 `independent_pinch_pose`
-在 G1 上的拇指落点，或操作者的接近角度（让拇指先贴到方块侧面），再决定是否
-调整捏取姿势/方块预抓取位置。未解决前不能声称“捏取稳定”。
+本轮焊接锚点是 `right_hand_index_1_link`，拇指仍未参与；任务判据已通过。
+如果后续发现捏取不稳，再查 `pinch_contact.py` 的拇指落点或操作者接近角度。
 
 测试：
 
