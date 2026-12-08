@@ -54,6 +54,39 @@ class TaskRobotBackend:
         self.forces = {"arm": arm_force, "hand": hand_force}
         self.frames = 0
         self.physics_group = SimulationGroup(scene=self, owns_scene=False)
+        self.startup_overlaps = {}
+        self._suspend_startup_overlaps(env.task.objects)
+
+    def _suspend_startup_overlaps(self, objects):
+        bullet, client, robot = self.bullet_binding
+        bullet.performCollisionDetection(physicsClientId=client)
+        # Final placement can leave props intersecting the held robot even
+        # though the scene has already settled. Avoid a depenetration impulse.
+        # Query active contacts so scene-specific collision filters stay in effect.
+        task_bodies = {body for name, body in objects.items() if name != "table"}
+        for point in bullet.getContactPoints(bodyA=robot, physicsClientId=client):
+            body = point[2]
+            if body in task_bodies and point[8] < 0.0:
+                self.startup_overlaps.setdefault(body, set()).add((point[3], point[4]))
+        for body, pairs in self.startup_overlaps.items():
+            for robot_link, object_link in pairs:
+                bullet.setCollisionFilterPair(
+                    robot, body, robot_link, object_link, 0, physicsClientId=client)
+
+    def _restore_separated_collisions(self):
+        bullet, client, robot = self.bullet_binding
+        for body, pairs in list(self.startup_overlaps.items()):
+            # Closest-point queries also see disabled pairs. Leave 5 mm of
+            # clearance before returning a pair to the contact solver.
+            nearby = {(point[3], point[4]) for point in bullet.getClosestPoints(
+                robot, body, distance=0.005, physicsClientId=client)}
+            separated = pairs - nearby
+            for robot_link, object_link in separated:
+                bullet.setCollisionFilterPair(
+                    robot, body, robot_link, object_link, 1, physicsClientId=client)
+            pairs.difference_update(separated)
+            if not pairs:
+                del self.startup_overlaps[body]
 
     def alive(self):
         bullet, client, _ = self.bullet_binding
@@ -62,6 +95,8 @@ class TaskRobotBackend:
     def step(self):
         bullet, client, _ = self.bullet_binding
         for _ in range(self.steps_per_frame):
+            if self.startup_overlaps:
+                self._restore_separated_collisions()
             bullet.stepSimulation(physicsClientId=client)
         self.frames += 1
 

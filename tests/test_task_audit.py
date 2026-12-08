@@ -80,6 +80,75 @@ FIGURES = load_figures()
 RUNNER = load_runner()
 
 
+class FFGTaskStartupTests(unittest.TestCase):
+    def test_startup_collision_resumes_after_separation(self):
+        from task_ffg import TaskRobotBackend
+
+        bullet = EVAL.p
+        client = bullet.connect(bullet.DIRECT)
+        try:
+            shape = bullet.createCollisionShape(
+                bullet.GEOM_BOX, halfExtents=[0.05] * 3, physicsClientId=client)
+            robot = bullet.createMultiBody(
+                baseCollisionShapeIndex=shape, physicsClientId=client)
+            prop = bullet.createMultiBody(
+                baseMass=1, baseCollisionShapeIndex=shape,
+                basePosition=[0.09, 0, 0], physicsClientId=client)
+            env = SimpleNamespace(
+                robot_id=robot, client=client, robot_loader=SimpleNamespace(all_joints={}),
+                task=SimpleNamespace(objects={"prop": prop}),
+            )
+            backend = TaskRobotBackend(env, None, arm_force=300, hand_force=8)
+            backend.physics_group.advance(1)
+            self.assertFalse(bullet.getContactPoints(robot, prop, physicsClientId=client))
+
+            bullet.resetBasePositionAndOrientation(
+                prop, [0.2, 0, 0], [0, 0, 0, 1], physicsClientId=client)
+            backend.physics_group.advance(1)
+            bullet.resetBasePositionAndOrientation(
+                prop, [0.09, 0, 0], [0, 0, 0, 1], physicsClientId=client)
+            bullet.performCollisionDetection(physicsClientId=client)
+            self.assertTrue(bullet.getContactPoints(robot, prop, physicsClientId=client))
+        finally:
+            bullet.disconnect(client)
+
+    def test_pottray_arms_hold_still_before_input_arrives(self):
+        from tests.test_ffg_replay import calibration
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("teleoperation.inputs.ffg.LiveFFG") as ffg,
+              patch("teleoperation.inputs.linker_ta_can.LinkerTACANSource.from_adapter") as ta):
+            ffg.return_value.latest.return_value = {}
+            ta.return_value.latest.return_value = {}
+            path = Path(directory) / "telemetry.jsonl"
+            config = {
+                "--ta-map": EVAL.ROOT / "configs/lta/g1-dual-elbow-hanging.json",
+                "--ta-can": ("mock", "mock"),
+            }
+            for side in ("left", "right"):
+                calibration_path = Path(directory) / f"{side}.json"
+                calibration_path.write_text(json.dumps(calibration(side)), encoding="utf-8")
+                config[f"--{side}-port"] = side
+                config[f"--{side}-calibration"] = calibration_path
+            EVAL.evaluate_task(
+                "g1", "pottray", 1, "camera", max_steps=25, settle_steps=600,
+                verbose=False, policy_options={
+                    "side": "both", "ffg": config, "arm_force": 300,
+                    "hand_force": 8, "telemetry_path": str(path),
+                },
+            )
+            frames = [json.loads(line)["parts"] for line in path.read_text().splitlines()]
+
+        self.assertEqual(len(frames), 4)
+        for side in ("left", "right"):
+            with self.subTest(side=side):
+                arm = [frame[f"{side}_arm"] for frame in frames]
+                self.assertTrue(all(part["status"] == "initialized" for part in arm))
+                errors = np.array([np.subtract(part["actual_rad"], part["target_rad"])
+                                   for part in arm])
+                self.assertLess(np.degrees(np.max(np.abs(errors))), 1.0)
+
+
 class RunnerLockTests(unittest.TestCase):
     def test_pid_liveness_distinguishes_current_and_missing_processes(self):
         self.assertTrue(RUNNER._pid_running(os.getpid()))
