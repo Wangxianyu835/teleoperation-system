@@ -13,11 +13,20 @@ class WristTracker:
     Source local axes cancel, so SDK wrist axes and SMPL-X wrist axes need not
     match and neither is passed through the hand model's left reflection.
     """
-    def __init__(self, camera_to_base, calibration_frames=10):
+    def __init__(self, camera_to_base, calibration_frames=10,
+                 max_displacement_m=0.2, displacement_gain=1.0):
         self.camera_to_base = np.asarray(camera_to_base, dtype=float)
         if self.camera_to_base.shape != (3, 3) or not np.isfinite(self.camera_to_base).all() or not np.allclose(self.camera_to_base.T @ self.camera_to_base, np.eye(3), atol=1e-6):
             raise ValueError("Camera axis map must be orthogonal")
         self.calibration_frames = max(1, int(calibration_frames))
+        self.max_displacement_m = float(max_displacement_m)
+        if (not np.isfinite(self.max_displacement_m)
+                or self.max_displacement_m <= 0.0):
+            raise ValueError("max_displacement_m must be finite and positive")
+        self.displacement_gain = float(displacement_gain)
+        if (not np.isfinite(self.displacement_gain)
+                or self.displacement_gain <= 0.0):
+            raise ValueError("displacement_gain must be finite and positive")
         self.signature = None
         self.samples = []
         self.neutral = None
@@ -129,9 +138,15 @@ class WristTracker:
         fraction = min(1. - np.exp(-dt / .08), np.deg2rad(180.) * dt / max(angle, 1e-9))
         self.delta = Rotation.from_rotvec(error.as_rotvec() * fraction) * self.delta
         if observation.position_valid and self.neutral_position is not None:
-            requested = c @ (np.asarray(observation.position) - self.neutral_position)
-            # Relative VR reach is bounded to 20 cm from the alignment pose.
-            requested *= min(1., .2 / max(np.linalg.norm(requested), 1e-9))
+            requested = (self.displacement_gain
+                         * c @ (np.asarray(observation.position)
+                                - self.neutral_position))
+            # Bound relative VR reach so a tracking jump cannot command an
+            # unreachable arm posture.
+            requested *= min(
+                1.0,
+                self.max_displacement_m / max(np.linalg.norm(requested), 1e-9),
+            )
             step = requested - self.displacement
             self.displacement += step * min(1., .3 * dt / max(np.linalg.norm(step), 1e-9))
         self.status = "reacquiring" if self.elapsed_missing else "tracking"

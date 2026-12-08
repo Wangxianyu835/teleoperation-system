@@ -7,11 +7,9 @@
 "摄像头 -> 重定向 -> 仿真"的实时闭环需要第二个可选后端先跑起来。
 
 本模块提供的就是这个**可替换后端**：纯几何、零权重、无训练，接口与
-``HandRetargeter`` 完全一致（``retarget(HandWindow) -> HandRetargetResult``）。
-**注意：它目前还没有接进任何 CLI** —— ``hand realtime`` 只加载检查点模型；
-本文件当前的使用者是 ``devtools/verify_geometric_hand.py`` 那条往返实测。
-要把"摄像头 -> 重定向 -> 仿真"跑起来，需要新增一个实时入口（见 README 的
-待办），入口内以 ``--backend geometric`` 选择本后端、检查点缺失时自动回落。
+``HandRetargeter`` 完全一致：窗口输入，返回 HandRetargetResult。
+实时场景通过 ``--backend geometric`` 选择本后端；原有 auto 路线在缺少权重时
+可回退本算法。该几何算法当前只声明支持 L21。
 
 与论文的关系（必须如实声明）
 ----------------------------
@@ -23,12 +21,13 @@
 
 坐标系与符号（本模块唯一的"魔法"，全部是实测结果）
 --------------------------------------------------
-输入是 ``MediaPipePalmLocalProcessor`` 对齐后的 25 点窗口（``HandWindow``），
-即"以 L21 零位姿掌面基为轴、相对手腕"的坐标：
+输入是 ``MediaPipePalmLocalProcessor`` 处理后的 25 点窗口（``HandWindow``）。
+world 规范坐标先在 retarget 内转换回各侧原生根坐标；normalized 已是原生根坐标。
+几何求角和 URDF 关节轴在同一个根坐标中比较。用于确定法向的三点基列方向为：
 
-    X = pinky MCP -> index MCP    （掌侧向，+X = 食指侧）
-    Y = wrist -> 四指 MCP 均值     （掌纵向，+Y = 指向指尖）
-    Z = X x Y                     （掌法向，正负由手性决定）
+    X = middle MCP -> wrist      （中间纵向，指向腕部）
+    Y = 三点 SVD 法向             （符号由食指侧确定）
+    Z = X x Y                     （掌内朝食指侧）
 
 屈曲量一律绕**该关节在 URDF 里的自身轴**测量（见 ``joint_axes``），不靠几何
 猜测：URDF 的轴已经自带"正值为屈曲"的方向，所以正常输入不做任何手性缩放。
@@ -37,7 +36,7 @@
 轴测拇指会得到 -30.7 度且符号翻转，故拇指必须用自身轴。
 
 镜像输入（自拍镜像 / 图像翻转）会让上面这套量整体反号，所以保留一个**镜像
-自检**：L21 零位姿的拇指掌骨偏掌心一侧（``expected_thumb_lean``，实测约
+自检**：L21 零位姿的拇指掌骨偏掌心一侧（零位姿拇指倾斜量，实测约
 ±0.03），把输入拇指掌骨在法向上的投影取窗口内中位数，与它同号则为正常输入
 （系数 1.0），异号则判为镜像输入（系数 -1.0，屈曲维与拇指 yaw 整体取反）；
 证据不足时按正常输入处理（URDF 轴已在正常输入下给出正确符号）。
@@ -112,7 +111,6 @@ from teleoperation.retargeting.hand.interface import HandRetargeter
 SIDES = ("left", "right")
 
 # 25 点布局（与 retargeting/hand/topology.py 的 mediapipe21_to_hand25 一致）
-WRIST = 0
 THUMB = {"cmc": 1, "mcp": 2, "ip": 3, "tip": 4}
 FINGERS = {
     "index": (5, 6, 7, 8, 9),
@@ -122,7 +120,6 @@ FINGERS = {
 }
 
 # 18 维 L21 向量里的下标（0 是 hand_base_link 固定占位）
-ROLL_DIM = {"index": 1, "middle": 4, "ring": 7, "pinky": 10}
 PITCH_DIM = {"index": 2, "middle": 5, "ring": 8, "pinky": 11}
 PIP_DIM = {"index": 3, "middle": 6, "ring": 9, "pinky": 12}
 THUMB_ROLL_DIM, THUMB_YAW_DIM, THUMB_PITCH_DIM = 13, 14, 15
@@ -281,6 +278,25 @@ def _clamp(value: float, index: int) -> float:
     return float(min(max(value, low), high))
 
 
+def direct_thumb_like_angles(metacarpal, proximal, distal):
+    """Axis-free thumb bend fallback using three observed bone directions.
+
+    The chain inversion can become ill-conditioned for the left thumb when the
+    observed metacarpal is outside the L21 solver's basin. The observed thumb
+    bones themselves remain valid. Use their unsigned MCP and IP bend as CMC
+    pitch and IP flexion; calibration subtracts the open-hand reference.
+    """
+    vectors = [np.asarray(value, dtype=np.float64) for value in
+               (metacarpal, proximal, distal)]
+    units = [_unit(value) for value in vectors]
+    if any(value is None for value in units):
+        return None
+    mcp, ip = units[1], units[2]
+    mcp_angle = float(np.arccos(np.clip(np.dot(units[0], mcp), -1.0, 1.0)))
+    ip_angle = float(np.arccos(np.clip(np.dot(mcp, ip), -1.0, 1.0)))
+    return mcp_angle, ip_angle
+
+
 class GeometricHandRetargeter(HandRetargeter):
     """Palm-local landmarks -> L21 angles, with a per-frame chirality self-check.
 
@@ -352,9 +368,6 @@ class GeometricHandRetargeter(HandRetargeter):
         """
         return self._robot_reference(side)[0]
 
-    def expected_thumb_lean(self, side: str) -> float:
-        """How this side's own zero-pose thumb metacarpal leans along the palm normal."""
-        return self._robot_reference(side)[1]
 
     def _robot_reference(self, side: str) -> tuple[dict[int, np.ndarray], float, np.ndarray]:
         """One FK pass over the zero pose: per-joint axes, thumb lean, node cloud.
@@ -393,7 +406,7 @@ class GeometricHandRetargeter(HandRetargeter):
                     axes[dim] = axis
             nodes = global_positions[0].numpy().astype(np.float64)
             metacarpal = _unit(nodes[THUMB_MCP_NODE] - nodes[THUMB_CMC_NODE])
-            lean = 0.0 if metacarpal is None else float(np.dot(metacarpal, self.basis(side)[:, 2]))
+            lean = 0.0 if metacarpal is None else float(np.dot(metacarpal, self.basis(side)[:, 1]))
             self._axes[side] = axes
             self._lean[side] = lean
             self._nodes[side] = nodes
@@ -409,6 +422,11 @@ class GeometricHandRetargeter(HandRetargeter):
             if window is None:
                 continue
             frame = np.asarray(window, dtype=np.float64)[-1]
+            from teleoperation.contracts.coordinates import WORLD_PALM_LOCAL_COORDINATE_ALIGNMENT
+            if hand_window.metadata.get("coordinate_alignment") == WORLD_PALM_LOCAL_COORDINATE_ALIGNMENT:
+                from .coordinates import OPERATOR_TO_CANONICAL
+                native_to_canonical = self.basis(side) @ OPERATOR_TO_CANONICAL[side]
+                frame = frame @ native_to_canonical.T
             values = self._side_angles(side, frame)
             if values is None:
                 continue
@@ -426,7 +444,7 @@ class GeometricHandRetargeter(HandRetargeter):
         """One aligned (25,3) frame -> 18D L21 angles, or None if unusable."""
         if points.shape != (25, 3) or not np.isfinite(points).all() or not np.any(points):
             return None
-        normal = self.basis(side)[:, 2]
+        normal = self.basis(side)[:, 1]
         axes = self.joint_axes(side)
         mirror = self._mirror_factor(side, points, normal)
         raw = np.zeros(HAND_ANGLE_DIM, dtype=np.float64)
@@ -464,7 +482,7 @@ class GeometricHandRetargeter(HandRetargeter):
         """+1 for a normal source, -1 when the input hand looks mirrored.
 
         The L21 zero pose says which way its own thumb metacarpal leans along the
-        palm normal (``expected_thumb_lean``); a source whose thumb leans the
+        palm normal (零位姿拇指倾斜量); a source whose thumb leans the
         other way is a mirrored point cloud (selfie mirror, flipped image), and
         then every signed angle must be negated. Weak evidence falls back to +1
         because the URDF joint axes already carry the flexion sign.
@@ -529,6 +547,17 @@ class GeometricHandRetargeter(HandRetargeter):
         if metacarpal is None or proximal is None or distal is None:
             return result
         result["valid"] = True
+        fallback = direct_thumb_like_angles(metacarpal, proximal, distal)
+        if fallback is not None:
+            mcp_angle, ip_angle = fallback
+            result.update({
+                "yaw": 0.0,
+                "pitch": mcp_angle,
+                "mcp": mcp_angle,
+                "ip": ip_angle,
+                "residual": 0.0,
+            })
+            return result
         nodes, model_axes = self._thumb_model(side, mirror, normal)
         offsets = _thumb_chain_offsets(nodes)
         yaw, pitch, residual = _solve_yaw_pitch(

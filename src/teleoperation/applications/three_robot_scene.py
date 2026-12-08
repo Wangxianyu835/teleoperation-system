@@ -219,7 +219,7 @@ class ThreeRobotHandScene:
                     ) from error
                 time.sleep(0.1)
 
-    def frame_scene(self, view: str = "full"):
+    def frame_scene(self, view: str = "full", *, close_distance=None):
         """算三台整机的取景并（GUI 下）设置相机；返回相机距离。
 
         按「水平跨度」和「高度」两个约束取更远的那个：pybullet 窗口通常是 16:9，
@@ -249,6 +249,8 @@ class ThreeRobotHandScene:
         distance = float(max(depth_half + (side_half + pad) / np.tan(half_h),
                              depth_half + (height / 2.0 + pad) / np.tan(half_v),
                              2.5))
+        if view == "close" and close_distance is not None:
+            distance = float(close_distance)
         self.camera_target = [float(center[0]), float(center[1]), float(center[2])]
         self.camera_distance = distance
         if self.gui:

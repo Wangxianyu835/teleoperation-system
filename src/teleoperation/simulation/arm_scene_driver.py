@@ -93,7 +93,7 @@ class ArmSceneDriver:
                  elbow_recovery_cooldown=None, shoulder_anchors=None,
                  shoulder_anchor_key: str = "upper", lock_others: bool = False,
                  orientation_scope: str = "wrist", wrist_joint_step_deg=None,
-                 ik_solver: str = "pybullet"):
+                 ik_solver: str = "pybullet", max_joint_step_rad=None):
         self.scene = scene
         self.p = scene.p
         self.cid = scene.cid
@@ -107,6 +107,7 @@ class ArmSceneDriver:
         self.track_posture = bool(track_posture)
         self.ik = {}
         self.released = {}
+        self.max_joint_step_rad = max_joint_step_rad
         self.applied = {side: 0 for side in self.sides}
         #: 目标速率上限（米/帧）：0 = 关闭（目标一步到位）。见 ``_slew_target``。
         self.slew_m = max(0.0, float(slew_m))
@@ -278,7 +279,7 @@ class ArmSceneDriver:
     def solve_each(self, side: str, targets, source: str = "base",
                    orientation=None, orientation_frame: str = "absolute",
                    elbows=None, elbow_bend_deg=None,
-                   hand_frame=None) -> dict:
+                   hand_frame=None, allow_position_fallback=None) -> dict:
         """One frame for one side with a target per robot: ``{robot_type: position}``.
 
         ``elbows`` = optional ``{robot_type: point}`` in the same space: the paper's
@@ -351,12 +352,32 @@ class ArmSceneDriver:
                         robot_hand_frame, dtype=np.float64).copy()
                     target_frame = "absolute"
                     orientation_source = "hand_base"
+            step_limit = getattr(self, "max_joint_step_rad", None)
+            if step_limit is not None and step_limit > 0:
+                prior = {
+                    name: adapter.p.getJointState(adapter.body, index, physicsClientId=adapter.cid)[:2]
+                    for index, name in adapter.arm[side]
+                }
+            else:
+                prior = {}
+            options = ({} if allow_position_fallback is None
+                       else {"allow_position_fallback": allow_position_fallback})
             values = adapter.solve(side, wanted,
                                    orientation=target_orientation, source=source,
                                    orientation_frame=target_frame,
                                    elbow=elbow,
                                    elbow_pass=self.elbow_pass,
-                                   posture=posture)
+                                   posture=posture, **options)
+            if prior:
+                # The warm-start solver moves simulation joints while evaluating candidates.
+                # Restore physical state before the caller applies its rate-limited command.
+                largest = max(abs(values[name] - position) for name, (position, _) in prior.items())
+                fraction = min(1.0, step_limit / largest) if largest > 0 else 1.0
+                for index, name in adapter.arm[side]:
+                    position, velocity = prior[name]
+                    adapter.p.resetJointState(adapter.body, index, position, velocity,
+                                              physicsClientId=adapter.cid)
+                    values[name] = position + fraction * (values[name] - position)
             reports[robot_type] = {"ee": adapter.ee[side][1],
                                    "ik_mode": adapter.ik_mode,
                                    "target_orientation_source": orientation_source,

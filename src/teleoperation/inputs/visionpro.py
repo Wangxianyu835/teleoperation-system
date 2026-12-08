@@ -5,13 +5,26 @@ from teleoperation.contracts.observations import RawHandFrame
 from teleoperation.inputs.wrist import vr_wrist
 
 
+def _matrix4(value, default=None):
+    if value is None:
+        return default
+    array = np.asarray(value)
+    if array.shape == (1, 4, 4):
+        array = array[0]
+    if array.shape != (4, 4):
+        return default
+    return array
+
+
 class VisionProInput:
     def __init__(self, ip, side="left", streamer=None):
         if side not in ("left", "right", "both"): raise ValueError(f"Invalid Vision Pro hand side: {side}")
         self.side = side
         if streamer is None:
             from avp_stream import VisionProStreamer
-            streamer = VisionProStreamer(ip=ip)
+            # This project records through VisionProLiveWriter. Keep the SDK's
+            # unbounded in-memory recording disabled for long live sessions.
+            streamer = VisionProStreamer(ip=ip, record=False)
         self._streamer = streamer
         if getattr(streamer, "origin", "avp") != "avp":
             raise ValueError("Wrist input requires avp_stream origin='avp'")
@@ -35,9 +48,14 @@ class VisionProInput:
             self._sample_timestamp = timestamp
         fresh = now - self._last_payload_at < .5
         wrists = {}
+        tracked_sides = {}
+        metadata = {
+            "side": self.side,
+            "payload_fresh": fresh,
+            "head_transform": _matrix4(latest.get("head")),
+        }
         for side in sides:
             value = latest.get(side + "_fingers")
-            hands[side] = None if value is None else np.asarray(value)
             matrix = latest.get(side + "_wrist")
             signature = (None if matrix is None else np.asarray(matrix).tobytes(),
                          None if value is None else np.asarray(value).tobytes())
@@ -46,8 +64,18 @@ class VisionProInput:
                 self._side_changed[side] = now
             tracked = (fresh and now - self._side_changed.get(side, now) < 1.
                        and bool(latest.get(side + "_is_tracked", True)))
+            tracked_sides[side] = tracked
+            hands[side] = None if value is None or not tracked else np.asarray(value)
             wrists[side] = vr_wrist(matrix, self._sample_timestamp, tracked=tracked)
-        return RawHandFrame(hands, timestamp, "visionpro", {"side": self.side},
+            arm = latest.get(side + "_arm")
+            if arm is not None:
+                arm = np.asarray(arm)
+                if arm.shape == (27, 4, 4):
+                    metadata[side + "_forearm_transforms"] = arm[25:27].copy()
+            metadata[side + "_pinch_distance"] = latest.get(side + "_pinch_distance")
+        metadata["tracked"] = tracked_sides
+        return RawHandFrame(hands, timestamp, "visionpro",
+                            metadata,
                             {side: "transforms25" for side in sides}, wrists=wrists)
 
     def close(self):
@@ -103,8 +131,19 @@ class VisionProReplayInput:
             wrist_valid = self._file.get(side + "_wrist_valid", valid)
             wrists[side] = vr_wrist(None if wrist is None else wrist[index], timestamp,
                                     tracked=True if wrist_valid is None else bool(wrist_valid[index]))
+        metadata = {"side": self.side, "frame_id": index}
+        head = self._file.get("head_transform")
+        if head is not None:
+            metadata["head_transform"] = np.asarray(head[index])
+        for side in self.sides:
+            forearm = self._file.get(side + "_forearm_transforms")
+            if forearm is not None:
+                metadata[side + "_forearm_transforms"] = np.asarray(forearm[index])
+            pinch = self._file.get(side + "_pinch_distance")
+            if pinch is not None:
+                metadata[side + "_pinch_distance"] = np.float32(pinch[index])
         return RawHandFrame(hands, timestamp, "visionpro",
-                            {"side": self.side, "frame_id": index},
+                            metadata,
                             {side: "transforms25" for side in self.sides}, wrists=wrists)
 
     def close(self):

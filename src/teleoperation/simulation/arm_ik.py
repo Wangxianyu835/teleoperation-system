@@ -515,6 +515,7 @@ class PyBulletArmIK:
         self.position_of = {index: position
                             for position, index in enumerate(self.indices)}
         self.last_target_world = {}
+        self.last_solve = {}
         self.last_orientation = {}
         self.last_hand_frame_base = {}
         self.last_posture = {}
@@ -1539,7 +1540,7 @@ class PyBulletArmIK:
         return cost
 
     def _ik_sequence(self, side, world, elbow_world, orientation, arguments,
-                     elbow_pass, warm_start):
+                     elbow_pass, warm_start, allow_position_fallback=None):
         """The historical pass sequence of ``solve``: ``(solution, target_orientation)``.
 
         Split out so the branch recovery can run the *same* sequence from the load
@@ -1548,7 +1549,24 @@ class PyBulletArmIK:
         solution = (self._ik_call(side, world, None, arguments) if elbow_world is None
                     else self._ik_call2(side, world, elbow_world, arguments))
         target_orientation = None
-        if self.ik_mode == "pose":
+        if allow_position_fallback is not None and orientation is not None:
+            target_orientation = tuple(float(value) for value in orientation)
+            self._teleport(side, solution)
+            position_error = self.residual_mm(side, world)
+            oriented = self._ik_call(side, world, target_orientation, arguments)
+            self._teleport(side, oriented)
+            pose_error = self.residual_mm(side, world)
+            fallback = (allow_position_fallback
+                        and pose_error > self.profile.max_residual_mm
+                        and pose_error > position_error)
+            self.last_solve[side] = {
+                "position_error_mm": position_error,
+                "pose_error_mm": pose_error,
+                "position_fallback": bool(fallback),
+            }
+            if not fallback:
+                solution = oriented
+        elif self.ik_mode == "pose":
             if warm_start:
                 self._teleport(side, solution)
                 target_orientation = (self._orientation(side) if orientation is None
@@ -1630,7 +1648,8 @@ class PyBulletArmIK:
 
     def solve(self, side: str, position, orientation=None, source: str = "base",
               warm_start: bool = True, orientation_frame: str = "absolute",
-              posture=None, elbow=None, elbow_pass: str = "first") -> dict:
+              posture=None, elbow=None, elbow_pass: str = "first",
+              *, allow_position_fallback=None) -> dict:
         """IK for one side -> ``{joint name: target angle}`` for that arm only.
 
         Two passes, because one cold pass from a drooped arm stalls in a local
@@ -1718,7 +1737,8 @@ class PyBulletArmIK:
             self.last_solution_cost.pop(side, None)
             return values
         solution, target_orientation = self._ik_sequence(
-            side, world, elbow_world, orientation, arguments, elbow_pass, warm_start)
+            side, world, elbow_world, orientation, arguments, elbow_pass, warm_start,
+            allow_position_fallback)
         if elbow_world is not None:
             # 反向支路恢复：见 _recover_elbow_branch（0 = 关，行为与历史一致）。
             solution = self._recover_elbow_branch(

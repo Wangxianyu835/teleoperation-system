@@ -8,9 +8,41 @@ from teleoperation.contracts.wrist import WristObservation
 from teleoperation.inputs.wrist import vr_wrist, VR_REFERENCE
 from teleoperation.inputs.visionpro import VisionProInput
 from teleoperation.retargeting.arm.wrist_orientation import WristTracker
+from teleoperation.simulation.wrist_control import horizontal_calibration_target
 
 
 class WristObservationTests(unittest.TestCase):
+    def test_horizontal_calibration_target_preserves_reach_and_levels_wrist(self):
+        upper = np.array([0.0, 0.1, 1.1])
+        wrist = np.array([0.15, 0.12, 0.80])
+        target = horizontal_calibration_target(upper, wrist, "left")
+        self.assertAlmostEqual(float(target[2]), float(upper[2]), places=8)
+        self.assertGreater(float(target[0]), float(upper[0]))
+        self.assertAlmostEqual(
+            float(np.linalg.norm(target - upper)),
+            0.85 * float(np.linalg.norm(wrist - upper)),
+            places=8,
+        )
+
+    def test_wrist_displacement_can_be_scaled_and_bounded(self):
+        tracker = WristTracker(
+            np.eye(3),
+            calibration_frames=1,
+            max_displacement_m=0.3,
+            displacement_gain=1.5,
+        )
+        first = np.eye(4)
+        first[:3, 3] = [0.1, 0.2, 0.3]
+        tracker.update(vr_wrist(first, 1.0), 0.1)
+        self.assertEqual(tracker.status, "aligned")
+        for index in range(1, 20):
+            moved = np.eye(4)
+            moved[:3, 3] = [0.7, 0.2, 0.3]
+            tracker.update(vr_wrist(moved, 1.0 + index / 30.0), 0.1)
+        norm = float(np.linalg.norm(tracker.displacement))
+        self.assertGreater(norm, 0.2)
+        self.assertLessEqual(norm, 0.3 + 1e-8)
+
     def test_cached_packets_preserve_calibration_until_distinct_samples_align(self):
         tracker = WristTracker(np.eye(3), calibration_frames=10)
         matrix = np.eye(4)
