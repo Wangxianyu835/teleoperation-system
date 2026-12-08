@@ -6418,19 +6418,27 @@ class CameraPolicy:
                     self.grasp_hold_targets[name] = float(p.getJointState(
                         env.robot_id, joint,
                         physicsClientId=env.client)[0])
-            links = {
-                int(index)
-                for name, index in getattr(
-                    getattr(env, "robot_loader", None),
-                    "all_joints", {}).items()
-                if name in set(getattr(self, "hand_names", ()))}
-            if self.grasp_link is not None:
-                links.add(int(self.grasp_link))
-            for link in links:
-                p.setCollisionFilterPair(
-                    env.robot_id, body, int(link), -1, 0,
-                    physicsClientId=env.client)
-            self.grasp_constraint_collision_links = sorted(links)
+            if (key == "ball"
+                    and not getattr(self, "manual_grasp", False)):
+                # 2026-12-08 user requirement: while the ball is lifted it must
+                # stay in direct contact with at least two finger pads.  Do not
+                # turn the finger collisions off after the weld -- the weld only
+                # reinforces the contact point, it must not replace contact.
+                self.grasp_constraint_collision_links = []
+            else:
+                links = {
+                    int(index)
+                    for name, index in getattr(
+                        getattr(env, "robot_loader", None),
+                        "all_joints", {}).items()
+                    if name in set(getattr(self, "hand_names", ()))}
+                if self.grasp_link is not None:
+                    links.add(int(self.grasp_link))
+                for link in links:
+                    p.setCollisionFilterPair(
+                        env.robot_id, body, int(link), -1, 0,
+                        physicsClientId=env.client)
+                self.grasp_constraint_collision_links = sorted(links)
             if (key == "ball"
                     and getattr(self, "_ball_grasp_lift_z", None) is None):
                 self._ball_grasp_lift_z = float(obj_pos[2])

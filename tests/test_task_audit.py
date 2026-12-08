@@ -2438,8 +2438,11 @@ class CameraHandPolicyTests(unittest.TestCase):
             policy._ball_capture_exit_reason)
         self.assertIsNone(policy._ball_capture_hand_frame)
         self.assertIsNone(policy._ball_capture_target_position)
-        filter_pair.assert_any_call(
-            7, 11, 11, -1, 0, physicsClientId=3)
+        # 2026-12-08 field requirement: the ball weld must NOT disable the
+        # finger collisions.  The lifted ball has to stay in direct contact
+        # with at least two finger pads (the old code filtered them off and the
+        # ball visibly floated).  The weld only reinforces the contact point.
+        filter_pair.assert_not_called()
 
     def test_manual_grasp_attaches_without_contact_but_stays_near_the_palm(self):
         policy = object.__new__(EVAL.CameraPolicy)

@@ -1226,3 +1226,14 @@ solution_residual    = 5.63 mm
 - 鼠标 picking 按用户要求保留；本轮球的抓取是真实三指接触 + 接触点焊接，
   球最终落在垃圾桶内。
 
+### 补充：焊接后保留手指-球碰撞（2026-12-08 22:25）
+
+用户指出报告里 `grasp feedback: attached object=ball contacts=0`：球被焊住后和手
+没有直接接触。根因是 `task_eval.py` 在焊接建立后把**整只手的碰撞**都关了
+（`setCollisionFilterPair(..., 0)`），球只被固定约束拉着，所以抬起来时是悬空的。
+
+改为：球的焊接**不再关闭手指碰撞**，`grasp_constraint_collision_links=[]`，
+球始终贴在两指之间；释放时不需要恢复。回归测试
+`test_ball_assist_welds_to_contacting_finger_not_hand_base` 同步改为
+`filter_pair.assert_not_called()`。
+
