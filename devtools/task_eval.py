@@ -527,13 +527,16 @@ def ball_grasp_assist_contact_ready(link_names, two_finger_ok=True) -> bool:
     groups = {
         finger for finger in ("thumb", "index", "middle")
         if any(finger in name for name in lowered)}
-    if two_finger_ok and {"thumb", "index"} <= groups:
-        # 两根手指也得是「指腹」级别的接触：近端（proximal）搭一下不算捏住。
-        pads = [name for name in lowered
-                if hand_link_segment(name) in ("distal", "intermediate")]
-        if (any("thumb" in name for name in pads)
-                and any("index" in name for name in pads)):
-            return True
+    # Any two finger pads form a valid pinch (2026-12-08 user requirement):
+    # thumb + index, thumb + middle or index + middle.  Proximal-only contacts
+    # are not a pinch; require distal/intermediate pads.
+    pads = [name for name in lowered
+            if hand_link_segment(name) in ("distal", "intermediate")]
+    pad_groups = {
+        finger for finger in ("thumb", "index", "middle")
+        if any(finger in name for name in pads)}
+    if two_finger_ok and len(pad_groups) >= 2:
+        return True
     return groups == {"thumb", "index", "middle"}
 
 
@@ -6207,15 +6210,7 @@ class CameraPolicy:
                     if key == "cube"
                     else cup_grasp_contact_ready(ready_names)
                     if key == "cup"
-                    else ball_grasp_assist_contact_ready(
-                        ready_names,
-                        # VR: wait for all three fingers (thumb/index/middle)
-                        # to be on the ball before welding, so the weld is at a
-                        # stable pinch instead of one index pad.  The camera
-                        # column keeps its documented two-finger allowance.
-                        two_finger_ok=not bool(getattr(
-                            getattr(self, "source", None),
-                            "is_visionpro", False))))
+                    else ball_grasp_assist_contact_ready(ready_names))
                     if key in CONTACT_WELD_OBJECTS
                     else len(contact_links) >= self.grasp_min_contacts)
                 if not contacts_ready:

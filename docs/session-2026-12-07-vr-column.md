@@ -1196,9 +1196,8 @@ py_compile / git diff --check -> 0
 - `devtools/task_eval.py`：
   - 焊接增加真实法向力门 `GRASP_WELD_MIN_FORCE_N = 0.5`：0 N 的贴边/ speculative
     接触不再触发焊接；报告新增 `grasp_rejected_force`（本轮拒绝了 309 次 0 N 接触）。
-  - VR 球类任务要求 **thumb + index + middle 三组指腹都真实接触**
-    （`ball_grasp_assist_contact_ready(..., two_finger_ok=False)`）；稳定 6 帧后
-    才焊，锚点仍取接触点。相机列保留原来的两指兼容。
+  - VR 球类任务允许**任意两个指腹组**（拇指+食指、拇指+中指、食指+中指）
+    稳定接触后焊；0 N 的贴边接触不焊。相机列保留原来的两指兼容。
 - `devtools/run_camera_task.py`：球类 VR 恢复 grasp assist，由力门负责防隔空。
 
 ### 任务 05 成功证据
@@ -1222,8 +1221,8 @@ solution_residual    = 5.63 mm
 
 ### 边界
 
-- 三指稳定焊接只在 **VR 球类任务**生效；相机列仍保留两指兼容（`pinch_contact.py`
-  的历史原因写在函数 docstring 里）。
+- 任意两指腹稳定焊接只在 **VR 球类任务**生效；相机列仍保留原来的兼容口径
+  （`pinch_contact.py` 的历史原因写在函数 docstring 里）。
 - 鼠标 picking 按用户要求保留；本轮球的抓取是真实三指接触 + 接触点焊接，
   球最终落在垃圾桶内。
 
