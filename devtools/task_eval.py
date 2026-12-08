@@ -3897,6 +3897,12 @@ class CameraPolicy:
                     env.robot_type, self.side, ranges, limit_mode=self.hand_limit_mode)
         proxy_key = ("ball" if task_name.startswith("ball")
                      else "cube" if task_name in CUBE_GRASP_TASKS else None)
+        # pushcube is a push, not a pinch.  The old cube filter kept only the
+        # thumb/index/middle pads physical, so the palm and proximal finger
+        # segments visibly passed through the cube.  Keep the whole hand
+        # physical for pushcube; pickcube / pickplacecube keep the pad-only
+        # filter that the 4 cm pinch needs.
+        whole_hand_push = (proxy_key == "cube" and task_name == "pushcube")
         if (proxy_key is not None and self.grasp_assist_enabled
                 and not self.manual_grasp):
             proxy_object = env.task.objects.get(proxy_key)
@@ -3905,6 +3911,9 @@ class CameraPolicy:
                 for name in self.hand_names:
                     index = env.robot_loader.all_joints.get(name)
                     if index is None:
+                        continue
+                    if whole_hand_push:
+                        self.ball_tip_collision_indices.add(int(index))
                         continue
                     enabled = (cube_two_finger_tip_link(name, env.robot_type)
                                if proxy_key == "cube"
@@ -3918,7 +3927,10 @@ class CameraPolicy:
                             physicsClientId=env.client)
                         disabled += 1
                 if self.grasp_link is not None:
-                    if proxy_key == "ball" and env.robot_type == "gr1_t2":
+                    if whole_hand_push:
+                        self.ball_tip_collision_indices.add(
+                            int(self.grasp_link))
+                    elif proxy_key == "ball" and env.robot_type == "gr1_t2":
                         self.ball_tip_collision_indices.add(
                             int(self.grasp_link))
                     else:
@@ -3926,13 +3938,21 @@ class CameraPolicy:
                             env.robot_id, proxy_object, int(self.grasp_link),
                             -1, 0, physicsClientId=env.client)
                         disabled += 1
-                print(
-                    "[contact] %s %s collisions: %d hand links kept, "
-                    "%d palm/proximal/side-finger links disabled"
-                    % (proxy_key,
-                       "two-finger" if proxy_key == "cube" else "three-finger",
-                       len(self.ball_tip_collision_indices), disabled),
-                    flush=True)
+                if whole_hand_push:
+                    print(
+                        "[contact] pushcube: whole-hand collision kept "
+                        "(%d hand links, no pad-only filter)"
+                        % len(self.ball_tip_collision_indices),
+                        flush=True)
+                else:
+                    print(
+                        "[contact] %s %s collisions: %d hand links kept, "
+                        "%d palm/proximal/side-finger links disabled"
+                        % (proxy_key,
+                           "two-finger" if proxy_key == "cube"
+                           else "three-finger",
+                           len(self.ball_tip_collision_indices), disabled),
+                        flush=True)
         self.steps = 0
         self.frames = 0
         self.hand_frames = {"left": 0, "right": 0}
@@ -7701,6 +7721,42 @@ def disable_robot_object_collision_except_hand(env, key: str,
     return disabled
 
 
+def disable_goal_marker_collision(env, key: str = "target") -> int:
+    """Make a goal marker a position reference instead of a physical obstacle.
+
+    ``pushcube``'s ``target`` is a 5 mm static plate.  With collision on, the
+    hand hits it with hundreds of newtons and the cube is blocked before it can
+    reach the 5 cm success radius.  Keep the visual and the pose (the task
+    criterion reads the target pose), but remove it from physics contacts.
+    """
+    target = env.task.objects.get(key)
+    if target is None:
+        return 0
+    disabled = 0
+    for link in range(-1, p.getNumJoints(
+            env.robot_id, physicsClientId=env.client)):
+        try:
+            p.setCollisionFilterPair(
+                env.robot_id, target, int(link), -1, 0,
+                physicsClientId=env.client)
+            disabled += 1
+        except p.error:
+            continue
+    for body in set(env.task.objects.values()):
+        if body == target:
+            continue
+        try:
+            p.setCollisionFilterPair(
+                body, target, -1, -1, 0, physicsClientId=env.client)
+            disabled += 1
+        except p.error:
+            continue
+    print("[scene] %s goal marker excluded from collisions (%d pairs); "
+          "visual and task criterion still use its pose"
+          % (key, disabled), flush=True)
+    return disabled
+
+
 def reinforce_hand_object_contacts(
         env, side: str = "right",
         friction: float = TASK05_OBJECT_LATERAL_FRICTION) -> dict:
@@ -8077,6 +8133,9 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                             env, side=options.get("side", "right")))
                     scene_report["unused_arm_park"] = park_unused_camera_arm(
                         env, options.get("side", "right"))
+                    if task_name == "pushcube":
+                        scene_report["pushcube_goal_marker_collision_pairs"] = (
+                            disable_goal_marker_collision(env, "target"))
 
             camera_view = (
                 apply_camera_view(env, robot, camera_path) if render else {})

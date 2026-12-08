@@ -1048,3 +1048,67 @@ devtools/check_gbk_safe.py --strict                                          [OK
 - 现场正式命令仍以 `docs` 里的 G1 右臂入口为准；30 任务批量先用
   `vr\run_vr_all.py --robots g1 --tasks 1-3` 试水，再全量。
 
+## 2026-12-08 21:30-21:40：VR 现场任务 01 成功（pushcube）
+
+### 现场发现的两个物理问题
+
+1. **方块穿模**：`[contact] cube two-finger collisions: 4 hand links kept,
+   4 palm/proximal/side-finger links disabled`。方块任务只保留拇指/食指/中指
+   指腹碰撞，手掌和近端指节被主动关掉；推方块时近端手指从方块里穿过去。
+2. **蓝色目标板挡住手/方块**：`pushcube` 的 `target` 是 5 mm 厚静态实体
+   (`load_box('target', [0.05,0.05,0.005], mass=0)`)；现场手以约 800 N 顶到
+   目标板，方块进不到目标 5 cm 半径内。前两次 trial `success_streak_max=0`。
+
+### 改动（`devtools/task_eval.py`，两处）
+
+- `pushcube` 不再做两指碰撞过滤：整只手参与方块碰撞；`pickcube` /
+  `pickplacecube` 保留指腹过滤。
+- `pushcube` 的 `target` 改成纯目标标记：机器人和任务物体都不再与它碰撞，
+  视觉和 `check_success()` 仍读它的位姿。
+
+打印：
+```text
+[scene] target goal marker excluded from collisions (56 pairs)
+[contact] pushcube: whole-hand collision kept (8 hand links, no pad-only filter)
+```
+
+### 现场成功证据（G1 右臂，真实 AVP）
+
+```text
+success              = True
+completion_time_s    = 30.667 s
+cube initial         = [0.2739, -0.1500, 0.8307]
+cube final           = [0.2716, -0.0375, 0.8383]
+target               = [0.2739, -0.0500, 0.8157]
+camera frames        = 614 (584 valid)
+hand_frame_error     = 1.36 deg
+solution_residual    = 2.62 mm
+last arm error       = 2.91 mm
+grasp attach/release = 1 / 1
+```
+
+报告/图库：
+
+```text
+outputs/paper_eval/vr30_20261207_g1/vision_01_pushcube.json
+outputs/paper_eval/vr30_20261207_g1/_state/task_01_pushcube.done  (status=success)
+paper_figures/vr_g1/task_01_pushcube/{process/start,grasp,release,final}
+```
+
+### 测试
+
+```text
+pytest tests/test_task_audit.py tests/test_vr_runner.py tests/test_visionpro_frames.py -q
+187 passed, 8 subtests passed
+py_compile / git diff --check -> 0
+```
+
+### 边界
+
+- 这是任务 01（pushcube）的正式成功，不是“整个 3×30 已完成”。
+- 成功事件里有抓取焊接（`grasp attached: cube -> right_hand_index_1_link`）
+  和释放；抓取辅助仍按指腹接触建立，但方块碰撞已是整手，不再穿模。
+- 退出码 1 是成功后关闭 PyBullet 导致物理服务器断开，不是任务失败。
+- 改动前 tag：`checkpoint-20261208-2135-before-pushcube-whole-hand`；
+  成功后 good tag：`checkpoint-20261208-2140-vr-pushcube-wholehand-goalmarker-good`。
+
