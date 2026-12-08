@@ -9,13 +9,14 @@ from ffg_capture.device import FFGConnectionError, FFGSource
 
 
 class LiveFFG:
-    def __init__(self, ports, logger, *, record=False):
+    def __init__(self, ports, logger, *, record=False, baudrate=None):
         if (not set(ports) <= {"left", "right"} or any(not port or port.lower() == "auto" for port in ports.values())
                 or len({port.casefold() for port in ports.values()}) != len(ports)):
             raise ValueError("Each FFG side requires an explicit, distinct serial port")
         self.ports = dict(ports)
         self.logger = logger
-        self.sources = {side: FFGSource(DeviceConfig(side=side, port=port), logger)
+        serial_options = {} if baudrate is None else {"baudrates": (baudrate,)}
+        self.sources = {side: FFGSource(DeviceConfig(side=side, port=port, **serial_options), logger)
                         for side, port in ports.items()}
         self._stop = Event()
         self._lock = Lock()

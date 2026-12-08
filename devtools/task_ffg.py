@@ -19,16 +19,22 @@ def add_ffg_arguments(parser):
         group.add_argument(flag)
     group.add_argument("--ta-can", nargs=2, metavar=("INTERFACE", "CHANNEL"))
     group.add_argument("--ta-map", metavar="PATH", help="LTA mapping for the selected robot")
+    group.add_argument("--ffg-baudrate", type=int, help="Serial baud rate for both FFG ports")
 
 
 def ffg_arguments(args):
-    return {flag: getattr(args, flag[2:].replace("-", "_")) for flag in FFG_ARGUMENTS}
+    values = {flag: getattr(args, flag[2:].replace("-", "_")) for flag in FFG_ARGUMENTS}
+    if args.ffg_baudrate is not None:
+        values["--ffg-baudrate"] = args.ffg_baudrate
+    return values
 
 
 def validate_ffg_arguments(values):
-    missing = [flag for flag, value in values.items() if not value]
+    missing = [flag for flag in FFG_ARGUMENTS if not values.get(flag)]
     if missing:
         raise ValueError("FFG + LTA requires " + ", ".join(missing))
+    if values.get("--ffg-baudrate", 1) <= 0:
+        raise ValueError("--ffg-baudrate must be positive")
     for flag in ("--left-calibration", "--right-calibration", "--ta-map"):
         if not Path(values[flag]).is_file():
             raise ValueError(f"{flag}: file not found: {values[flag]}")
@@ -138,7 +144,8 @@ class FFGTaskPolicy:
                 path = Path(telemetry_path)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 self.telemetry = resources.enter_context(path.open("a", encoding="utf-8"))
-            self.ffg = LiveFFG(ports, logging.getLogger(__name__))
+            self.ffg_baudrate = config.get("--ffg-baudrate")
+            self.ffg = LiveFFG(ports, logging.getLogger(__name__), baudrate=self.ffg_baudrate)
             resources.callback(self.ffg.close)
             self.ta = LinkerTACANSource.from_adapter(*config["--ta-can"], rate_hz=60, timeout_ms=15)
             resources.callback(self.ta.close)
@@ -179,6 +186,7 @@ class FFGTaskPolicy:
 
     def report(self):
         return {"control_frames": self.steps, "side": "both", "grasp_assist": False,
+                "ffg_baudrate": self.ffg_baudrate,
                 "ffg": self.session.ffg_hand.summary(), "ta": self.ta.summary(),
                 "arms": self.session.ta_arms.summary(), "telemetry_path": self.telemetry_path}
 

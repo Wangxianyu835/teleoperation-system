@@ -200,7 +200,7 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
     ]
     if source == "ffg":
         for flag, value in ffg.items():
-            command.extend([flag, *value] if flag == "--ta-can" else [flag, value])
+            command.extend([flag, *value] if flag == "--ta-can" else [flag, str(value)])
     else:
         command.append("--allow-gui-mouse-picking")
     if render:
@@ -344,7 +344,7 @@ def main(argv=None) -> int:
     add_ffg_arguments(parser)
     args = parser.parse_args(argv)
     ffg = ffg_arguments(args)
-    if args.source != "ffg" and any(ffg.values()):
+    if args.source != "ffg" and any(value is not None for value in ffg.values()):
         parser.error("FFG + LTA options require --source ffg")
     if args.source == "ffg" and (args.vr_ip or args.vr_h5):
         parser.error("--source ffg cannot be combined with VR options")

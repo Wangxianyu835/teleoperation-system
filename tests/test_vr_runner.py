@@ -85,6 +85,10 @@ class TaskCommandTests(unittest.TestCase):
         self.assertIn("--vr-h5", command)
         self.assertNotIn("--camera-backend", command)
 
+    def test_ffg_baudrate_reaches_the_worker_as_a_cli_value(self):
+        command = self._command("ffg", ffg={"--ffg-baudrate": 10000})
+        self.assertEqual(command[command.index("--ffg-baudrate") + 1], "10000")
+
     def test_headless_drops_both_windows(self):
         camera = self._command("camera", render=False)
         self.assertNotIn("--render", camera)

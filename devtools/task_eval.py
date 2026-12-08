@@ -8392,7 +8392,7 @@ def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     ffg = ffg_arguments(args)
-    if any(ffg.values()):
+    if any(value is not None for value in ffg.values()):
         if args.policy != "camera" or args.vr_ip or args.vr_h5 or args.camera_input_npz:
             parser.error("FFG + LTA requires the camera task layout and no other input source")
         if args.allow_gui_mouse_picking or args.setup_gui_mouse_picking:
