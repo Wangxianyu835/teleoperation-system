@@ -14,7 +14,7 @@ from teleoperation.simulation.robot_output import RobotOutput
 
 class RobotControlSession:
     def __init__(self,backends,*,backend='dex',checkpoints=None,device='cpu',
-                 arm_calibrate_frames=15,source_kind='camera',command_options=None,hand_selection=None,
+                 source_kind='camera',command_options=None,hand_selection=None,
                  grasp_intent='off',camera_arms=None,ffg_hand=None,ta_mappers=None,ta_age_ms=100.,
                  initial_positions=None):
         if grasp_intent not in ('off', 'pinch-fist'):
@@ -23,7 +23,6 @@ class RobotControlSession:
                 backend.spec.hand_specs for backend in backends.values())):
             raise ValueError('grasp-intent requires camera control with hands enabled')
         self._grasp_mode = grasp_intent
-        self._grasp_intents = MappingProxyType({})
         self._grasp_source_time = None
         self._grasp_counts = ({side: Counter() for side in ('left', 'right')}
                               if grasp_intent != 'off' else None)
@@ -70,11 +69,6 @@ class RobotControlSession:
                 for adapter in b.driver.ik.values():adapter.ik_lock_others=True
                 self.wrists[name]=WristSceneController(b.driver)
 
-    @property
-    def grasp_intents(self):
-        """Latest immutable intents keyed by actual camera side."""
-        return self._grasp_intents
-
     def grasp_intent_summary(self):
         report = {'mode': self._grasp_mode}
         if self._grasp_counts is not None:
@@ -95,10 +89,9 @@ class RobotControlSession:
                    for side in self._grasp_counts}
         for side, intent in intents.items():
             self._grasp_counts[side][intent.kind if intent.valid else 'invalid'] += 1
-        self._grasp_intents = MappingProxyType(intents)
         self._grasp_source_time = stamp
 
-    def next_batch(self,raw,frame_id,control_seconds,*,new_observation=True,source_now_s=None,
+    def next_batch(self,raw,frame_id,control_seconds,*,new_observation=True,
                    integration_dt=None, motion_allowed=True, ta_samples=None, ta_now_ns=None,
                    ta_origin_ns=None):
         if not motion_allowed:
@@ -154,21 +147,18 @@ class RobotControlSession:
             produced=self.wrists[name].solve_vr(hands,dt)
             for side,reports in produced.items():
                 report=reports.get(name)
-                if self.source_kind=='visionpro':
-                    wrist=None if hands.wrists is None else hands.wrists.get(side)
-                    source_time=None if wrist is None else wrist.timestamp
-                    timebase='visionpro_wrist_s'
-                if report is None or source_time is None:continue
+                wrist = None if hands.wrists is None else hands.wrists.get(side)
+                if report is None or wrist is None or wrist.timestamp is None:
+                    continue
                 # Omit rejected updates so the assembler retains its last legal command.
                 if not report.get('accepted',True):continue
-                if self.source_kind=='camera' and not raw.upper_body.valid.get(side,False):continue
-                if self.source_kind=='visionpro':
-                    tracker=self.wrists[name].trackers[side]
-                    if (hands.wrists is None or hands.wrists.get(side) is None
-                            or not hands.wrists[side].orientation_valid
-                            or tracker.status not in ('tracking','reacquiring')):continue
+                tracker = self.wrists[name].trackers[side]
+                if not wrist.orientation_valid or tracker.status not in ('tracking', 'reacquiring'):
+                    continue
                 names=spec.parts[side+'_arm'].joint_names
-                updates[name][side+'_arm']=RobotPartCommand(names,[report['joints'][n] for n in names],source_time,timebase,True,'tracking')
+                updates[name][side+'_arm'] = RobotPartCommand(
+                    names, [report['joints'][n] for n in names], wrist.timestamp,
+                    'visionpro_wrist_s', True, 'tracking')
         if self.camera_arms is not None and motion_allowed:
             for name, parts in self.camera_arms.solve(raw, dt, control_seconds=control_seconds,
                                                       new_observation=new_observation).items():

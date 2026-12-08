@@ -193,7 +193,7 @@ def run(args):
             from .mediapipe_robot_arms import CameraArmControllers
             camera_arms = CameraArmControllers(backends, args, tron_controller)
         session=RobotControlSession(backends,camera_arms=camera_arms,backend=args.backend,checkpoints=checkpoints,device=args.device,
-                    arm_calibrate_frames=args.arm_calibrate_frames,source_kind=args.source,hand_selection=hand_selection,
+                    source_kind=args.source,hand_selection=hand_selection,
                     ffg_hand=ffg_hand, ta_mappers=ta_mappers, ta_age_ms=args.ta_age_ms,
                     grasp_intent=getattr(args,'grasp_intent','off'),
                     command_options={'filter_mode':args.joint_filter,'alpha':args.filter_alpha,

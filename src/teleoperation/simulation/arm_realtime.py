@@ -965,11 +965,6 @@ class AxisMap:
             values = [values[0][index] for index in range(3)]
         return cls(tuple(letters), tuple(float(value) for value in values))
 
-    def with_defaults(self, order=None, signs=None) -> "AxisMap":
-        """用可选覆盖值得到一个新的映射（``None`` = 保持原值）。"""
-        return AxisMap(tuple(order) if order else self.order,
-                       tuple(signs) if signs else self.signs)
-
 
 @dataclass(frozen=True)
 class ArmTarget:
@@ -2738,20 +2733,6 @@ class RealtimeArmBridge:
         return {side: (None if self._current_hand_frames.get(side) is None
                        else self._current_hand_frames[side].copy())
                 for side in self.sides}
-
-    def hand_frame_neutral(self) -> dict:
-        """Calibrated neutral palm frame in the same convention as hand targets."""
-        frames = {}
-        for side in self.sides:
-            frame = (self.neutral.get(side) or {}).get("orientation_palm")
-            if frame is None:
-                frames[side] = None
-                continue
-            anatomical = np.asarray(frame, dtype=np.float64) @ np.diag(
-                HAND_SEMANTIC_SIGNS[side])
-            frames[side] = (self.axis_map.matrix() @ anatomical
-                            @ self._hand_roll_matrix)
-        return frames
 
     def hand_frame_world_target(self) -> dict:
         """Current operator palm frame before ``AxisMap`` and hand roll."""

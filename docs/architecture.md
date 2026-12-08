@@ -64,7 +64,7 @@ NPY 保留关闭跟踪、缩放和缺失清空行为；H5 Dataset 保留跟踪�
 UpperBodyObservation
     → Calibration + ArmRetargeter
     → ArmTargetPose[xyz + xyzw]
-    → ArmIK
+    → RoboticsToolboxArmIK
     → ArmIKResult[q7, success, errors]
     → ArmSafetyController
 ```

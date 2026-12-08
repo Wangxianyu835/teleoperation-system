@@ -7,39 +7,6 @@ import numpy as np
 
 from teleoperation.contracts.native_coordinates import *
 
-# For row-vector points, p_aligned = p_source @ MATRIX.T.
-# This encodes x'=-y, y'=z, z'=-x.
-SOURCE_TO_L21_MATRIX = np.asarray(
-    (
-        (0.0, -1.0, 0.0),
-        (0.0, 0.0, 1.0),
-        (-1.0, 0.0, 0.0),
-    ),
-    dtype=np.float32,
-)
-
-
-def align_source_hand_coordinates(points: np.ndarray) -> np.ndarray:
-    """Map source-hand coordinates into the fixed L21 frame.
-
-    Supports individual hands, temporal windows, and batches. The input is
-    never modified in place.
-    """
-    values = np.asarray(points, dtype=np.float32)
-    if values.ndim < 2 or values.shape[-1] != 3:
-        raise ValueError(
-            "Hand coordinates must have at least two dimensions and shape "
-            f"(..., 3), got {values.shape}"
-        )
-    if not np.isfinite(values).all():
-        raise ValueError("Hand coordinates must be finite")
-    aligned = np.matmul(values, SOURCE_TO_L21_MATRIX.T)
-    if not np.isfinite(aligned).all():
-        raise ValueError("Aligned hand coordinates contain NaN or Inf")
-    return aligned.astype(np.float32, copy=False)
-
-
-# Legacy constants/functions above retain their historical contract.
 PALM_BASIS_EPS = 1e-8
 PALM_COLLINEAR_RATIO = 1e-3
 SOURCE_PALM_INDICES = (0, 6, 11)  # wrist, index MCP, middle MCP in hand25
