@@ -1112,3 +1112,63 @@ py_compile / git diff --check -> 0
 - 改动前 tag：`checkpoint-20261208-2135-before-pushcube-whole-hand`；
   成功后 good tag：`checkpoint-20261208-2140-vr-pushcube-wholehand-goalmarker-good`。
 
+## 2026-12-08 21:47-21:50：VR 捏取仲裁补掌面 2D 手；任务 02 鼠标 trial 无效
+
+### 现场现象
+
+- 机器人手只能张/握，不能跟随手指连续收缩；方块焊不上、拿不起来。
+- 遥测里 G1 的 7 个手关节其实是**连续**的（index 0-1.0、middle 0-1.57、
+  thumb -1.0..0.06），不是 Dex 没跟随。
+- 最后一帧 `pinch_correction_alpha=0.67`、`pinch_correction_gesture=index`：
+  手被混合到缓存的固定“食指捏”姿势，所以看起来是离散张/握。
+- `last_raw_pinch`：`image` index strength **0.67** / ratio 0.392，
+  `world` 只有 **0.304** / 0.495，`source="image"`。
+
+### 根因（VR 与 MediaPipe 的数据契约差异）
+
+MediaPipe 一帧给两套手：`raw_frame[side]` = 2D 归一化图像点，
+`raw_frame[world_<side>]` = 3D 米制世界点；`pinch_signal_details()` 用 image
+那一套仲裁捏取（图像下指腹遮挡更可靠）。VR 源把同一份 3D 世界点同时塞进两个
+槽，于是 image 的 x/y 其实是世界点投影，手一转就失真，误判成捏取，触发固定
+捏取姿势；固定姿势下又只有一组指腹真正碰到方块。
+
+### 改动（`src/teleoperation/inputs/visionpro_frames.py`）
+
+新增 `_palm_local_image_hand()`：把 21 点投影到掌面平面（z=0），填
+`raw_frame[side]` 供捏取仲裁；`world_<side>` 仍是 3D 米制给 Dex。这样 VR 的
+捏取口径与 MediaPipe 的 image 槽一致。
+
+### 任务 02 结果：无效（鼠标拖动，不是遥操作）
+
+21:48 的 trial 报告确实 `success=True`，但操作者确认是**用鼠标把方块拖起来**的。
+证据也吻合：
+
+- `grasp_attach_count=0`；
+- 接触链只有 `right_hand_middle_1_link`（32 帧，578 N）和
+  `right_hand_index_1_link`（6 帧，477 N），**拇指 0 次**；
+- cube final `[1.1684, -0.2119, 1.5011]` 是被鼠标抬到空中。
+
+该 trial **不计入 VR 成功率**；`.done` 已删除，`paper_figures/vr_g1/task_02_pickcube`
+的鼠标证据已移除。`pickcube` 正式判据只查高度，所以报告 `success=True` 不能当作
+“捏住拿起”的证据。
+
+### 防再犯：VR 关闭鼠标 picking
+
+`devtools/run_camera_task.py::task_command` 原来对相机和 VR 都传
+`--allow-gui-mouse-picking`；现在只对 `source="camera"` 传。VR 30 任务入口不再
+允许鼠标拖动方块。相机列参数不变。
+
+### 下一步
+
+G1 拇指没有贴到方块。需要查 `pinch_contact.py` 的 `independent_pinch_pose`
+在 G1 上的拇指落点，或操作者的接近角度（让拇指先贴到方块侧面），再决定是否
+调整捏取姿势/方块预抓取位置。未解决前不能声称“捏取稳定”。
+
+测试：
+
+```text
+pytest tests/test_visionpro_frames.py tests/test_vr_runner.py -q
+36 passed
+py_compile / git diff --check -> 0
+```
+

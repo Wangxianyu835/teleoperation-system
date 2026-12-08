@@ -176,7 +176,8 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
         "--trials", "1",
     ]
     if source == "camera":
-        command += ["--camera-backend", "dshow"]
+        command += ["--camera-backend", "dshow",
+                    "--allow-gui-mouse-picking"]
     command += [
         "--camera-hand-force", "600",
         "--hand-smoothing", "0.50",
@@ -185,7 +186,6 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
         "--camera-grasp-assist", "on",
         "--max-sim-s", "120",
         "--max-wall-s", "300",
-        "--allow-gui-mouse-picking",
     ]
     if render:
         command.append("--render")

@@ -304,7 +304,14 @@ class VisionProFrameSource:
                             "avp_wrist_roll")
             if points is None:
                 arms[side] = None
-            raw_frame[side] = points
+            # MediaPipe puts the 2D image landmarks in ``raw_frame[side]`` and the
+            # 3D metres in ``raw_frame[world_<side>]``.  The shared pinch
+            # arbitration reads x/y from the image slot; a world x/y projection
+            # rotates with the hand and produced a false 0.67 pinch vs 0.30 in
+            # world space.  Project onto the palm plane instead, so VR keeps the
+            # same contract as MediaPipe.
+            image_points = _palm_local_image_hand(points)
+            raw_frame[side] = points if image_points is None else image_points
             raw_frame[f"world_{side}"] = points
         missing = {side: "visionpro: hand not tracked in this frame"
                    for side in SIDES if raw_frame[side] is None}
@@ -637,6 +644,32 @@ def _hand_points_raw(observation, side):
     # hand geometry instead of manufacturing a degenerate palm frame.
     return (points if float(np.ptp(points, axis=0).max()) > 1e-4
             else None)
+
+
+def _palm_local_image_hand(points):
+    """21 world points -> palm-plane 2D hand for the shared pinch arbitration.
+
+    MediaPipe's ``raw_frame[side]`` is the image landmark set and the pinch
+    signal reads x/y from it.  VR has no camera image, so project the hand onto
+    its own palm plane.  Using the world x/y directly let the projection rotate
+    with the wrist and produced a false pinch (image 0.67 vs world 0.30 on the
+    live task 02 run, 2026-12-08).  Returns ``None`` when the palm basis is
+    degenerate; the caller then keeps the world points as the old fallback.
+    """
+    value = np.asarray(points, dtype=np.float64)
+    if value.shape != (21, 3) or not np.isfinite(value).all():
+        return None
+    try:
+        from teleoperation.retargeting.hand.native_coordinates import (
+            MEDIAPIPE_PALM_INDICES, build_palm_basis)
+
+        wrist_relative = value - value[0:1]
+        basis = build_palm_basis(wrist_relative, MEDIAPIPE_PALM_INDICES)
+        local = wrist_relative @ basis
+        local[:, 2] = 0.0
+        return local if np.isfinite(local).all() else None
+    except Exception:
+        return None
 
 
 def _wrist_roll_value(observation, streamer, side):
