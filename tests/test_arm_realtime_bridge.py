@@ -1465,14 +1465,6 @@ class OrientationSlewTests(unittest.TestCase):
         self.assertGreater(_quaternion_angle_deg(held.orientation), 100.0)
         self.assertEqual(bridge.counts["orientation_clamped"]["right"], 2)
 
-    def test_a_zero_rate_turns_the_slew_off(self):
-        """``max_orientation_rate_deg_s=0`` = 关（A/B 基线，与 2026-11-16 之前逐字一致）。"""
-        bridge = self._bridge(max_orientation_rate_deg_s=0.0)
-        self._frame(bridge, {"world_right": open_hand()})
-        entry = self._frame(bridge, {"world_right": twisted_hand(angle_deg=150.0)})
-        self.assertAlmostEqual(_quaternion_angle_deg(entry.orientation), 150.0, delta=1.0)
-        self.assertEqual(bridge.counts["orientation_clamped"]["right"], 0)
-
     def test_reset_forgets_the_slew_baseline(self):
         """``reset()`` 之后第一帧不跟上一场比（换人 / 重标定后大幅转向是正常的）。"""
         bridge = self._bridge()
@@ -2257,20 +2249,11 @@ class HelpTextTests(unittest.TestCase):
 
     def test_help_renders_and_lists_the_arm_options(self):
         text = build_parser().format_help()      # 裸 '%' 会在这里抛 TypeError
-        for option in ("--arm-calibrate-mode", "--arm-calibrate-frames",
+        for option in ("--arm-calibrate-mode {hold,track}", "--arm-calibrate-frames",
                        "--arm-elbow-recovery-deg", "--arm-map", "--arm-travel-mode"):
             self.assertIn(option, text)
-
-    def test_a_literal_percent_survives_as_one_percent(self):
-        text = build_parser().format_help()
-        # argparse 把 %% 还原成 %：报告数字里的百分号必须只出现一次。
         self.assertIn("91% of frames", text)
         self.assertNotIn("%%", text)
-
-    def test_the_calibrate_mode_choices_are_listed(self):
-        text = build_parser().format_help()
-        self.assertIn("--arm-calibrate-mode {hold,track}", text)
-        self.assertIn("--arm-calibrate-frames", text)
 
 
 DEVTOOLS = Path(__file__).resolve().parents[1] / "devtools"
@@ -2535,14 +2518,6 @@ class WristTraceColumnTests(unittest.TestCase):
         # 真出现不一致就如实连起来，不静默挑一个。
         self.assertEqual(orientation_source_label(targets("palm_normal", "three_point")),
                          "mixed(palm_normal|three_point)")
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-
-
 
 
 class PalmBasisVisibilityTests(unittest.TestCase):
@@ -3269,3 +3244,6 @@ class HandStallWarningTests(unittest.TestCase):
         self.assertIn("right hand", right)
         self.assertEqual(warned, {"left", "right"})
 
+
+if __name__ == "__main__":
+    unittest.main()

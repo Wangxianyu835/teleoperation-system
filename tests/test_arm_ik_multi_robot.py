@@ -1261,8 +1261,6 @@ class OrientationScopeTests(unittest.TestCase):
 
 @unittest.skipUnless(ASSETS_AVAILABLE, "assets/robot URDFs are missing")
 @unittest.skipUnless(PYBULLET_AVAILABLE, "pybullet is not installed")
-@unittest.skipUnless(ASSETS_AVAILABLE, "assets/robot URDFs are missing")
-@unittest.skipUnless(PYBULLET_AVAILABLE, "pybullet is not installed")
 class HandBaseOrientationTests(unittest.TestCase):
     """Target the visible native hand frame instead of the wrist-link frame.
 
