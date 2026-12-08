@@ -1141,8 +1141,8 @@ MediaPipe 一帧给两套手：`raw_frame[side]` = 2D 归一化图像点，
 ### 任务 02 初测无效（鼠标），复测真机成功
 
 21:48 的 trial 确实是**鼠标拖动**方块：`grasp_attach_count=0`、接触链里拇指
-0 次，不计入成功率；`.done` 和该 trial 的鼠标图已删除，VR 入口也已关闭
-`--allow-gui-mouse-picking`。
+0 次，不计入成功率；`.done` 和该 trial 的鼠标图已删除。VR 入口现在按用户要求
+保留鼠标 picking（见下），但那次鼠标拖动仍不计成功。
 
 21:52 复测（鼠标已关闭）是真正的遥操作：
 
@@ -1163,11 +1163,12 @@ mouse_setup          = False
 图库：`paper_figures/vr_g1/task_02_pickcube/{process/start,grasp,lift,final}`。
 报告：`outputs/paper_eval/vr30_20261207_g1/vision_02_pickcube.json`。
 
-### 防再犯：VR 关闭鼠标 picking
+### 鼠标 picking 保留（用户要求）
 
-`devtools/run_camera_task.py::task_command` 原来对相机和 VR 都传
-`--allow-gui-mouse-picking`；现在只对 `source="camera"` 传。VR 30 任务入口不再
-允许鼠标拖动方块。相机列参数不变。
+`devtools/run_camera_task.py::task_command` 对相机和 VR 都保留
+`--allow-gui-mouse-picking`（2026-12-08 用户明确要求：以后每个测试都要保留
+鼠标控制物体的功能）。正式成功仍以任务判据为准，报告需要注明是否用鼠标辅助；
+21:52 的任务 02 真机成功是在鼠标关闭时完成的，该条证据有效。
 
 ### 备注
 

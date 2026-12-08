@@ -176,8 +176,7 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
         "--trials", "1",
     ]
     if source == "camera":
-        command += ["--camera-backend", "dshow",
-                    "--allow-gui-mouse-picking"]
+        command += ["--camera-backend", "dshow"]
     command += [
         "--camera-hand-force", "600",
         "--hand-smoothing", "0.50",
@@ -186,6 +185,11 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
         "--camera-grasp-assist", "on",
         "--max-sim-s", "120",
         "--max-wall-s", "300",
+        # The operator uses the GUI mouse to move task objects during setup
+        # and debugging.  Keep it on for every test (user request, 2026-12-08);
+        # a formal success must still satisfy the task criterion and reports
+        # must say when the mouse was used.
+        "--allow-gui-mouse-picking",
     ]
     if render:
         command.append("--render")
