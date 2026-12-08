@@ -86,8 +86,8 @@ class SimulationEnv:
         """重置环境"""
         # 清除场景
         p.resetSimulation(physicsClientId=self.client)
-        p.setGravity(0, 0, -9.81, physicsClientId=self.client)
-        p.setTimeStep(self.dt, physicsClientId=self.client)
+        p.setGravity(0, 0, -9.81)
+        p.setTimeStep(DEFAULT_DT)
 
         # 加载地面
         self._load_ground()

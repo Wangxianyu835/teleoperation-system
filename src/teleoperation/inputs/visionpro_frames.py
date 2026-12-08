@@ -267,7 +267,8 @@ class VisionProFrameSource:
                     and _arm_source() == "forearm"):
                 # 只有前臂、没有肩时是共线手臂（会伸不直也弯不了），保留作调试选项。
                 arms[side] = _arm_from_forearm(wrist, elbow)
-            elif wrist is not None and shoulder is not None:
+            elif (wrist is not None and shoulder is not None
+                  and (points is not None or elbow is not None)):
                 # 真肩（头显姿态）+ 真肘（AVP 前臂）：三点不共线，肘部才会真的弯。
                 arms[side] = (np.stack([shoulder, elbow, wrist])
                               if elbow is not None
