@@ -3138,6 +3138,26 @@ class TaskScene:
             self.report["rigid_bindings"].append(
                 {"parent": parent_key, "child": child_key})
 
+    def _move_bimanual_pot_closer(self) -> None:
+        """Move the welded assembly and keep its footprint on the table."""
+        keys = ("pot", *(child for _, child in SCENE_RIGID_PAIRS["potbimanual"]))
+        offset = (-0.10, 0.0, 0.0)
+        for key in keys:
+            move_body(self.client, self.task.objects[key], offset)
+
+        table = self.task.objects[TABLE_KEY]
+        table_near_x = float(aabb(self.client, table)[0][0])
+        pot_near_x = min(float(aabb(self.client, self.task.objects[key])[0][0])
+                         for key in keys)
+        table_dx = min(0.0, pot_near_x - 0.01 - table_near_x)
+        if table_dx < 0.0:
+            move_body(self.client, table, (table_dx, 0.0, 0.0))
+            self._bench()
+        self.report["potbimanual_offset"] = {
+            "objects": list(keys), "delta_xyz_m": list(offset),
+            "table_dx_m": round(table_dx, 4),
+        }
+
 
     # -- 对外 ---------------------------------------------------------------
     def prepare(self, settle_steps: int = SETTLE_STEPS, shift: bool = True,
@@ -3158,7 +3178,8 @@ class TaskScene:
                 camera_pottray_setup: bool = False,
                 ik_comfort_fraction: float = 0.80,
                 camera_pushcube_target: bool = False,
-                ffg_forward_objects: tuple[str, ...] = ()) -> dict:
+                ffg_forward_objects: tuple[str, ...] = (),
+                ffg_potbimanual_closer: bool = False) -> dict:
 
 
         # SCENE_OPS 用的是**作者写的绝对坐标**（0.555 = 柜面 0.55 + 半厚 0.015），
@@ -3268,9 +3289,12 @@ class TaskScene:
             self.report["ffg_object_offset"] = {
                 "objects": list(ffg_forward_objects), "delta_xyz_m": list(offset),
             }
+        if ffg_potbimanual_closer:
+            self._move_bimanual_pot_closer()
         if (camera_cup_stability or camera_balltrashcan_setup
                 or camera_ballmug_setup or camera_pottomato_setup
-                or camera_pottray_setup or ffg_forward_objects):
+                or camera_pottray_setup or ffg_forward_objects
+                or ffg_potbimanual_closer):
             # 预抓/固定位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
             self._refresh_ik_reach()
         self._in_reach()
@@ -8047,6 +8071,8 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                              ffg_forward_objects=(
                                                  G1_FFG_FORWARD_OBJECTS.get(task_name, ())
                                                  if robot == "g1" and options.get("ffg") else ()),
+                                             ffg_potbimanual_closer=(
+                                                 task_name == "potbimanual" and bool(options.get("ffg"))),
                                              ik_comfort_fraction=(
                                                  0.98 if policy == "camera"
                                                  and task_name == "pickplacecube"
