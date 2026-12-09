@@ -244,6 +244,21 @@ SCENE_CONTAINERS = {
 SCENE_RIGID_PAIRS = {
     "potbimanual": (("pot", "handle_l"), ("pot", "handle_r")),
 }
+# Manipulated objects in the first ten G1 FFG tasks. The table and placement
+# targets use their baseline poses.
+G1_FFG_FORWARD_OBJECTS = {
+    "pushcube": ("cube",),
+    "pickcube": ("cube",),
+    "pickplacecube": ("cube",),
+    "uprearcup": ("cup",),
+    "balltrashcan": ("ball",),
+    "ballmug": ("ball",),
+    "ballbimanual": ("ball",),
+    "potbimanual": ("pot", "handle_l", "handle_r"),
+    "pottomato": ("tomato",),
+    "pottray": ("pot",),
+}
+G1_FFG_OBJECT_FORWARD_M = 0.20
 #: 判据里写死绝对 z、但任务本身还能救的：改用"把机器人降到作业高度"（桌面保持作者写的
 #: 0.42 m），这样判据的原意不变。``rotatehearth`` / ``breadtoaster`` 不在这里 ——
 #: 它们要求把旋钮/按钮按到桌面以下（按进台面里），降机器人也救不了。
@@ -3142,7 +3157,8 @@ class TaskScene:
                 camera_pottomato_setup: bool = False,
                 camera_pottray_setup: bool = False,
                 ik_comfort_fraction: float = 0.80,
-                camera_pushcube_target: bool = False) -> dict:
+                camera_pushcube_target: bool = False,
+                ffg_forward_objects: tuple[str, ...] = ()) -> dict:
 
 
         # SCENE_OPS 用的是**作者写的绝对坐标**（0.555 = 柜面 0.55 + 半厚 0.015），
@@ -3245,9 +3261,16 @@ class TaskScene:
             self._normalize_camera_table()
             # 桌子被夹到统一参数之后，落地支撑要跟着重建，别在桌子和支撑之间留缝。
             self._bench()
+        if ffg_forward_objects:
+            offset = (G1_FFG_OBJECT_FORWARD_M, 0.0, 0.0)
+            for key in ffg_forward_objects:
+                move_body(self.client, self.task.objects[key], offset)
+            self.report["ffg_object_offset"] = {
+                "objects": list(ffg_forward_objects), "delta_xyz_m": list(offset),
+            }
         if (camera_cup_stability or camera_balltrashcan_setup
                 or camera_ballmug_setup or camera_pottomato_setup
-                or camera_pottray_setup):
+                or camera_pottray_setup or ffg_forward_objects):
             # 预抓/固定位置落定后再量一次，别让 report 里留着布局阶段的旧残差。
             self._refresh_ik_reach()
         self._in_reach()
@@ -8014,6 +8037,9 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                              camera_pushcube_target=(
                                                  policy == "camera"
                                                  and task_name == "pushcube"),
+                                             ffg_forward_objects=(
+                                                 G1_FFG_FORWARD_OBJECTS.get(task_name, ())
+                                                 if robot == "g1" and options.get("ffg") else ()),
                                              ik_comfort_fraction=(
                                                  0.98 if policy == "camera"
                                                  and task_name == "pickplacecube"
