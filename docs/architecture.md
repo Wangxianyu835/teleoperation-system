@@ -28,6 +28,12 @@ flowchart LR
 
 `inputs/replay` 只逐帧读取 NPY；`learning/dataset` 允许调用单帧处理与时间缓冲来构建样本。二者都不调用应用层。
 
+## 输入方案与任务组装
+
+单目相机和 Vision Pro 提供关键点与腕部观测。相机路径可用同帧肩、肘、腕信息，Vision Pro 路径从头显获取手部骨架和腕部位姿。手、臂处理器将各自观测转换为关节目标。
+
+FFG + LTA 路径使用穿戴设备采集关节读数。`LiveFFG` 按侧提供手套样本，`FFGHandRetargeter` 使用标定参数生成原生手关节目标。`LinkerTACANSource` 提供双臂快照，`NativeLinkerTAArmMapper` 使用各型号配置做关节映射。`RobotControlSession` 接收这些结果并装配命令。在编号任务中，`FFGTaskPolicy` 连接实时采样和该任务已加载的机器人，并负责步进和遥测。[FFG 接入](ffg-linker-ta-integration.md) · [编号任务](../README_TASKS.md)
+
 ## 手部链路
 
 ```text

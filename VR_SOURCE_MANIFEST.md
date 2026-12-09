@@ -1,5 +1,7 @@
 # VR integration source manifest
 
+This is the historical import manifest. Current entry points are documented in [the VR task guide](vr/README.md) and [the standalone geometric guide](README_VR.md).
+
 - Source project: `C:\Users\肖奕阳\PycharmProjects\gloves\work\upload-gloves`
 - Source HEAD: `84a0d9581bfe2d07115b42ce86b2bae35de631b3`
 - Target project: `C:\Users\肖奕阳\PycharmProjects\PythonProject2`

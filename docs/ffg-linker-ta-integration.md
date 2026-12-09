@@ -1,4 +1,8 @@
-# Linker FFG 与 Linker TA 实时遥操作接入设计
+# Linker FFG 与 Linker TA 实时遥操作
+
+双 FFG 手套通过串口采集手指动作，Linker TA（LTA）通过 CAN 采集双臂关节角。统一控制入口和编号任务可将两路读数映射为 H1-2、GR1-T2 或 G1 的双臂双手指令。运行编号任务需要两份手套标定和所选机器人的双侧 LTA 映射。G1 已完成编号 01–10 的首轮试验。[编号任务参数](../README_TASKS.md#单个编号任务) · [G1 试次记录](g1-ffg-lta-results.md)
+
+下列 CAN 步骤用于当前控制入口。后半部分同时记录 SDK 来源、接入设计和后续同步及力反馈验证方案。
 
 ## H1-2、GR1-T2 和 G1 的 FFG + LTA CAN 实时控制
 
@@ -169,7 +173,7 @@ flowchart LR
 ### 应用入口与执行
 
 - 采集层实现现有 `SampleSource` 生命周期，FFG 和 TA 各自拥有工作线程或进程。TA 桥接优先链接厂商 `linkerta::core`，输出完整样本。控制线程读取有界缓冲区，H5 写入异步执行。采集、控制和记录各自记录丢弃数。
-- 仿真入口复用 `RobotPartSceneBuilder`、`Tron2AL21Backend`、`RobotCommandAssembler` 和 `RobotOutput`。先在应用层加入明确的 FFG/TA 输入路径。现有 `RobotControlSession.next_batch()` 面向 Camera/VR，带有 `UnifiedHandPipeline` 与腕关键点假设。FFG 关节读数直接走 `FFGJointMapper`，TA 样本直接走臂映射或 FK/IK。输出端复用已有 `RobotPartCommand`、`RobotCommandFrame` 和回执语义。 [现有控制会话](../src/teleoperation/applications/robot_session.py) · [组合场景入口](../src/teleoperation/applications/tron2a_l21_demo.py) · [共用输出](../src/teleoperation/simulation/robot_output.py)
+- 当前统一会话通过 FFG 手部适配器和 LTA 原生关节映射处理穿戴设备输入，复用 `RobotPartCommand`、`RobotCommandFrame` 和回执。独立 TRON2A + L21 场景和三机器人编号任务各有执行入口。[统一控制会话](../src/teleoperation/applications/robot_session.py) · [TRON2A 组合场景](../src/teleoperation/applications/tron2a_l21_demo.py) · [编号任务适配](../devtools/task_ffg.py)
 - 手臂控制可复用 `ArmSafetyController` 的速度、加速度和减速思路。它当前在超时后向 `safe_q` 返回，需要在仿真验证返回路径。真机策略应由从端驱动定义，短暂丢帧时停止接受新目标，超时受控停车，故障锁存并要求显式恢复。急停、从端 watchdog 和执行状态回读独立于 Python 控制循环。实机后端根据目标设备使用独立的从端驱动。两个主端 SDK 的 CAN/串口接口不足以向 TRON2A 发实机命令。 [现有臂安全控制](../src/teleoperation/retargeting/arm/safety.py) · [LinkerBot SDK 分工](https://github.com/linker-bot/SDK)
 
 ## 实时时间帧

@@ -1,12 +1,18 @@
-# 遥操作与重定向
+# 双臂灵巧手遥操作与动作重定向
 
-本分支携带 `src/dex_retargeting/` 后端源码及配置，已接入原生手型 NN/dex、三帧掌长归一化、目标手型训练、双手 Vision Pro 与统一 `robot control` / `robot replay`。相机手臂使用本分支的 MediaPipe + paper IK。启动、训练和迁移边界见 [原生手部与统一控制指南](docs/native-hand-control.md)。下文保留历史 L21 工作流的使用说明。
+项目将操作者的双臂和手指动作转换为机器人关节指令，在 PyBullet 中驱动 Unitree H1-2、Fourier GR1-T2 和 Unitree G1 完成桌面操作。平台参考 TeleOpBench 设置了四级共 30 项任务，统一记录任务判定和仿真完成时间。TRON2A + LinkerHand L21 提供独立的开发与演示场景。
 
-摄像头采集人手关键点，经 L21 重定向输出关节角，在 PyBullet 中回放或实时驱动手部。支持独立 L21 手和 H1-2、GR1-T2、G1 原装手；TRON2A 可用同帧 MediaPipe Pose/Hands world 经真人中性标定实时驱动双臂双手，见第 4.1.2、4.1.3 节。
+| 输入方案 | 手部与双臂控制 | 使用说明 |
+| --- | --- | --- |
+| 单目相机 / MediaPipe | 从同帧人体和手部关键点生成腕目标与手指目标，求解机器人臂关节角 | [统一控制](docs/native-hand-control.md) |
+| Apple Vision Pro | 采集手部骨架与腕部位姿，以重定向和腕目标 IK 驱动双臂双手 | [编号任务](vr/README.md)、[独立几何入口](README_VR.md) |
+| Linker FFG + Linker TA | 双手套读数按侧标定后映射至原装手，LTA 经 CAN 采集双臂各七轴并逐轴映射至目标机器人 | [设备标定与控制](docs/ffg-linker-ta-integration.md) |
 
-**离线：采集 → 对齐 → 训练 → 推理导出 → 仿真回放。
-实时：摄像头 → 对齐 → 推理 → 仿真。** 
-按下面的顺序执行，扩展流程按需选择。
+- [项目总览](docs/PROJECT_CONTEXT.md)涵盖架构、离线训练与回放、实施状态和文档索引。
+- [任务运行指南](README_TASKS.md)包含共用编号入口、输出和评估口径。[实验结果与论文对照](docs/results-vs-teleopbench.md)对应有记录的相机实验。
+- [项目总结与报告章节](present/项目阶段成果.md)可用于项目报告和答辩。[展示材料索引](present/README.md)列出已有图表与视频。
+
+下文保留 L21 与原装手的采集、训练、回放和仿真操作手册。相机原生手型的 NN 和 Dex 后端见[统一控制指南](docs/native-hand-control.md)。
 
 ## 1. 环境与路径
 

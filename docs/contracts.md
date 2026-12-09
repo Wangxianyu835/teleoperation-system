@@ -2,6 +2,8 @@
 
 类型采用简单 dataclass，避免将传感器观测、模型输出和执行动作混为同一个数组。手部类型不自动改变 dtype、裁剪角度或归一化数值；原有 TRON2A 命令封装仍保留其 float32 行为。
 
+下文的关键点和腕部观测协议用于 Camera/VR。FFG 手套样本和 LTA 关节快照有各自的输入类型，在控制会话中映射至同一机器人命令契约。[FFG 数据协议](../gloves/docs/DATA_INTERFACE.md) · [LTA 与控制组装](ffg-linker-ta-integration.md)
+
 ## 输入协议
 
 ```python

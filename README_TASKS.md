@@ -1,82 +1,42 @@
-# Vision Pro 驱动的 30 任务实验
+# 30 项仿真任务运行指南
 
-## 场景体检
+H1-2、GR1-T2、G1 使用同一套编号任务和判定逻辑。编号范围为 1–30，运行时以 `h1_2`、`gr1_t2` 或 `g1` 指定机器人。命令从仓库根目录执行，环境和机器人资产见[主 README](README.md#1-环境与路径)。任务名称和判据见[实验判据](docs/experiment-task-criteria.md)和[实施说明](docs/experiment-walkthrough.md)。
 
-VR 实验使用本项目的任务场景和成功判据。判据须连续满足 0.1 仿真秒才计为成功。
+## 单个编号任务
 
-PyCharm 运行配置：`VR Task Audit`。
-
-```powershell
-.\.venv\Scripts\python.exe devtools\audit_task_criteria.py --reach-strict
-```
-
-报告包含初始误判、静置漂移和可达性检查。
-
-## 单个任务实时实验
-
-PyCharm 运行配置 `VR Task Smoke Test` 使用 H5 验证完整数据通路。运行
-`python devtools/make_fake_vr_h5.py` 可生成它所需的回放文件。
-这段 H5 不是针对具体任务录制的，因此只用于确认“数据能进入任务仿真”，
-不预期 pushcube 自动成功。
-
-实时单任务：
+相机为默认输入，`--source camera` 可显式指定。
 
 ```powershell
-.\.venv\Scripts\python.exe run_vr_tasks.py --task pushcube --trials 3
+python devtools/run_camera_task.py --task-number 1 --robot h1_2 --source camera
 ```
 
-运行后输入头显 IP。每个 trial 会重新 reset 场景并重新完成手部/腕部中性标定。
-
-## 30 个任务逐个实验
-
-PyCharm 运行配置：`VR 30 Task Experiments`。
-
-等价命令：
+Vision Pro 实时运行需要 Tracking Streamer 显示的地址。也可用 `--vr-h5` 传入已有录制。
 
 ```powershell
-.\.venv\Scripts\python.exe run_vr_tasks.py `
-  --trials 3 `
-  --max-sim-seconds 60
+$vrAddress = Read-Host 'Vision Pro 地址'
+python devtools/run_camera_task.py --task-number 1 --robot h1_2 --source vr --vr-ip $vrAddress
 ```
 
-默认顺序按任务难度 Level 1 到 Level 4。每个 trial 开始前会暂停并提示：
+FFG 使用两只手套、两份侧别标定和该机器人型号专用的 LTA 双臂轴映射。`--ta-can` 接受适配器后端及通道两个参数。无线 USB 接收器需要时用 `--ffg-baudrate` 指定串口波特率。[设备标定与实时控制](docs/ffg-linker-ta-integration.md)
 
-```text
-Prepare for <task> trial <n>/<trials>; press Enter...
+```powershell
+$leftPort = Read-Host '左手套串口'
+$rightPort = Read-Host '右手套串口'
+$leftCalibration = Read-Host '左手套标定文件'
+$rightCalibration = Read-Host '右手套标定文件'
+$canInterface = Read-Host 'CAN 适配器后端'
+$canChannel = Read-Host 'CAN 通道'
+$taMap = Read-Host 'H1-2 双臂映射文件'
+python devtools/run_camera_task.py --task-number 1 --robot h1_2 --source ffg `
+  --left-port $leftPort --right-port $rightPort `
+  --left-calibration $leftCalibration --right-calibration $rightCalibration `
+  --ta-can $canInterface $canChannel --ta-map $taMap
 ```
 
-准备完成后回车，保持手部中性约 1 秒，任务物体释放后开始操作。
+编号入口默认检查前序任务标记。单独调试某个编号可用 `--force`，运行前应留意它对既有试次文件的归档行为。相机批量入口见 [30 项相机任务](devtools/task_entries/README-30-tasks.md)，VR 编号和批量入口见 [VR 任务运行](vr/README.md)。独立几何 VR 路径可通过 `python run_vr_tasks.py --help` 查看参数，并使用 [VR 预检](VR_PREFLIGHT.md)检查设备。
 
-## 常用参数
+## 输出与判定
 
-```text
---task pushcube --task pickcube    只运行指定任务，可重复
---trials 3                         每个任务运行三次
---max-sim-seconds 60               每个 trial 的仿真时间上限
---robot g1                         默认 G1
---headless                         无窗口批处理
---no-manual-next                   不在 trial 之间暂停
---output-dir PATH                  指定输出目录
-```
-
-## 输出
-
-默认输出：
-
-```text
-outputs/vr_experiments/YYYYMMDD_HHMMSS_wifi/
-```
-
-包含：
-
-- `summary.json`：每个任务成功率、平均仿真完成时间、所有 trial 明细。
-- `summary.csv`：适合 Excel 查看的 trial 长表。
-
-成功和完成时间由 `SimulationEnv.step()` 判定。完成时间使用仿真秒，不与电脑速度绑定。
-
-## 当前边界
-
-- 该实现是 PyBullet 基本仿真，不是 Isaac Sim 高保真复现。
-- 手部是零权重几何重定向，不使用数据手套或 NN/dex。
-- Vision Pro 驱动腕部，手臂通过 IK 跟随；没有真实肩肘骨骼。
-- 场景可达性和策略成功率需要按机器人和任务分别验证。
+- 相机、VR 和 FFG 使用按输入来源与机器人区分的试次目录。报告、遥测和截图路径以运行时终端输出为准。FFG 的正式输出目录为 `outputs/paper_eval/ffg30_<robot>/`。
+- 编号入口的默认连续成功保持时间为 500 毫秒仿真时间。判定同时考虑任务谓词、物体掉地和运行时限。[试次实现](devtools/task_eval.py) · [评估口径](docs/task-evaluation.md)
+- 相机和 VR 编号入口默认启用接触抓取辅助，FFG 使用原生手接触。汇报时同时注明输入来源、机器人、抓取辅助、试次数与正式报告路径。回放和冒烟检查可用来验证数据通路。[相机对照](docs/results-vs-teleopbench.md) · [G1 FFG + LTA 试次](docs/g1-ffg-lta-results.md)

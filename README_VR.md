@@ -1,6 +1,6 @@
-# Vision Pro-only 遥操作
+# Vision Pro 独立几何遥操作
 
-本目录已经整理为独立的 VR 链路：
+本页说明 `main.py` 的独立几何链路。参加与相机、FFG 共用判定流程的编号任务时，使用 [VR 编号任务指南](vr/README.md)。
 
 ```text
 Vision Pro Tracking Streamer
@@ -126,5 +126,5 @@ outputs/vr_live/vr_live_YYYYMMDD_HHMMSS.h5
 - 手臂：Vision Pro 只提供腕/前臂，使用腕目标驱动 IK；不声称提供肩肘完整骨骼。
 - 机器人：默认 H1-2 五指手实时控制；G1、GR1-T2、H1-2 可显式加载。
 - 右手和左手分别校准、分别丢失和恢复。
-- 当前几何后端为兼容和快速验收实现；NN/dex 权重可以在后续接入。
+- 独立入口使用几何后端。原生手 NN/Dex 的选用见[统一控制指南](docs/native-hand-control.md)。
 - 真实头显网络链路的最终验收必须在连接 Vision Pro 后完成。

@@ -1,5 +1,7 @@
 # 工程约定（PROJECT CONVENTIONS）—— current-state 布局版
 
+当前仓库的检查点、测试和提交规则见 [AGENTS.md](../AGENTS.md)。本页保留原 `current-state` 分支的约定及历史验收记录。实际运行入口和设备要求见[项目总览](PROJECT_CONTEXT.md)。
+
 > **本项目规则的唯一来源（single source of truth）。**
 > 人动手前扫一遍；AI 每次开工前必须读它。**`.clinerules`（仓库根目录）是给 AI 的自动加载版，
 > 内容必须与本文件一致** —— 两者冲突时以本文件为准，并立即修 `.clinerules`。
@@ -329,10 +331,7 @@ git commit -F outputs\tmp_commit\msg.txt
 1. 本文件 `docs/CONVENTIONS.md`（正文 + 末尾「版本」表加一行）
 2. `.clinerules`（仓库根目录，**给 AI 的自动加载版**）
 
-> 旧布局里第 3 处是 `docs/PROJECT_CONTEXT.md` 的 §0.1；那份手册队友先归档到 `docs/archive/`，
-> 随后又在上游 `10ebd9f` 里**连同 `docs/archive/` 整个目录一起删除**，所以它在本仓库里
-> 已经不存在了，本分支不再要求同步它 —— 避免与队友文档打架。
-> 若将来恢复一份"活跃手册"，再加回第 3 处。
+> `docs/PROJECT_CONTEXT.md` 现为项目总览。原手册中的约定和历史记录可从[文档历史索引](DOCUMENT_HISTORY.md)查阅。
 
 **代码/工具改动时**：更新对应文档（如 `docs/RETARGETING_PIPELINE.md`、本文件的实测记录），
 并改文首「最后更新」日期。改约定本身：先问用户。

@@ -1,5 +1,7 @@
 # 原生手部、Vision Pro 与统一控制
 
+本页主要记录 NN/Dex 和 Camera/VR 的统一控制。FFG 直接映射手套读数，可结合 LTA 数据驱动双臂并进入编号任务。[FFG + LTA 统一控制](ffg-linker-ta-integration.md)
+
 本分支接入 `teleoperation-system-retargeting` 的原生手部 NN/dex、三帧掌长输入、目标手型训练、Vision Pro 与接受命令录制回放。相机手臂使用本分支的 MediaPipe Pose、RealtimeArmBridge 方向映射和 paper IK。
 
 来源固定在 `fe04415be19fcf1d0100bffc91bbe8cf01d8605c`。修改前提交为 `9b2b055ce075451fa3010ea996e35e002c219c8e`，检查点为 `checkpoint-20261121-1948-align-native-hands-vr`。代码来源文件与 SHA-256 见 [来源清单](native-hand-source-manifest.json)。

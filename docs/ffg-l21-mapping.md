@@ -1,5 +1,7 @@
 # FFG 到 L21 映射调研
 
+本文记录 L21 的离线映射研究。三款实验机器人通过原生手适配器运行 FFG 输入，并与 LTA 双臂采集组合。[当前接入与任务入口](ffg-linker-ta-integration.md)
+
 ## LinkerBot 上游实现
 
 LinkerFFG 的 ROS 2 SDK 分别保存手套读数和目标机械手角度的姿态锚点。

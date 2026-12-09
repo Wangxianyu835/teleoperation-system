@@ -1,5 +1,7 @@
 # 30 个摄像头任务入口
 
+本页说明相机快捷脚本。Vision Pro 与 FFG + LTA 可通过统一编号入口运行。[任务运行指南](../../README_TASKS.md)
+
 任务必须按编号顺序完成。在 PyCharm 中打开 `task_NN_<task>.py`，点击绿色
 运行按钮或右键 `Run` 即可；入口会统一设置 Python/Pinocchio 环境、打开
 摄像头预览和 PyBullet 窗口，并始终开启鼠标 picking。

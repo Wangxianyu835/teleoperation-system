@@ -1,5 +1,7 @@
 # 实验结果汇总与 TeleOpBench 原论文对比
 
+本文汇总 2026 年 12 月 6 日的 MediaPipe 相机实验。其他输入参见 [G1 FFG + LTA 试次结果](g1-ffg-lta-results.md)及 [Vision Pro 现场记录](session-2026-12-07-vr-column.md)。
+
 记录日期：2026-12-06
 数据集：`outputs/paper_eval/formal_results_all_robots.csv`（由 `vision_NN_*.json` 的正式报告抽取，
 同一任务取最新一份；`*.invalid_*` / `*.previous_*` / `*.partial_*` 一律不计）
