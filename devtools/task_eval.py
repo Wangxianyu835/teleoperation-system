@@ -8506,8 +8506,8 @@ def main(argv=None) -> int:
     if any(value is not None for value in ffg.values()):
         if args.policy != "camera" or args.vr_ip or args.vr_h5 or args.camera_input_npz:
             parser.error("FFG + LTA requires the camera task layout and no other input source")
-        if args.allow_gui_mouse_picking or args.setup_gui_mouse_picking:
-            parser.error("Mouse picking is disabled for FFG + LTA task evaluation")
+        if args.setup_gui_mouse_picking:
+            parser.error("FFG + LTA has no camera calibration phase. Use --allow-gui-mouse-picking.")
         try:
             validate_ffg_arguments(ffg)
         except ValueError as error:

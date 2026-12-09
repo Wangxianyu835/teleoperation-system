@@ -89,6 +89,12 @@ class TaskCommandTests(unittest.TestCase):
         command = self._command("ffg", ffg={"--ffg-baudrate": 10000})
         self.assertEqual(command[command.index("--ffg-baudrate") + 1], "10000")
 
+    def test_ffg_mouse_picking_requires_the_explicit_flag(self):
+        self.assertNotIn("--allow-gui-mouse-picking", self._command("ffg", ffg={}))
+        command = self._command("ffg", ffg={}, allow_gui_mouse_picking=True)
+        self.assertIn("--allow-gui-mouse-picking", command)
+        self.assertEqual(command[command.index("--camera-grasp-assist") + 1], "off")
+
     def test_headless_drops_both_windows(self):
         camera = self._command("camera", render=False)
         self.assertNotIn("--render", camera)

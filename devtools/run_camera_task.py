@@ -178,7 +178,8 @@ def _environment(source: str = "camera") -> dict[str, str]:
 
 def task_command(entry: dict, *, robot: str, source: str, report: Path,
                  telemetry: Path, figure_paths: dict, vr_ip=None,
-                 vr_h5=None, render: bool = True, ffg=None) -> list:
+                 vr_h5=None, render: bool = True, ffg=None,
+                 allow_gui_mouse_picking: bool = False) -> list:
     """拼出 ``task_eval.py`` 的命令行：相机列与 VR 列只差数据源那几个开关。"""
     command = [
         sys.executable if source == "ffg" else _worker_python(),
@@ -203,7 +204,7 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
     if source == "ffg":
         for flag, value in ffg.items():
             command.extend([flag, *value] if flag == "--ta-can" else [flag, str(value)])
-    else:
+    if source != "ffg" or allow_gui_mouse_picking:
         command.append("--allow-gui-mouse-picking")
     if render:
         command.append("--render")
@@ -223,7 +224,8 @@ def task_command(entry: dict, *, robot: str, source: str, report: Path,
 
 def run_task(number: int, force: bool = False, robot: str = DEFAULT_ROBOT,
              source: str = "camera", vr_ip: str = None,
-             vr_h5: str = None, render: bool = True, ffg=None) -> int:
+             vr_h5: str = None, render: bool = True, ffg=None,
+             allow_gui_mouse_picking: bool = False) -> int:
     """跑一个编号任务；``source="vr"`` 时数据采集换成 Apple Vision Pro。
 
     相机列与 VR 列共用同一套判据、抓取逻辑、报告、图库，只有输入源不同。
@@ -261,7 +263,8 @@ def run_task(number: int, force: bool = False, robot: str = DEFAULT_ROBOT,
     command = task_command(
         entry, robot=robot, source=source, report=report,
         telemetry=telemetry, figure_paths=figure_paths,
-        vr_ip=vr_ip, vr_h5=vr_h5, render=render, ffg=ffg)
+        vr_ip=vr_ip, vr_h5=vr_h5, render=render, ffg=ffg,
+        allow_gui_mouse_picking=allow_gui_mouse_picking)
 
     lock_path = state_dir / f"{source}30.lock"
     lock = _open_run_lock(lock_path)
@@ -343,6 +346,8 @@ def main(argv=None) -> int:
                         help="--source vr：Tracking Streamer 显示的 AVP 地址")
     parser.add_argument("--vr-h5", default=None,
                         help="--source vr：用 Vision Pro 录制文件回放")
+    parser.add_argument("--allow-gui-mouse-picking", action="store_true",
+                        help="允许用鼠标拖动 PyBullet 物体（演示用）")
     add_ffg_arguments(parser)
     args = parser.parse_args(argv)
     ffg = ffg_arguments(args)
@@ -353,7 +358,8 @@ def main(argv=None) -> int:
     try:
         return run_task(args.task_number, force=args.force, robot=args.robot,
                         source=args.source, vr_ip=args.vr_ip, vr_h5=args.vr_h5,
-                        ffg=ffg if args.source == "ffg" else None)
+                        ffg=ffg if args.source == "ffg" else None,
+                        allow_gui_mouse_picking=args.allow_gui_mouse_picking)
     except (FileExistsError, RuntimeError, ValueError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         return 2
