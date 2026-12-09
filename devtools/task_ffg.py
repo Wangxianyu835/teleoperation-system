@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -20,12 +21,16 @@ def add_ffg_arguments(parser):
     group.add_argument("--ta-can", nargs=2, metavar=("INTERFACE", "CHANNEL"))
     group.add_argument("--ta-map", metavar="PATH", help="LTA mapping for the selected robot")
     group.add_argument("--ffg-baudrate", type=int, help="Serial baud rate for both FFG ports")
+    group.add_argument("--ffg-snapshot-interval-s", type=float,
+                       help="Seconds of simulation between PNG screenshots during the task")
 
 
 def ffg_arguments(args):
     values = {flag: getattr(args, flag[2:].replace("-", "_")) for flag in FFG_ARGUMENTS}
     if args.ffg_baudrate is not None:
         values["--ffg-baudrate"] = args.ffg_baudrate
+    if args.ffg_snapshot_interval_s is not None:
+        values["--ffg-snapshot-interval-s"] = args.ffg_snapshot_interval_s
     return values
 
 
@@ -35,6 +40,9 @@ def validate_ffg_arguments(values):
         raise ValueError("FFG + LTA requires " + ", ".join(missing))
     if values.get("--ffg-baudrate", 1) <= 0:
         raise ValueError("--ffg-baudrate must be positive")
+    interval = values.get("--ffg-snapshot-interval-s", 1.0)
+    if not math.isfinite(interval) or interval <= 0:
+        raise ValueError("--ffg-snapshot-interval-s must be finite and positive")
     for flag in ("--left-calibration", "--right-calibration", "--ta-map"):
         if not Path(values[flag]).is_file():
             raise ValueError(f"{flag}: file not found: {values[flag]}")

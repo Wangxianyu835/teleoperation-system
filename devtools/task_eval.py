@@ -7337,7 +7337,7 @@ def joint_positions(env) -> np.ndarray:
 
 def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
               success_hold_steps: int = SUCCESS_HOLD_STEPS,
-              stop_on_success: bool = True) -> dict:
+              stop_on_success: bool = True, after_step=None) -> dict:
     """逐步推进并每帧查判据；**自己算仿真时间**（baseline 用 time.time()，空转也要等 300 s）。
 
     ``actions`` 可以是动作数组，也可以是 ``callable(step) -> action``：摄像头策略的动作
@@ -7389,6 +7389,8 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
             break
         if hasattr(actions, "post_step"):
             actions.post_step(env)
+        if after_step is not None:
+            after_step(step + 1)
         criterion = bool(env.task.check_success())
         criterion_allowed = True
         criterion_gate_reason = ""
@@ -7852,13 +7854,18 @@ def snapshot_focus_target(positions: dict):
 
 
 def snapshot(env, path, target=None, yaw: float = 55.0, pitch: float = -22.0,
-             distance: float = 1.9, width: int = 640, height: int = 480) -> bool:
+             distance: float = 1.9, width: int = 640, height: int = 480,
+             use_window_view: bool = False) -> bool:
     """离屏渲染一张 PNG（与 ``verify_three_robot_scene.render`` 同一套取景参数）。
 
     现场看 GUI 窗口之外还要一份可以贴进文档/报告的静态图；``ER_TINY_RENDERER`` 在
     DIRECT 与 GUI 两个客户端上都能出图，所以 ``--render`` 与否都能拍。
     """
     import cv2
+    if use_window_view and env._render:
+        window = p.getDebugVisualizerCamera(physicsClientId=env.client)
+        if window[0] > 0 and window[1] > 0:
+            yaw, pitch, distance, target = window[8:12]
 
     if target is None:
         positions = object_positions(env)
@@ -8101,10 +8108,30 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
             actions, policy_meta = build_actions(policy, env, actions_path, max_steps,
                                                  **options)
             live = actions if callable(actions) else None
+            timed_snapshots = []
+            capture_after_step = None
+            interval = (options.get("ffg") or {}).get("--ffg-snapshot-interval-s")
+            if interval and process_snapshot_dir:
+                every_steps = max(1, round(interval / DT))
+
+                def capture_after_step(step):
+                    if step % every_steps:
+                        return
+                    path = Path(process_snapshot_dir) / "timed" / (
+                        f"{task_name}_{robot}_t{index}_step{step:06d}.png")
+                    try:
+                        if snapshot(env, path, width=1280, height=720, use_window_view=True):
+                            timed_snapshots.append(str(path))
+                            print(f"[snapshot] {step * DT:.1f} s -> {path}", flush=True)
+                        else:
+                            print(f"[snapshot] could not save {path}", flush=True)
+                    except (OSError, p.error) as error:
+                        print(f"[snapshot] {path}: {error}", flush=True)
+
             result = run_trial(
                 env, actions, max_steps, max_wall_s=max_wall_s,
                 success_hold_steps=success_hold_steps,
-                stop_on_success=stop_on_success)
+                stop_on_success=stop_on_success, after_step=capture_after_step)
             trial = dict(result, trial=index, **policy_meta,
                          scene=scene_report, initial_objects=initial_objects,
                          final_objects=object_positions(env),
@@ -8118,6 +8145,8 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                              else "setup" if setup_gui_mouse_picking
                              else "off" if render else None),
                          camera_view=camera_view)
+            if capture_after_step is not None:
+                trial["timed_snapshots"] = timed_snapshots
             if policy == "camera":
                 trial["robot_object_contacts"] = robot_contact_summary(env)
             if scene_report is not None and scene_report.get("criteria_at_reset"):
@@ -8450,6 +8479,9 @@ def main(argv=None) -> int:
             validate_ffg_arguments(ffg)
         except ValueError as error:
             parser.error(str(error))
+        if args.ffg_snapshot_interval_s is not None and not (
+                args.event_snapshot_dir or args.snapshot_dir):
+            parser.error("--ffg-snapshot-interval-s requires a snapshot output directory")
     else:
         ffg = None
     if (ffg is None and args.policy == "camera" and args.camera_hand == "on"
