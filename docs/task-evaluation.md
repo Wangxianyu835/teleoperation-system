@@ -13,5 +13,3 @@ PyBullet 平台包含四级共 30 项任务，为触碰与推动、抓取与放�
 ## 结果与论文对照
 
 项目与 TeleOpBench 共用任务成功率与完成时间等指标。对照结果需注明任务集合、仿真器、上肢与手部控制方式、辅助设置和试次数的差异。相机和 FFG + LTA 各有单独的试次汇总，VR 的现场记录还包括回放和跟踪检查。[相机对照](results-vs-teleopbench.md) · [G1 FFG + LTA 结果](g1-ffg-lta-results.md) · [VR 现场记录](session-2026-12-07-vr-column.md)
-
-旧批次的审计、脚本基线和修复记录可从[历史文档索引](DOCUMENT_HISTORY.md)查阅。

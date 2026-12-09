@@ -8,9 +8,9 @@
 | Apple Vision Pro | 采集手部骨架与腕部位姿，以重定向和腕目标 IK 驱动双臂双手 | [编号任务](vr/README.md)、[独立几何入口](README_VR.md) |
 | Linker FFG + Linker TA | 双手套读数按侧标定后映射至原装手，LTA 经 CAN 采集双臂各七轴并逐轴映射至目标机器人 | [设备标定与控制](docs/ffg-linker-ta-integration.md) |
 
-- [项目总览](docs/PROJECT_CONTEXT.md)涵盖架构、离线训练与回放、实施状态和文档索引。
+- 项目总结涵盖三种遥操作方案、离线训练与回放、实验结果和报告章节。[项目总结](present/双臂灵巧手遥操作项目总结.md)
 - [任务运行指南](README_TASKS.md)包含共用编号入口、输出和评估口径。[实验结果与论文对照](docs/results-vs-teleopbench.md)对应有记录的相机实验。
-- [项目总结与报告章节](present/项目阶段成果.md)可用于项目报告和答辩。[展示材料索引](present/README.md)列出已有图表与视频。
+- 已有图表和视频见[展示材料索引](present/README.md)。
 
 下文保留 L21 与原装手的采集、训练、回放和仿真操作手册。相机原生手型的 NN 和 Dex 后端见[统一控制指南](docs/native-hand-control.md)。
 
