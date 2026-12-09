@@ -33,6 +33,8 @@ python devtools/run_camera_task.py --task-number 1 --robot h1_2 --source ffg `
   --ta-can $canInterface $canChannel --ta-map $taMap
 ```
 
+调试时可在 FFG 启动命令末尾加上 `--allow-gui-mouse-picking`，在 PyBullet 窗口里拖动动态物体。试次报告会记录 `gui_mouse_picking_mode` 为 `always`。
+
 编号入口默认检查前序任务标记。单独调试某个编号可用 `--force`，运行前应留意它对既有试次文件的归档行为。相机批量入口见 [30 项相机任务](devtools/task_entries/README-30-tasks.md)，VR 编号和批量入口见 [VR 任务运行](vr/README.md)。独立几何 VR 路径可通过 `python run_vr_tasks.py --help` 查看参数，并使用 [VR 预检](VR_PREFLIGHT.md)检查设备。
 
 ## 输出与判定

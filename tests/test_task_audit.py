@@ -81,6 +81,25 @@ RUNNER = load_runner()
 
 
 class FFGTaskStartupTests(unittest.TestCase):
+    def test_ffg_worker_passes_mouse_picking_to_the_simulation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "ffg.json"
+            config.write_text("{}", encoding="utf-8")
+            summary = {"successes": 0, "trials": 1, "mean_completion_s": None}
+            with patch.object(EVAL, "evaluate_task", return_value={"summary": summary}) as evaluate:
+                result = EVAL.main([
+                    "--task", "pushcube", "--robot", "gr1_t2", "--policy", "camera",
+                    "--left-port", "COM1", "--right-port", "COM2",
+                    "--left-calibration", str(config), "--right-calibration", str(config),
+                    "--ta-can", "virtual", "test", "--ta-map", str(config),
+                    "--render", "--allow-gui-mouse-picking",
+                    "--json", str(Path(directory) / "report.json"),
+                ])
+
+        self.assertEqual(result, 0)
+        self.assertTrue(evaluate.call_args.kwargs["render"])
+        self.assertTrue(evaluate.call_args.kwargs["allow_gui_mouse_picking"])
+
     def test_gr1_pushcube_starts_both_elbows_at_calibrated_rest(self):
         from tests.test_ffg_replay import calibration
 

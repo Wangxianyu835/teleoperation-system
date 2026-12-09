@@ -8,7 +8,7 @@
     {"channel": "middle_root_flex", "joint": "R_middle_proximal_joint", "open_target_rad": 0, "fist_target_rad": -1.25},
     {"channel": "ring_root_flex", "joint": "R_ring_proximal_joint", "open_target_rad": 0, "fist_target_rad": -1.25},
     {"channel": "pinky_root_flex", "joint": "R_pinky_proximal_joint", "open_target_rad": 0, "fist_target_rad": -1.25},
-    {"channel": "thumb_rotation_side_1", "joint": "R_thumb_proximal_yaw_joint", "open_target_rad": 0, "fist_target_rad": -1, "flexed_fingers_target_rad": -0.4, "hold_reference_on_small_span": true},
+    {"channel": "thumb_rotation_side_1", "joint": "R_thumb_proximal_yaw_joint", "open_target_rad": 0, "fist_target_rad": -1.2, "flexed_fingers_target_rad": -0.48, "hold_reference_on_small_span": true},
     {"channel": "thumb_flex_2", "joint": "R_thumb_proximal_pitch_joint", "open_target_rad": 0, "fist_target_rad": 0.75}
   ]
 }
