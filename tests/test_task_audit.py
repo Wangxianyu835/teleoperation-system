@@ -81,6 +81,44 @@ RUNNER = load_runner()
 
 
 class FFGTaskStartupTests(unittest.TestCase):
+    def test_gr1_pushcube_starts_both_elbows_at_calibrated_rest(self):
+        from tests.test_ffg_replay import calibration
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("teleoperation.inputs.ffg.LiveFFG") as ffg,
+              patch("teleoperation.inputs.linker_ta_can.LinkerTACANSource.from_adapter") as ta):
+            ffg.return_value.latest.return_value = {}
+            ta.return_value.latest.return_value = {}
+            telemetry = Path(directory) / "telemetry.jsonl"
+            mapping = EVAL.ROOT / "configs/lta/gr1_t2-dual-elbow-hanging.json"
+            profile = json.loads(mapping.read_text(encoding="utf-8"))
+            config = {"--ta-map": mapping, "--ta-can": ("mock", "mock")}
+            for side in ("left", "right"):
+                path = Path(directory) / f"{side}.json"
+                path.write_text(json.dumps(calibration(side)), encoding="utf-8")
+                config[f"--{side}-port"] = side
+                config[f"--{side}-calibration"] = path
+            EVAL.evaluate_task(
+                "gr1_t2", "pushcube", 1, "camera", max_steps=25,
+                verbose=False, policy_options={
+                    "side": "right", "ffg": config, "arm_force": 300,
+                    "hand_force": 600, "telemetry_path": str(telemetry),
+                },
+            )
+            frames = [json.loads(line)["parts"] for line in telemetry.read_text().splitlines()]
+
+        self.assertEqual(len(frames), 4)
+        for side in ("left", "right"):
+            joint = f"{side}_elbow_pitch_joint"
+            expected = profile["rest_pose_rad"][side][joint]
+            for frame in frames:
+                with self.subTest(side=side):
+                    arm = frame[f"{side}_arm"]
+                    index = arm["joint_names"].index(joint)
+                    self.assertEqual(arm["status"], "initialized")
+                    self.assertAlmostEqual(arm["target_rad"][index], expected)
+                    self.assertLess(abs(arm["actual_rad"][index] - expected), np.deg2rad(1))
+
     def test_startup_collision_resumes_after_separation(self):
         from task_ffg import TaskRobotBackend
 

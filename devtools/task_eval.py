@@ -8098,8 +8098,15 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                     scene_report["hand_contact_reinforcement"] = (
                         reinforce_hand_object_contacts(
                             env, side=options.get("side", "right")))
-                    scene_report["unused_arm_park"] = park_unused_camera_arm(
-                        env, options.get("side", "right"))
+                    if not options.get("ffg"):
+                        scene_report["unused_arm_park"] = park_unused_camera_arm(
+                            env, options.get("side", "right"))
+
+            if policy == "camera" and robot == "gr1_t2" and options.get("ffg"):
+                from task_ffg import set_gr1_elbow_rest_pose
+
+                set_gr1_elbow_rest_pose(
+                    env, options["ffg"]["--ta-map"], arm_force=options["arm_force"])
 
             camera_view = (
                 apply_camera_view(env, robot, camera_path) if render else {})

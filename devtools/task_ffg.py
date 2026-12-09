@@ -48,6 +48,25 @@ def validate_ffg_arguments(values):
             raise ValueError(f"{flag}: file not found: {values[flag]}")
 
 
+def set_gr1_elbow_rest_pose(env, mapping_path, *, arm_force):
+    import pybullet as bullet
+    from teleoperation.retargeting.arm.linker_ta_mapping import NativeLinkerTAArmMapper
+    from teleoperation.robots.control_spec import load_robot_control_spec
+    from teleoperation.simulation.robot_backends import write_joint_positions
+
+    spec = load_robot_control_spec(env.robot_type)
+    rest_pose = NativeLinkerTAArmMapper(spec, mapping_path).rest_pose_rad
+    names = env.robot_loader.all_joints
+    elbows = ["left_elbow_pitch_joint", "right_elbow_pitch_joint"]
+    # Zero is the downward elbow pose for older GR1 maps without a rest angle.
+    positions = [rest_pose.get(side, {}).get(joint, 0.0)
+                 for side, joint in zip(("left", "right"), elbows)]
+    for joint, position in zip(elbows, positions):
+        bullet.resetJointState(env.robot_id, names[joint], position, physicsClientId=env.client)
+    write_joint_positions(bullet, env.client, env.robot_id, names, elbows, positions,
+                          force=arm_force)
+
+
 class TaskRobotBackend:
     """Bind the native command contract to an existing PyBullet task robot."""
 
