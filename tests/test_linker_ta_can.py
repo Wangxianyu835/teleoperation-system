@@ -143,6 +143,40 @@ class LinkerTACANTests(unittest.TestCase):
         self.assertEqual(set(samples), {"right"})
         self.assertIsNone(samples["right"].fault_mask)
 
+    def test_task_consumer_keeps_recent_complete_wrist_sample_through_partial_poll(self):
+        def message(can_id, data):
+            return SimpleNamespace(arbitration_id=can_id, data=data, is_extended_id=False,
+                                   is_remote_frame=False, is_error_frame=False, is_fd=False)
+
+        bus = SimpleNamespace()
+        queue = iter(())
+
+        def send(query, timeout):
+            nonlocal queue
+            queue = iter(polls.pop(0))
+
+        bus.send = send
+        bus.recv = lambda timeout: next(queue, None)
+        polls = [
+            [message(0x65, block([0, 0, 0, 0])),
+             message(0x66, block([100, 200, 300]))],
+            [message(0x65, block([0, 0, 0, 0]))],
+            [message(0x65, block([0, 0, 0, 0])),
+             message(0x66, block([100, 200, 300]) + b"\x04")],
+        ]
+        start = 1_000_000_000
+        source = LinkerTACANSource(lambda: bus, 0x04, rate_hz=60, timeout_ms=15,
+                                  clock=lambda: start, retain_complete_ms=100)
+        source._poll(bus)
+        start += 16_000_000
+        source._poll(bus)
+        retained = source.latest(start)["left"]
+        self.assertEqual(retained.sequence, 1)
+        self.assertAlmostEqual(retained.positions_rad["joint67"], math.radians(30))
+        self.assertEqual(source.latest(start + 85_000_000), {})
+        source._poll(bus)
+        self.assertEqual(source.latest(start)["left"].fault_mask, 4)
+
     def test_replay_respects_poll_time_and_removes_a_missing_side(self):
         source = LinkerTACANReplay([
             make_poll(500, left=100, right=100),

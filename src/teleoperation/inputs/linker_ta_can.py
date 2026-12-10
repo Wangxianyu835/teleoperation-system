@@ -57,10 +57,12 @@ class LinkerTACANSource:
     """Own one adapter. The simulation reads the latest result without waiting for CAN."""
 
     def __init__(self, open_bus, query, *, rate_hz, timeout_ms, recording=None,
-                 transport_error=OSError, clock=time.monotonic_ns):
+                 transport_error=OSError, clock=time.monotonic_ns, retain_complete_ms=None):
         self.open_bus, self.query = open_bus, query
         self.period_ns = round(1e9 / rate_hz)
         self.timeout_ns = round(timeout_ms * 1e6)
+        self.retain_complete_ns = (
+            None if retain_complete_ms is None else round(retain_complete_ms * 1e6))
         self.recording, self.transport_error, self.clock = recording, transport_error, clock
         self.stop, self.lock = Event(), Lock()
         self.samples, self.counts = {}, Counter()
@@ -151,7 +153,10 @@ class LinkerTACANSource:
             except OSError as error:
                 raise RuntimeError("Could not write the LTA CAN recording") from error
         with self.lock:
-            self.samples = samples
+            if self.retain_complete_ns is None:
+                self.samples = samples
+            else:
+                self.samples.update(samples)
             self.counts["polls"] += 1
             for side in TA_NAMES:
                 self.counts[f"{side}_complete" if side in samples else f"{side}_incomplete"] += 1
@@ -160,7 +165,12 @@ class LinkerTACANSource:
         with self.lock:
             if self.error is not None:
                 raise RuntimeError("LTA CAN reader stopped") from self.error
-            return dict(self.samples)
+            if self.retain_complete_ns is None:
+                return dict(self.samples)
+            # A partial poll can arrive between two control ticks. Keep the
+            # last full pair within its original deadline, including any fault.
+            return {side: sample for side, sample in self.samples.items()
+                    if 0 <= now_ns - sample.host_time_ns <= self.retain_complete_ns}
 
     def summary(self):
         with self.lock:

@@ -48,21 +48,43 @@ def validate_ffg_arguments(values):
             raise ValueError(f"{flag}: file not found: {values[flag]}")
 
 
-def set_gr1_elbow_rest_pose(env, mapping_path, *, arm_force):
+def initialize_task_joints(env, spec, positions, *, arm_force, hand_force):
     import pybullet as bullet
-    from teleoperation.retargeting.arm.linker_ta_mapping import NativeLinkerTAArmMapper
-    from teleoperation.robots.control_spec import load_robot_control_spec
     from teleoperation.simulation.robot_backends import write_joint_positions
 
+    names = env.robot_loader.all_joints
+    for part, values in positions.items():
+        joints = spec.parts[part].joint_names
+        for joint, position in zip(joints, values):
+            bullet.resetJointState(env.robot_id, names[joint], float(position),
+                                   physicsClientId=env.client)
+        write_joint_positions(bullet, env.client, env.robot_id, names, joints, values,
+                              force=arm_force if part.endswith("_arm") else hand_force)
+
+
+def prepare_ffg_startup(env, mapping_path, *, arm_force, hand_force):
+    from teleoperation.retargeting.arm.linker_ta_mapping import NativeLinkerTAArmMapper
+    from teleoperation.robots.control_spec import load_robot_control_spec
+
     spec = load_robot_control_spec(env.robot_type)
-    rest_pose = NativeLinkerTAArmMapper(spec, mapping_path).rest_pose_rad
+    mapper = NativeLinkerTAArmMapper(spec, mapping_path)
+    positions = {name: part.reference for name, part in spec.parts.items()
+                 if name.endswith("_hand")}
+    initialize_task_joints(env, spec, positions, arm_force=arm_force, hand_force=hand_force)
+    return spec, mapper
+
+
+def set_gr1_elbow_rest_pose(env, mapper, *, arm_force):
+    import pybullet as bullet
+    from teleoperation.simulation.robot_backends import write_joint_positions
+
     names = env.robot_loader.all_joints
     elbows = ["left_elbow_pitch_joint", "right_elbow_pitch_joint"]
-    # Zero is the downward elbow pose for older GR1 maps without a rest angle.
-    positions = [rest_pose.get(side, {}).get(joint, 0.0)
+    # Older GR1 maps omit the rest angle. Zero is the downward pose.
+    positions = [mapper.rest_pose_rad.get(side, {}).get(joint, 0.0)
                  for side, joint in zip(("left", "right"), elbows)]
-    for joint, position in zip(elbows, positions):
-        bullet.resetJointState(env.robot_id, names[joint], position, physicsClientId=env.client)
+    for joint, angle in zip(elbows, positions):
+        bullet.resetJointState(env.robot_id, names[joint], angle, physicsClientId=env.client)
     write_joint_positions(bullet, env.client, env.robot_id, names, elbows, positions,
                           force=arm_force)
 
@@ -70,7 +92,7 @@ def set_gr1_elbow_rest_pose(env, mapping_path, *, arm_force):
 class TaskRobotBackend:
     """Bind the native command contract to an existing PyBullet task robot."""
 
-    def __init__(self, env, spec, *, arm_force, hand_force):
+    def __init__(self, env, spec, *, arm_force, hand_force, detect_overlaps=True):
         import pybullet as bullet
         from teleoperation.simulation.robot_backends import SimulationGroup
 
@@ -82,7 +104,8 @@ class TaskRobotBackend:
         self.frames = 0
         self.physics_group = SimulationGroup(scene=self, owns_scene=False)
         self.startup_overlaps = {}
-        self._suspend_startup_overlaps(env.task.objects)
+        if detect_overlaps:
+            self._suspend_startup_overlaps(env.task.objects)
 
     def _suspend_startup_overlaps(self, objects):
         bullet, client, robot = self.bullet_binding
@@ -173,20 +196,23 @@ class FFGTaskPolicy:
     advances_physics = True
     control_substeps = 8
 
-    def __init__(self, env, config, *, arm_force, hand_force, telemetry_path=None):
+    def __init__(self, env, config, *, arm_force, hand_force, telemetry_path=None, prepared=None):
         from teleoperation.applications.ffg_hand_control import FFGHandRetargeter
         from teleoperation.applications.robot_session import RobotControlSession
         from teleoperation.inputs.ffg import LiveFFG
         from teleoperation.inputs.linker_ta_can import LinkerTACANSource
-        from teleoperation.retargeting.arm.linker_ta_mapping import NativeLinkerTAArmMapper
-        from teleoperation.robots.control_spec import load_robot_control_spec
 
         self.robot = env.robot_type
-        spec = load_robot_control_spec(self.robot)
-        mapper = NativeLinkerTAArmMapper(spec, config["--ta-map"])
+        spec, mapper = prepared or prepare_ffg_startup(
+            env, config["--ta-map"], arm_force=arm_force, hand_force=hand_force)
         if set(mapper.axes) != {"left", "right"}:
             raise ValueError(f"{self.robot}: --ta-map needs enabled bindings on both arms")
-        backend = TaskRobotBackend(env, spec, arm_force=arm_force, hand_force=hand_force)
+        backend = TaskRobotBackend(env, spec, arm_force=arm_force, hand_force=hand_force,
+                                   detect_overlaps=False)
+        initial_positions = backend.initial_state()
+        initialize_task_joints(env, spec, initial_positions, arm_force=arm_force,
+                               hand_force=hand_force)
+        backend._suspend_startup_overlaps(env.task.objects)
         ports = {side: config[f"--{side}-port"] for side in spec.hand_specs}
         calibrations = {side: config[f"--{side}-calibration"] for side in spec.hand_specs}
         hand = FFGHandRetargeter({hand.key: hand for hand in spec.hand_specs.values()},
@@ -199,7 +225,7 @@ class FFGTaskPolicy:
         with ExitStack() as resources:
             self.session = RobotControlSession(
                 {self.robot: backend}, source_kind="ffg", ffg_hand=hand,
-                ta_mappers={self.robot: mapper}, initial_positions={self.robot: backend.initial_state()},
+                ta_mappers={self.robot: mapper}, initial_positions={self.robot: initial_positions},
             )
             resources.callback(self.session.close)
             if telemetry_path:
@@ -209,7 +235,8 @@ class FFGTaskPolicy:
             self.ffg_baudrate = config.get("--ffg-baudrate")
             self.ffg = LiveFFG(ports, logging.getLogger(__name__), baudrate=self.ffg_baudrate)
             resources.callback(self.ffg.close)
-            self.ta = LinkerTACANSource.from_adapter(*config["--ta-can"], rate_hz=60, timeout_ms=15)
+            self.ta = LinkerTACANSource.from_adapter(
+                *config["--ta-can"], rate_hz=60, timeout_ms=15, retain_complete_ms=100)
             resources.callback(self.ta.close)
             self.ffg.start()
             self.ta.start()
@@ -217,10 +244,10 @@ class FFGTaskPolicy:
         self.backend = backend
 
     def __call__(self, step):
-        now = time.monotonic()
+        now = time.perf_counter()
         if self.deadline is not None and now < self.deadline:
             time.sleep(self.deadline - now)
-        self.deadline = max(self.deadline or now, time.monotonic() - self.dt) + self.dt
+        self.deadline = max(self.deadline or now, time.perf_counter() - self.dt) + self.dt
         if step % self.control_substeps:
             self.backend.physics_group.advance(1)
             return

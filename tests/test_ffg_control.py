@@ -162,7 +162,7 @@ class FFGMappingTests(unittest.TestCase):
     def test_native_thumb_opposition_reduces_travel_as_either_finger_bends(self):
         endpoints = {
             "h1_2": ((1.0, 0.4), (1.0, 0.4)),
-            "gr1_t2": ((-1.2, -0.48), (-1.2, -0.48)),
+            "gr1_t2": ((-1.2, -0.95), (-1.2, -0.95)),
             "g1": ((-0.8, -0.4), (0.8, 0.4)),
         }
         yaw_channel = CHANNEL_NAMES.index("thumb_rotation_side_1")

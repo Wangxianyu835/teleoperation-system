@@ -1698,12 +1698,16 @@ class TaskScene:
                                     targetPosition=angle, force=force,
                                     physicsClientId=self.client)
 
-    def _freeze_task_objects_for_settle(self) -> dict:
-        """Keep the bimanual pot assembly intact while the robot initializes."""
+    def _freeze_task_objects_for_settle(self, *, freeze_pushcube: bool = False) -> dict:
+        """Hold props that could be displaced while the robot initializes."""
         frozen = {}
-        if self.name != "potbimanual":
+        if self.name == "potbimanual":
+            keys = ("pot", "handle_l", "handle_r")
+        elif freeze_pushcube:
+            keys = ("cube",)
+        else:
             return frozen
-        for key in ("pot", "handle_l", "handle_r"):
+        for key in keys:
             body = self.task.objects.get(key)
             if body is None:
                 continue
@@ -3158,6 +3162,85 @@ class TaskScene:
             "table_dx_m": round(table_dx, 4),
         }
 
+    def increase_pushcube_table_clearance(self, *, side: str) -> None:
+        """Increase the final robot-to-table gap after camera layout adjustments."""
+        table = self.task.objects[TABLE_KEY]
+        edge = float(aabb(self.client, table)[0][0])
+        if self.robot == "gr1_t2":
+            # Match the near edge of the reference trial with the cube on the table.
+            # The default normalization moves it out to 0.29 m with a frozen cube.
+            original_edge = 0.2103
+            table_shift = [original_edge - edge, 0.0, 0.0]
+            for body in (*self.task.objects.values(), *self.extra_bodies):
+                move_body(self.client, body, table_shift)
+            edge = original_edge
+            self.report["camera_table_normalized"]["near_edge_m"] = round(edge, 4)
+        base_before = float(body_pose(self.client, self.robot_id)[0][0])
+        offset = np.array([-0.10, 0.0, 0.0])
+        move_body(self.client, self.robot_id, offset)
+        self.shoulder = np.asarray(self.shoulder) + offset
+
+        ik = self._ik_solver()
+        table_low, table_high = aabb(self.client, table)
+        reach = {}
+        hand_side = side if side in ("left", "right") else "right"
+        shoulder_y = p.getLinkState(self.robot_id, ik.shoulder_link[hand_side],
+                                    physicsClientId=self.client)[4][1]
+        points = {key: body_pose(self.client, self.task.objects[key])[0] for key in ("cube", "target")}
+        center_y = 0.5 * (points["cube"][1] + points["target"][1])
+        shift_y = shoulder_y - center_y
+        best_y = 0.0
+        for key in ("cube", "target"):
+            body = self.task.objects[key]
+            point = points[key]
+            residual, checked_side = self._ik_residual_mm(ik, point, side=hand_side)
+            shift_x = 0.0
+            if residual > 15.0:
+                low, high = aabb(self.client, body)
+                support = float(low[0]) - edge
+                # Slide only as far as necessary, with the footprint still supported.
+                for amount in np.linspace(0.0, max(0.0, support - 0.01), 7)[1:]:
+                    candidate = point - np.array([amount, 0.0, 0.0])
+                    candidate_error, _ = self._ik_residual_mm(ik, candidate, side=hand_side)
+                    if candidate_error < residual:
+                        shift_x, residual = -float(amount), candidate_error
+                    if residual <= 15.0:
+                        break
+                if shift_x:
+                    move_body(self.client, body, [shift_x, 0.0, 0.0])
+            reach[key] = {"residual_mm": round(residual, 1), "side": checked_side,
+                          "object_dx_m": round(shift_x, 4)}
+            points[key] = point + [shift_x, 0.0, 0.0]
+        bounds = [aabb(self.client, self.task.objects[key]) for key in points]
+        shift_y = np.clip(shift_y,
+                          table_low[1] + 0.01 - min(low[1] for low, _ in bounds),
+                          table_high[1] - 0.01 - max(high[1] for _, high in bounds))
+        best_error = max(value["residual_mm"] for value in reach.values())
+        if best_error > 15.0:
+            for amount in np.linspace(0.0, shift_y, 5)[1:]:
+                errors = {key: self._ik_residual_mm(
+                    ik, point + [0.0, amount, 0.0], side=hand_side)[0]
+                    for key, point in points.items()}
+                error = max(errors.values())
+                if error < best_error:
+                    best_y, best_error = float(amount), error
+                    for key, value in errors.items():
+                        reach[key]["residual_mm"] = round(value, 1)
+                if best_error <= 15.0:
+                    break
+            if best_y:
+                for key in points:
+                    move_body(self.client, self.task.objects[key], [0.0, best_y, 0.0])
+        self._in_reach()
+        self.report["ffg_pushcube_clearance"] = {
+            "before_m": round(edge - base_before, 4),
+            "after_m": round(edge - body_pose(self.client, self.robot_id)[0][0], 4),
+            "robot_dx_m": float(offset[0]),
+            "objects_dy_m": round(best_y, 4),
+            "ik_reach": reach,
+        }
+        self.report["criteria_at_reset"] = bool(self.task.check_success())
+
 
     # -- 对外 ---------------------------------------------------------------
     def prepare(self, settle_steps: int = SETTLE_STEPS, shift: bool = True,
@@ -3179,7 +3262,8 @@ class TaskScene:
                 ik_comfort_fraction: float = 0.80,
                 camera_pushcube_target: bool = False,
                 ffg_forward_objects: tuple[str, ...] = (),
-                ffg_potbimanual_closer: bool = False) -> dict:
+                ffg_potbimanual_closer: bool = False,
+                ffg_pushcube_clearance: bool = False) -> dict:
 
 
         # SCENE_OPS 用的是**作者写的绝对坐标**（0.555 = 柜面 0.55 + 半厚 0.015），
@@ -3224,7 +3308,7 @@ class TaskScene:
         # Camera/replay actions only address arm + hand joints. Without holding the
         # rest of the body, gravity folds the legs into the arm path and the arm gets
         # blocked by its own robot before the task starts.
-        settle_frozen = self._freeze_task_objects_for_settle()
+        settle_frozen = self._freeze_task_objects_for_settle(freeze_pushcube=ffg_pushcube_clearance)
         try:
             self._settle(
                 settle_steps, hold=(ik_workspace or hold_robot))
@@ -7278,7 +7362,7 @@ class DualCameraPolicy:
 
 
 def build_actions(policy: str, env, path: str = None, steps: int = None,
-                  **options):
+                  *, prepared_ffg=None, **options):
     """按 policy 造动作流；``None`` = 每步不下发动作（idle）。
 
     ``camera`` 返回的不是数组而是 ``CameraPolicy``（可调用对象）：它每读一帧摄像头就
@@ -7293,7 +7377,8 @@ def build_actions(policy: str, env, path: str = None, steps: int = None,
 
             live = FFGTaskPolicy(env, ffg, arm_force=options["arm_force"],
                                  hand_force=options["hand_force"],
-                                 telemetry_path=options.get("telemetry_path"))
+                                 telemetry_path=options.get("telemetry_path"),
+                                 prepared=prepared_ffg)
             return live, {"policy": "camera", "source": "ffg_lta", "control_side": "both"}
         # VR 接口：数据采集层换成 Apple Vision Pro，下游（重定向/IK/抓取/判据/报告）不变。
         vr_ip = options.pop("vr_ip", None)
@@ -7982,6 +8067,14 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
         task_scene = None
         try:
             env.reset(randomize=False)
+            ffg = options.get("ffg") if policy == "camera" else None
+            prepared_ffg = None
+            if ffg:
+                from task_ffg import prepare_ffg_startup
+
+                prepared_ffg = prepare_ffg_startup(
+                    env, ffg["--ta-map"], arm_force=options["arm_force"],
+                    hand_force=options["hand_force"])
             precise_contact = enable_precise_contact_physics(env)
             report["meta"]["precise_contact"] = precise_contact
             if render:
@@ -7993,6 +8086,8 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                           or setup_gui_mouse_picking) else 0,
                     physicsClientId=env.client)
             scene_report = None
+            ffg_pushcube_clearance = bool(
+                ffg and task_name == "pushcube" and robot in ("h1_2", "gr1_t2"))
             if scene:
                 workspace = (camera_workspace_profile(task_name)
                              if policy == "camera" else {})
@@ -8073,6 +8168,7 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                                                  if robot == "g1" and options.get("ffg") else ()),
                                              ffg_potbimanual_closer=(
                                                  task_name == "potbimanual" and bool(options.get("ffg"))),
+                                             ffg_pushcube_clearance=ffg_pushcube_clearance,
                                              ik_comfort_fraction=(
                                                  0.98 if policy == "camera"
                                                  and task_name == "pickplacecube"
@@ -8102,11 +8198,13 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                         scene_report["unused_arm_park"] = park_unused_camera_arm(
                             env, options.get("side", "right"))
 
-            if policy == "camera" and robot == "gr1_t2" and options.get("ffg"):
+            if ffg and robot == "gr1_t2":
                 from task_ffg import set_gr1_elbow_rest_pose
 
-                set_gr1_elbow_rest_pose(
-                    env, options["ffg"]["--ta-map"], arm_force=options["arm_force"])
+                set_gr1_elbow_rest_pose(env, prepared_ffg[1], arm_force=options["arm_force"])
+
+            if task_scene is not None and ffg_pushcube_clearance:
+                task_scene.increase_pushcube_table_clearance(side=options.get("side", "right"))
 
             camera_view = (
                 apply_camera_view(env, robot, camera_path) if render else {})
@@ -8139,7 +8237,7 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                           % (type(error).__name__, error), flush=True)
 
             actions, policy_meta = build_actions(policy, env, actions_path, max_steps,
-                                                 **options)
+                                                 prepared_ffg=prepared_ffg, **options)
             live = actions if callable(actions) else None
             timed_snapshots = []
             capture_after_step = None

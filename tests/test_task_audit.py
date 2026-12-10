@@ -117,7 +117,7 @@ class FFGTaskStartupTests(unittest.TestCase):
                 path.write_text(json.dumps(calibration(side)), encoding="utf-8")
                 config[f"--{side}-port"] = side
                 config[f"--{side}-calibration"] = path
-            EVAL.evaluate_task(
+            report = EVAL.evaluate_task(
                 "gr1_t2", "pushcube", 1, "camera", max_steps=25,
                 verbose=False, policy_options={
                     "side": "right", "ffg": config, "arm_force": 300,
@@ -126,6 +126,9 @@ class FFGTaskStartupTests(unittest.TestCase):
             )
             frames = [json.loads(line)["parts"] for line in telemetry.read_text().splitlines()]
 
+        clearance = report["trials"][0]["scene"]["ffg_pushcube_clearance"]
+        self.assertAlmostEqual(clearance["after_m"] - clearance["before_m"], 0.1, places=4)
+        self.assertFalse(report["trials"][0]["scene"]["criteria_at_reset"])
         self.assertEqual(len(frames), 4)
         for side in ("left", "right"):
             joint = f"{side}_elbow_pitch_joint"
@@ -137,6 +140,36 @@ class FFGTaskStartupTests(unittest.TestCase):
                     self.assertEqual(arm["status"], "initialized")
                     self.assertAlmostEqual(arm["target_rad"][index], expected)
                     self.assertLess(abs(arm["actual_rad"][index] - expected), np.deg2rad(1))
+
+    def test_h1_pushcube_does_not_snap_mimic_joints_on_first_frame(self):
+        from tests.test_ffg_replay import calibration
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("teleoperation.inputs.ffg.LiveFFG") as ffg,
+              patch("teleoperation.inputs.linker_ta_can.LinkerTACANSource.from_adapter") as ta):
+            ffg.return_value.latest.return_value = {}
+            ta.return_value.latest.return_value = {}
+            telemetry = Path(directory) / "telemetry.jsonl"
+            config = {"--ta-map": EVAL.ROOT / "configs/lta/h1_2-dual-elbow-hanging.json",
+                      "--ta-can": ("mock", "mock")}
+            for side in ("left", "right"):
+                path = Path(directory) / f"{side}.json"
+                path.write_text(json.dumps(calibration(side)), encoding="utf-8")
+                config[f"--{side}-port"] = side
+                config[f"--{side}-calibration"] = path
+            EVAL.evaluate_task("h1_2", "pushcube", 1, "camera", max_steps=25,
+                               verbose=False, policy_options={
+                                   "side": "right", "ffg": config, "arm_force": 200,
+                                   "hand_force": 600, "telemetry_path": str(telemetry),
+                               })
+            frames = [json.loads(line)["parts"] for line in telemetry.read_text().splitlines()]
+
+        self.assertEqual(len(frames), 4)
+        for frame in frames:
+            for side in ("left", "right"):
+                part = frame[f"{side}_hand"]
+                self.assertEqual(part["status"], "initialized")
+                np.testing.assert_allclose(part["actual_rad"], part["target_rad"], atol=np.deg2rad(1))
 
     def test_startup_collision_resumes_after_separation(self):
         from task_ffg import TaskRobotBackend
