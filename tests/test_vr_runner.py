@@ -89,6 +89,10 @@ class TaskCommandTests(unittest.TestCase):
         command = self._command("ffg", ffg={"--ffg-baudrate": 10000})
         self.assertEqual(command[command.index("--ffg-baudrate") + 1], "10000")
 
+    def test_ffg_physics_substeps_reach_the_worker_as_a_cli_value(self):
+        command = self._command("ffg", ffg={"--ffg-physics-substeps": 2})
+        self.assertEqual(command[command.index("--ffg-physics-substeps") + 1], "2")
+
     def test_ffg_mouse_picking_requires_the_explicit_flag(self):
         self.assertNotIn("--allow-gui-mouse-picking", self._command("ffg", ffg={}))
         command = self._command("ffg", ffg={}, allow_gui_mouse_picking=True)

@@ -236,8 +236,11 @@ def run_task(number: int, force: bool = False, robot: str = DEFAULT_ROBOT,
         validate_ffg_arguments(ffg)
     entry = _entry(number)
     out_root = _output_root(robot, source)
-    state_dir = out_root / "_state"
     figure_root = _figure_root(robot, source)
+    if source == "ffg" and ffg.get("--ffg-physics-substeps") == 2:
+        out_root = out_root.with_name(f"{out_root.name}_substeps2")
+        figure_root = out_root / "figures"
+    state_dir = out_root / "_state"
     out_root.mkdir(parents=True, exist_ok=True)
     state_dir.mkdir(parents=True, exist_ok=True)
     figure_paths = prepare_task(entry, figure_root)

@@ -20,12 +20,16 @@ def add_ffg_arguments(parser):
     group.add_argument("--ta-can", nargs=2, metavar=("INTERFACE", "CHANNEL"))
     group.add_argument("--ta-map", metavar="PATH", help="LTA mapping for the selected robot")
     group.add_argument("--ffg-baudrate", type=int, help="Serial baud rate for both FFG ports")
+    group.add_argument("--ffg-physics-substeps", type=int, choices=(2, 4),
+                       help="Bullet contact substeps for FFG trials (default: 4)")
 
 
 def ffg_arguments(args):
     values = {flag: getattr(args, flag[2:].replace("-", "_")) for flag in FFG_ARGUMENTS}
-    if args.ffg_baudrate is not None:
-        values["--ffg-baudrate"] = args.ffg_baudrate
+    for flag in ("--ffg-baudrate", "--ffg-physics-substeps"):
+        value = getattr(args, flag[2:].replace("-", "_"))
+        if value is not None:
+            values[flag] = value
     return values
 
 
@@ -35,6 +39,8 @@ def validate_ffg_arguments(values):
         raise ValueError("FFG + LTA requires " + ", ".join(missing))
     if values.get("--ffg-baudrate", 1) <= 0:
         raise ValueError("--ffg-baudrate must be positive")
+    if values.get("--ffg-physics-substeps", 4) not in (2, 4):
+        raise ValueError("--ffg-physics-substeps must be 2 or 4")
     for flag in ("--left-calibration", "--right-calibration", "--ta-map"):
         if not Path(values[flag]).is_file():
             raise ValueError(f"{flag}: file not found: {values[flag]}")

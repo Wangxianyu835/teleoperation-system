@@ -81,7 +81,7 @@ RUNNER = load_runner()
 
 
 class FFGTaskStartupTests(unittest.TestCase):
-    def test_ffg_worker_passes_mouse_picking_to_the_simulation(self):
+    def test_ffg_worker_passes_mouse_picking_and_physics_substeps_to_the_simulation(self):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "ffg.json"
             config.write_text("{}", encoding="utf-8")
@@ -92,6 +92,7 @@ class FFGTaskStartupTests(unittest.TestCase):
                     "--left-port", "COM1", "--right-port", "COM2",
                     "--left-calibration", str(config), "--right-calibration", str(config),
                     "--ta-can", "virtual", "test", "--ta-map", str(config),
+                    "--ffg-physics-substeps", "2",
                     "--render", "--allow-gui-mouse-picking",
                     "--json", str(Path(directory) / "report.json"),
                 ])
@@ -99,6 +100,8 @@ class FFGTaskStartupTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertTrue(evaluate.call_args.kwargs["render"])
         self.assertTrue(evaluate.call_args.kwargs["allow_gui_mouse_picking"])
+        self.assertEqual(evaluate.call_args.kwargs["policy_options"]["ffg"][
+            "--ffg-physics-substeps"], 2)
 
     def test_gr1_pushcube_starts_both_elbows_at_calibrated_rest(self):
         from tests.test_ffg_replay import calibration

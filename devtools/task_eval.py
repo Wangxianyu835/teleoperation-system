@@ -7682,10 +7682,10 @@ def robot_contact_summary(env) -> dict:
     return out
 
 
-def enable_precise_contact_physics(env) -> dict:
+def enable_precise_contact_physics(env, *, num_substeps: int = 4) -> dict:
     """Increase contact robustness for fast motorized finger links."""
     p.setPhysicsEngineParameter(
-        numSubSteps=4,
+        numSubSteps=num_substeps,
         numSolverIterations=120,
         allowedCcdPenetration=1e-6,
         contactBreakingThreshold=0.01,
@@ -8068,7 +8068,8 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                 prepared_ffg = prepare_ffg_startup(
                     env, ffg["--ta-map"], arm_force=options["arm_force"],
                     hand_force=options["hand_force"])
-            precise_contact = enable_precise_contact_physics(env)
+            num_substeps = ffg.get("--ffg-physics-substeps", 4) if ffg else 4
+            precise_contact = enable_precise_contact_physics(env, num_substeps=num_substeps)
             report["meta"]["precise_contact"] = precise_contact
             if render:
                 # GUI picking can teleport task objects outside robot control.
