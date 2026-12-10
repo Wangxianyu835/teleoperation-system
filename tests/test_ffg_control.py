@@ -228,8 +228,14 @@ class FFGMappingTests(unittest.TestCase):
                 prefix = side[0].upper()
                 yaw_name = f"{prefix}_thumb_proximal_yaw_joint"
                 pitch_name = f"{prefix}_thumb_proximal_pitch_joint"
+                pinch_angles = open_angles.copy()
+                for channel, closure in (("thumb_rotation_side_1", 0.85),
+                                         ("thumb_flex_2", 0.49), ("index_root_flex", 0.65)):
+                    pinch_angles[CHANNEL_NAMES.index(channel)] += sign * 0.5 * closure
+                pinch_yaw, pinch_pitch = (-0.56, 0.74) if side == "left" else (-0.45, 0.85)
                 for angles, yaw_target, pitch_target in (
                     (open_angles, 0.0, 0.0), (opose_angles, -1.4, pitch), (fist_angles, -1.4, 0.75),
+                    (pinch_angles, pinch_yaw, pinch_pitch),
                 ):
                     result, _ = mapper.map(FFGSample(0, 0, side, angles))
                     named = result.named_positions()

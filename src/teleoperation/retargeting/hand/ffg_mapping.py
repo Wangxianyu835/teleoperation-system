@@ -211,6 +211,23 @@ class FFGJointMapper:
         self.joint_indices = np.asarray(joint_indices, dtype=np.intp)
         self._open_targets = np.asarray(open_angles)
         self._travel = np.asarray(travel)
+        self._index_pinch = None
+        if "index_pinch_thumb_rad" in profile:
+            pinch_channels = ("thumb_rotation_side_1", "thumb_flex_2", "index_root_flex",
+                              "middle_root_flex", "ring_root_flex", "pinky_root_flex")
+            if spec.hand_model != "gr1_t2":
+                raise ValueError("Index pinch thumb targets require a GR1-T2 mapping")
+            targets = np.asarray(profile["index_pinch_thumb_rad"], dtype=float)
+            prefix = spec.side[0].upper()
+            thumb_indices = np.array([spec.independent_joint_names.index(f"{prefix}_thumb_proximal_{axis}_joint")
+                                      for axis in ("yaw", "pitch")])
+            if (targets.shape != (2,) or not np.isfinite(targets).all()
+                    or np.any(targets < self.lower[thumb_indices])
+                    or np.any(targets > self.upper[thumb_indices])):
+                raise ValueError("Index pinch requires thumb yaw and pitch targets within their joint limits")
+            if all(channel in self.channels for channel in pinch_channels):
+                self._index_pinch = (tuple(self.channels.index(channel) for channel in pinch_channels),
+                                     thumb_indices, targets)
         self._thumb_grasp_targets = None
         if "thumb_grasp_targets_rad" in profile:
             targets = profile["thumb_grasp_targets_rad"]
@@ -293,6 +310,16 @@ class FFGJointMapper:
                     grasp_pose = targets[:, 0] + (targets[:, 1] - targets[:, 0]) * (
                         (thumb_flexion - 0.49) / 0.51)
                 positions[indices] += grasp * (grasp_pose - positions[indices])
+        if self._index_pinch is not None:
+            bindings, thumb_indices, targets = self._index_pinch
+            yaw, pitch, index, middle, ring, pinky = fraction[list(bindings)]
+            # Reorient both thumb axes together when the index and thumb close
+            # while the remaining fingers are open. Fade back into the wrap grip.
+            strength = (np.interp(yaw, (0.35, 0.8), (0., 1.))
+                        * np.interp(pitch, (0.20, 0.48), (0., 1.))
+                        * np.interp(index, (0.22, 0.55), (0., 1.))
+                        * np.interp(max(middle, ring, pinky), (0.19, 0.45), (1., 0.)))
+            positions[thumb_indices] += strength * (targets - positions[thumb_indices])
         positions = np.clip(positions, self.lower, self.upper)
         return HandJointResult(
             *self.spec.key, self.spec.spec_hash, self.spec.independent_joint_names,
