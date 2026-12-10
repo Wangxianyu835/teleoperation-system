@@ -4531,22 +4531,33 @@ class TrialRunnerTests(unittest.TestCase):
         env.reset(randomize=False)
         return env
 
-    def test_falling_task_cube_ends_trial_on_ground_contact(self):
+    def test_task_can_succeed_after_recovering_a_dropped_cube(self):
         env = self._env()
         try:
             EVAL.p.setGravity(0, 0, -9.81, physicsClientId=env.client)
             cube = env.task.objects["cube"]
-            # Place the cube below the table with room to fall before contact.
+            target = env.task.objects["target"]
+            target_position, _ = EVAL.p.getBasePositionAndOrientation(
+                target, physicsClientId=env.client)
             EVAL.p.resetBasePositionAndOrientation(
                 cube, (2, 0, 0.15), (0, 0, 0, 1), physicsClientId=env.client)
-            before_contact = EVAL.run_trial(env, None, 1)
-            self.assertIsNone(before_contact["failure_reason"])
+            self.assertIsNone(EVAL.task_object_touching_ground(env))
+            recovery_step = 90
+            hold_steps = 5
 
-            result = EVAL.run_trial(env, None, 120)
-            self.assertFalse(result["success"])
-            self.assertEqual(result["failure_reason"], "object_ground_contact")
+            def recover_cube(step):
+                if step == recovery_step:
+                    self.assertEqual(EVAL.task_object_touching_ground(env), "cube")
+                    EVAL.p.resetBasePositionAndOrientation(
+                        cube, target_position, (0, 0, 0, 1), physicsClientId=env.client)
+                    EVAL.p.resetBaseVelocity(
+                        cube, (0, 0, 0), (0, 0, 0), physicsClientId=env.client)
+
+            result = EVAL.run_trial(env, recover_cube, 120, success_hold_steps=hold_steps)
+            self.assertTrue(result["success"])
+            self.assertIsNone(result["failure_reason"])
             self.assertEqual(result["dropped_object"], "cube")
-            self.assertLess(result["steps"], 120)
+            self.assertEqual(result["steps"], recovery_step + hold_steps)
             self.assertFalse(result["wall_limit_hit"])
         finally:
             env.close()

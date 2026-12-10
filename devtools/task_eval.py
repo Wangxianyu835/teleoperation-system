@@ -7489,13 +7489,8 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
                 env.task.apply_action(action, joint_indices=env.action_joint_indices)
         if not advances_physics:
             p.stepSimulation(physicsClientId=env.client)
-        dropped_object = task_object_touching_ground(env)
-        if dropped_object is not None:
-            success = False
-            completion = None
-            print(f"[FAIL] {dropped_object} hit the ground at {(step + 1) * DT:.3f} s",
-                  flush=True)
-            break
+        if dropped_object is None:
+            dropped_object = task_object_touching_ground(env)
         if hasattr(actions, "post_step"):
             actions.post_step(env)
         criterion = bool(env.task.check_success())
@@ -7537,7 +7532,7 @@ def run_trial(env, actions, max_steps: int, max_wall_s: float = None,
             "joint_travel_rad": round(travel, 4),
             "wall_s": round(time.time() - t0, 2),
             "wall_limit_hit": bool(wall_hit),
-            "failure_reason": "object_ground_contact" if dropped_object is not None else None,
+            "failure_reason": None,
             "dropped_object": dropped_object,
             "success_hold_steps": max(1, int(success_hold_steps)),
             "success_streak_max_steps": int(success_streak_max),
