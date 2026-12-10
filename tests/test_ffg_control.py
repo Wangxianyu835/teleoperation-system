@@ -193,7 +193,9 @@ class FFGMappingTests(unittest.TestCase):
 
                     self.assertAlmostEqual(yaw_at(open_angles), 0.0)
                     self.assertAlmostEqual(yaw_at(opposed), full_yaw)
-                    self.assertAlmostEqual(yaw_at(fist_angles), flexed_yaw)
+                    flexed = fist_angles.copy()
+                    flexed[CHANNEL_NAMES.index("thumb_flex_2")] = open_angles[CHANNEL_NAMES.index("thumb_flex_2")]
+                    self.assertAlmostEqual(yaw_at(flexed), flexed_yaw)
                     segment = "tip" if model == "g1" else "root"
                     for finger in ("index", "middle"):
                         channel = CHANNEL_NAMES.index(f"{finger}_{segment}_flex")
@@ -204,8 +206,8 @@ class FFGMappingTests(unittest.TestCase):
                         bending[channel] = fist_angles[channel]
                         self.assertAlmostEqual(yaw_at(bending), flexed_yaw)
 
-    def test_gr1_opose_reaches_the_thumb_targets_with_flexed_fingers(self):
-        for side, sign, pitch in (("left", -1, 0.65), ("right", 1, 0.57)):
+    def test_gr1_distinguishes_thumb_targets_for_wrap_grasp_and_index_pinch(self):
+        for side, sign in (("left", -1), ("right", 1)):
             with self.subTest(side=side):
                 spec = load_hand_spec("gr1_t2", side)
                 open_angles = np.ones(len(CHANNEL_NAMES))
@@ -233,8 +235,11 @@ class FFGMappingTests(unittest.TestCase):
                                          ("thumb_flex_2", 0.49), ("index_root_flex", 0.65)):
                     pinch_angles[CHANNEL_NAMES.index(channel)] += sign * 0.5 * closure
                 pinch_yaw, pinch_pitch = (-0.56, 0.74) if side == "left" else (-0.45, 0.85)
+                wrap_angles = fist_angles.copy()
+                wrap_angles[CHANNEL_NAMES.index("thumb_flex_2")] = 1 + sign * 0.5 * 0.49
                 for angles, yaw_target, pitch_target in (
-                    (open_angles, 0.0, 0.0), (opose_angles, -1.4, pitch), (fist_angles, -1.4, 0.75),
+                    (open_angles, 0.0, 0.0), (wrap_angles, -1.74, 0.70),
+                    (fist_angles, -1.74, 0.77),
                     (pinch_angles, pinch_yaw, pinch_pitch),
                 ):
                     result, _ = mapper.map(FFGSample(0, 0, side, angles))

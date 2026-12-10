@@ -3,6 +3,10 @@
   "layout_id": "ffg_raw21_5_4_4_4_4_v1",
   "hand_model": "gr1_t2",
   "side": "left",
+  "thumb_grasp_targets_rad": {
+    "L_thumb_proximal_yaw_joint": [-1.74, -1.74],
+    "L_thumb_proximal_pitch_joint": [0.70, 0.77]
+  },
   "index_pinch_thumb_rad": [-0.56, 0.74],
   "bindings": [
     {"channel": "index_root_flex", "joint": "L_index_proximal_joint", "open_target_rad": 0, "fist_target_rad": -1.25},

@@ -231,20 +231,33 @@ class FFGJointMapper:
         self._thumb_grasp_targets = None
         if "thumb_grasp_targets_rad" in profile:
             targets = profile["thumb_grasp_targets_rad"]
-            if spec.hand_model != "l21" or not isinstance(targets, dict):
-                raise ValueError("Thumb grasp targets require an L21 mapping")
-            indices = [spec.independent_joint_names.index(name) for name in L21_THUMB_GRASP_JOINTS]
-            angles = np.asarray([targets.get(name) for name in L21_THUMB_GRASP_JOINTS], dtype=float)
-            if (angles.shape != (4, 2) or not np.isfinite(angles).all()
+            if spec.hand_model == "l21":
+                joints = L21_THUMB_GRASP_JOINTS
+                yaw_joint, pitch_joint = joints[:2]
+                self._wrap_finger_channels = ()
+            elif spec.hand_model == "gr1_t2":
+                prefix = spec.side[0].upper()
+                yaw_joint = f"{prefix}_thumb_proximal_yaw_joint"
+                pitch_joint = f"{prefix}_thumb_proximal_pitch_joint"
+                joints = (yaw_joint, pitch_joint)
+                self._wrap_finger_channels = tuple(
+                    CHANNEL_NAMES.index(f"{finger}_root_flex") for finger in ("middle", "ring", "pinky"))
+            else:
+                raise ValueError("Thumb grasp targets require an L21 or GR1-T2 mapping")
+            if not isinstance(targets, dict):
+                raise ValueError("Thumb grasp targets must be an object keyed by joint name")
+            indices = [spec.independent_joint_names.index(name) for name in joints]
+            angles = np.asarray([targets.get(name) for name in joints], dtype=float)
+            if (angles.shape != (len(joints), 2) or not np.isfinite(angles).all()
                     or np.any(angles < self.lower[indices, None])
                     or np.any(angles > self.upper[indices, None])):
                 raise ValueError("Each thumb grasp joint needs two targets within its URDF limits")
-            if self._thumb_yaw_flexion is not None and "thumb_cmc_pitch" in self.joints:
+            if self._thumb_yaw_flexion is not None and pitch_joint in self.joints:
                 active = np.isin(indices, self.joint_indices)
                 self._thumb_grasp_indices = np.asarray(indices)[active]
                 self._thumb_grasp_targets = angles[active]
-                self._thumb_pitch_binding = self.joints.index("thumb_cmc_pitch")
-                self._thumb_yaw_binding = self.joints.index("thumb_cmc_yaw")
+                self._thumb_pitch_binding = self.joints.index(pitch_joint)
+                self._thumb_yaw_binding = self.joints.index(yaw_joint)
         if self._thumb_yaw_flexion is not None:
             # L21 measures flexion from its zero pose. Native hands may use
             # nonzero opening angles and offsets on coupled joints.
@@ -298,8 +311,13 @@ class FFGJointMapper:
             if self._thumb_grasp_targets is not None:
                 thumb_flexion = np.clip(fraction[self._thumb_pitch_binding], 0.0, 1.0)
                 thumb_opposition = fraction[self._thumb_yaw_binding]
+                wrap = finger_curl
+                if self._wrap_finger_channels:
+                    # Require at least two of the other fingers to curl for a wrap.
+                    flexion = np.nan_to_num(fractions[list(self._wrap_finger_channels)], nan=0.)
+                    wrap *= np.interp(np.median(flexion), (0.20, 0.38), (0., 1.))
                 # Blend only when the glove commands both thumb flexion and opposition.
-                grasp = (finger_curl
+                grasp = (wrap
                          * np.interp(thumb_opposition, (0.4, 0.9), (0.0, 1.0))
                          * np.interp(thumb_flexion, (0.25, 0.45), (0.0, 1.0)))
                 indices = self._thumb_grasp_indices
