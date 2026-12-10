@@ -33,6 +33,10 @@ POSITION_QUERY_COMMAND_VALUES = {
     CommandCode.POSITION_QUERY.value,
     CommandCode.COMPRESSED_POSITION_QUERY.value,
 }
+POSITION_RESPONSE_COMMAND_VALUES = POSITION_QUERY_COMMAND_VALUES | {
+    CommandCode.A3_POSITION.value,
+    CommandCode.A6_POSITION.value,
+}
 DEFAULT_POSITION_QUERY_COMMAND = CommandCode.POSITION_QUERY.value
 POSITION_QUERY_COMPRESSED_MIN_VERSION = (2, 1, 5)
 PRODUCT_VERSION_QUERY_FIRMWARE = (3, 1, 3)
@@ -632,6 +636,7 @@ class SerialConnection:
     def __init__(self, logger: Optional['Logger'] = None, isdebug: bool = False):
         self.serial_port: Optional[serial.Serial] = None
         self.running = Event()
+        self._stop_requested = Event()
         self.thread: Optional[Thread] = None
         self.logger = logger
         self.isdebug = isdebug
@@ -663,6 +668,11 @@ class SerialConnection:
             return False
 
     def close(self) -> None:
+        self._stop_requested.set()
+        worker = self.thread
+        if worker and worker.is_alive() and worker is not threading.current_thread():
+            # Keep the port open while the worker reads its last outstanding reply.
+            worker.join(timeout=1.0)
         self.running.clear()
         serial_port = self.serial_port
         if serial_port and serial_port.is_open:
@@ -678,8 +688,8 @@ class SerialConnection:
                 pass
         self.serial_port = None
 
-        if self.thread and self.thread.is_alive() and self.thread is not threading.current_thread():
-            self.thread.join(timeout=1.0)
+        if worker and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=1.0)
 
     def start(self, data_callback: Callable[[array.array], None], 
               query_callback: Callable[[], Optional[bytes]],
@@ -687,6 +697,7 @@ class SerialConnection:
         if self.thread and self.thread.is_alive():
             return
         self._write_callback = write_callback
+        self._stop_requested.clear()
         self.running.set()
         self.thread = Thread(target=self._run, args=(data_callback, query_callback), daemon=True)
         self.thread.start()
@@ -722,6 +733,7 @@ class SerialConnection:
              query_callback: Callable[[], Optional[bytes]]) -> None:
         parser = FrameParser()
         sendcount = 0
+        reply_deadline = None
         
         while self.running.is_set():
             try:
@@ -758,12 +770,20 @@ class SerialConnection:
                             if parser.process_byte(byte):
                                 if data_callback:
                                     data_callback(parser.frame_buf)
+                                if parser.frame_buf[1] in POSITION_RESPONSE_COMMAND_VALUES:
+                                    reply_deadline = None
                                 parser.reset()
 
-                # 发送查询
-                if query_callback:
+                if reply_deadline is not None and time.monotonic() >= reply_deadline:
+                    reply_deadline = None
+                    parser.reset()
+
+                if self._stop_requested.is_set():
+                    if reply_deadline is None:
+                        break
+                elif query_callback:
                     sendcount += 1
-                    if sendcount > self.query_interval:
+                    if sendcount > self.query_interval and reply_deadline is None:
                         query_data = query_callback()
                         if query_data:
                             write_callback = self._write_callback
@@ -771,6 +791,7 @@ class SerialConnection:
                                 write_callback(query_data)
                             elif self.serial_port:
                                 self.serial_port.write(query_data)
+                            reply_deadline = time.monotonic() + RESPONSE_WAIT
                         sendcount = 0
 
                 time.sleep(READ_INTERVAL)

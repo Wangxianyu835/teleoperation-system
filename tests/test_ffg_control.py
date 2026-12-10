@@ -1,10 +1,12 @@
 import importlib.util
 import json
 import logging
+import struct
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 import numpy as np
@@ -21,6 +23,81 @@ from teleoperation.robots.hand_spec import load_hand_spec
 
 
 class FFGSerialTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("serial"), "pyserial is required")
+    def test_reopen_after_waiting_for_pending_wireless_position_reply(self):
+        from ffg_capture.transport.vendor import linkerforce
+
+        version_frame = linkerforce.FrameHandler.pack_data(0x01, struct.pack("<IB", 20105, 1))
+        position_frame = bytes.fromhex(
+            "5d 05 2a 1a 52 55 58 1d 41 f3 57 80 48 bd 20 ad 28 65 7d ef 4b 80 21 07 26 "
+            "61 7e 13 56 d0 1d 98 29 24 7d c2 55 37 21 03 27 99 7c 19 4e 5d"
+        )
+        sessions = []
+
+        class WirelessSerial:
+            def __init__(self, **kwargs):
+                self.is_open = True
+                self.reply = b""
+                self.polls_before_reply = 0
+                self.position_requests = 0
+                self.second_position_requested = Event()
+                self.commands = []
+                self.overlapping_requests = 0
+                self.closed_with_pending_reply = False
+                sessions.append(self)
+
+            @property
+            def in_waiting(self):
+                if self.polls_before_reply:
+                    self.polls_before_reply -= 1
+                    return 0
+                return len(self.reply)
+
+            def read(self, size):
+                data, self.reply = self.reply[:size], self.reply[size:]
+                return data
+
+            def write(self, data):
+                command = data[1]
+                self.commands.append(command)
+                if self.reply:
+                    self.overlapping_requests += 1
+                    return len(data)
+                self.reply = version_frame if command == 0x01 else position_frame
+                self.polls_before_reply = 10
+                if command == 0x05:
+                    self.position_requests += 1
+                    if self.position_requests == 2:
+                        self.second_position_requested.set()
+                return len(data)
+
+            def reset_input_buffer(self):
+                self.reply = b""
+
+            def reset_output_buffer(self):
+                pass
+
+            def close(self):
+                self.closed_with_pending_reply = bool(self.reply)
+                self.is_open = False
+
+        config = DeviceConfig(port="COM18", side="right", baudrates=(1_000_000,))
+        with patch.object(linkerforce.serial, "Serial", WirelessSerial):
+            for _ in range(2):
+                source = FFGSource(config, logging.getLogger(__name__))
+                try:
+                    source.start()
+                    self.assertIsNotNone(source.read(timeout_s=0.5))
+                    self.assertTrue(sessions[-1].second_position_requested.wait(0.5))
+                finally:
+                    source.stop()
+
+        for session in sessions:
+            self.assertEqual(session.commands, [0x01, 0x05, 0x05])
+            self.assertEqual(session.overlapping_requests, 0)
+            self.assertFalse(session.closed_with_pending_reply)
+            self.assertFalse(session.is_open)
+
     @unittest.skipUnless(importlib.util.find_spec("serial"), "pyserial is required")
     def test_open_error_is_reported_through_the_vendor_log_callback(self):
         import serial

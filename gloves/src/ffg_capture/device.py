@@ -188,7 +188,6 @@ class FFGDevice:
                 return False
 
             reader.start()
-            reader.write_packet(reader.pack_01_data())
             self._reader = reader
             self._port = port
             self._baudrate = baudrate
