@@ -1,0 +1,113 @@
+{
+  "schema": "linker_ta_native_v1",
+  "source": "linker_ta_can_device_rad",
+  "robot": "gr1_t2",
+  "rest_pose_rad": {
+    "left": {
+      "left_shoulder_pitch_joint": 0.001745329,
+      "left_shoulder_roll_joint": -0.080285146,
+      "left_elbow_pitch_joint": -0.089011792
+    },
+    "right": {
+      "right_shoulder_pitch_joint": 0.001745329,
+      "right_shoulder_roll_joint": 0.082030475,
+      "right_elbow_pitch_joint": -0.089011792
+    }
+  },
+  "left": [
+    {
+      "source": "joint64",
+      "target": "left_elbow_pitch_joint",
+      "source_zero_rad": -0.08377580409572793,
+      "target_zero_rad": null,
+      "gain": 1
+    },
+    {
+      "source": "joint61",
+      "target": "left_shoulder_pitch_joint",
+      "source_zero_rad": -0.001745329251994221,
+      "gain": 1.0
+    },
+    {
+      "source": "joint62",
+      "target": "left_shoulder_roll_joint",
+      "source_zero_rad": 0.012217304763960435,
+      "gain": 1.0
+    },
+    {
+      "source": "joint63",
+      "target": "left_shoulder_yaw_joint",
+      "source_zero_rad": 0.0,
+      "gain": -1.0
+    },
+    {
+      "source": "joint65",
+      "target": "left_wrist_yaw_joint",
+      "source_zero_rad": 0.05235987755982974,
+      "gain": -1.0,
+      "target_zero_rad": 0.0
+    },
+    {
+      "source": "joint67",
+      "target": "left_wrist_roll_joint",
+      "source_zero_rad": 0.03839724354387508,
+      "gain": 0.9,
+      "target_zero_rad": 0.0
+    },
+    {
+      "source": "joint66",
+      "target": "left_wrist_pitch_joint",
+      "source_zero_rad": 0.006981317007977328,
+      "gain": 1.0,
+      "target_zero_rad": 0.0
+    }
+  ],
+  "right": [
+    {
+      "source": "joint54",
+      "target": "right_elbow_pitch_joint",
+      "source_zero_rad": 0.013962634015954656,
+      "target_zero_rad": null,
+      "gain": -1
+    },
+    {
+      "source": "joint51",
+      "target": "right_shoulder_pitch_joint",
+      "source_zero_rad": 0.022689280275926205,
+      "gain": -1.0
+    },
+    {
+      "source": "joint52",
+      "target": "right_shoulder_roll_joint",
+      "source_zero_rad": 0.003490658503988442,
+      "gain": 1.0
+    },
+    {
+      "source": "joint53",
+      "target": "right_shoulder_yaw_joint",
+      "source_zero_rad": -0.4398229715025712,
+      "gain": -1.0
+    },
+    {
+      "source": "joint55",
+      "target": "right_wrist_yaw_joint",
+      "source_zero_rad": 0.08028514559173905,
+      "gain": -1.0,
+      "target_zero_rad": 0.0
+    },
+    {
+      "source": "joint57",
+      "target": "right_wrist_roll_joint",
+      "source_zero_rad": -0.07679448708775061,
+      "gain": 0.9,
+      "target_zero_rad": 0.0
+    },
+    {
+      "source": "joint56",
+      "target": "right_wrist_pitch_joint",
+      "source_zero_rad": 0.2617993877991496,
+      "gain": -1.0,
+      "target_zero_rad": 0.0
+    }
+  ]
+}

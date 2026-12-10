@@ -133,7 +133,8 @@ class FFGJointMapper:
         open_angles, travel = [], []
         seen_channels, seen_joints = set(), set()
         self._thumb_yaw_flexion = None
-        self._extended_thumb_yaw = None
+        self._thumb_yaw_opose = None
+        self._opose_targets = []
         for binding in bindings:
             if not isinstance(binding, dict):
                 raise ValueError("Each FFG mapping binding must be an object")
@@ -173,15 +174,27 @@ class FFGJointMapper:
                     raise ValueError("Flexed-fingers target requires thumb yaw and reduced travel in the same direction")
                 self._thumb_yaw_flexion = (joint_index, start, (flexed_target - start) / (target - start))
                 self._opposition_fingers = fingers
-                use_opose = binding.get("extended_fingers_use_opose", False)
-                if not isinstance(use_opose, bool):
-                    raise ValueError("extended_fingers_use_opose must be boolean")
-                if use_opose:
+                extended_opose = binding.get("extended_fingers_use_opose", False)
+                flexed_opose = binding.get("flexed_fingers_use_opose", False)
+                if not isinstance(extended_opose, bool) or not isinstance(flexed_opose, bool):
+                    raise ValueError("Thumb O-pose switches must be boolean")
+                if extended_opose or flexed_opose:
                     opose_fraction = self.calibration.opose_fraction(channel_index)
                     if opose_fraction is None:
                         LOGGER.warning("No usable O-pose for %s; using the open-to-fist span", channel)
                     else:
-                        self._extended_thumb_yaw = (len(joints), opose_fraction)
+                        self._thumb_yaw_opose = (len(joints),
+                                                opose_fraction if extended_opose else 1.0,
+                                                opose_fraction if flexed_opose else 1.0)
+            if "opose_target_rad" in binding:
+                opose_target = binding["opose_target_rad"]
+                if (type(opose_target) not in (int, float) or not np.isfinite(opose_target)
+                        or not min(start, target) <= opose_target <= max(start, target)):
+                    raise ValueError(f"O-pose target for {joint!r} must lie between open and fist targets")
+                opose_fraction = self.calibration.opose_fraction(channel_index)
+                if opose_fraction is not None and opose_fraction < 1.0:
+                    self._opose_targets.append((len(joints), joint_index, opose_fraction,
+                                                (start, opose_target, target)))
             channels.append(channel)
             joints.append(joint)
             channel_indices.append(channel_index)
@@ -244,6 +257,8 @@ class FFGJointMapper:
         fraction = fractions[self.channel_indices]
         positions = self.reference.copy()
         positions[self.joint_indices] = self._open_targets + np.clip(fraction, 0.0, 1.0) * self._travel
+        for binding_index, joint_index, opose_fraction, targets in self._opose_targets:
+            positions[joint_index] = np.interp(fraction[binding_index], (0., opose_fraction, 1.), targets)
         if self._thumb_yaw_flexion is not None:
             yaw_index, open_yaw, flexed_scale = self._thumb_yaw_flexion
             named = self.spec.expand(positions)
@@ -256,10 +271,12 @@ class FFGJointMapper:
             finger_curl = np.interp(finger_flexion, (0.16, 0.50), (0.0, 1.0))
             extended_yaw = positions[yaw_index]
             flexed_yaw = open_yaw + flexed_scale * (extended_yaw - open_yaw)
-            if self._extended_thumb_yaw is not None:
-                binding_index, opose_fraction = self._extended_thumb_yaw
-                extended_fraction = np.clip(fraction[binding_index] / opose_fraction, 0.0, 1.0)
-                extended_yaw = open_yaw + extended_fraction * self._travel[binding_index]
+            if self._thumb_yaw_opose is not None:
+                binding_index, extended_span, flexed_span = self._thumb_yaw_opose
+                progress = fraction[binding_index]
+                yaw_travel = self._travel[binding_index]
+                extended_yaw = open_yaw + np.clip(progress / extended_span, 0.0, 1.0) * yaw_travel
+                flexed_yaw = open_yaw + np.clip(progress / flexed_span, 0.0, 1.0) * yaw_travel * flexed_scale
             positions[yaw_index] = extended_yaw + finger_curl * (flexed_yaw - extended_yaw)
             if self._thumb_grasp_targets is not None:
                 thumb_flexion = np.clip(fraction[self._thumb_pitch_binding], 0.0, 1.0)

@@ -162,7 +162,7 @@ class FFGMappingTests(unittest.TestCase):
     def test_native_thumb_opposition_reduces_travel_as_either_finger_bends(self):
         endpoints = {
             "h1_2": ((1.0, 0.4), (1.0, 0.4)),
-            "gr1_t2": ((-1.2, -0.95), (-1.2, -0.95)),
+            "gr1_t2": ((-1.55, -1.4), (-1.55, -1.4)),
             "g1": ((-0.8, -0.4), (0.8, 0.4)),
         }
         yaw_channel = CHANNEL_NAMES.index("thumb_rotation_side_1")
@@ -203,6 +203,38 @@ class FFGMappingTests(unittest.TestCase):
                         self.assertLess(abs(yaw_at(bending)), abs(full_yaw))
                         bending[channel] = fist_angles[channel]
                         self.assertAlmostEqual(yaw_at(bending), flexed_yaw)
+
+    def test_gr1_opose_reaches_the_thumb_targets_with_flexed_fingers(self):
+        for side, sign, pitch in (("left", -1, 0.65), ("right", 1, 0.57)):
+            with self.subTest(side=side):
+                spec = load_hand_spec("gr1_t2", side)
+                open_angles = np.ones(len(CHANNEL_NAMES))
+                fist_angles = open_angles + sign * 0.5
+                opose_angles = fist_angles.copy()
+                opose_angles[CHANNEL_NAMES.index("thumb_rotation_side_1")] = 1 + sign * 0.4
+                opose_angles[CHANNEL_NAMES.index("thumb_flex_2")] = 1 + sign * 0.2
+                calibration = {
+                    "schema_version": "ffg_raw_calibration_v2",
+                    "device": {"side": side},
+                    "unit": "rad",
+                    "channel_names": list(CHANNEL_NAMES),
+                    "anchors": {
+                        name: {"stable": True, "positions_rad": angles}
+                        for name, angles in (("open", open_angles), ("opose", opose_angles),
+                                             ("fist", fist_angles))
+                    },
+                }
+                mapper = make_mapper(spec, calibration)
+                prefix = side[0].upper()
+                yaw_name = f"{prefix}_thumb_proximal_yaw_joint"
+                pitch_name = f"{prefix}_thumb_proximal_pitch_joint"
+                for angles, yaw_target, pitch_target in (
+                    (open_angles, 0.0, 0.0), (opose_angles, -1.4, pitch), (fist_angles, -1.4, 0.75),
+                ):
+                    result, _ = mapper.map(FFGSample(0, 0, side, angles))
+                    named = result.named_positions()
+                    self.assertAlmostEqual(named[yaw_name], yaw_target)
+                    self.assertAlmostEqual(named[pitch_name], pitch_target)
 
     def test_invalid_status_and_wrong_side_cannot_produce_joint_targets(self):
         mapper = self.make_mapper()
