@@ -7,6 +7,7 @@ const state = {
   selectedMode: "visionpro",
   currentRun: null,
   pollTimer: null,
+  staticMode: false,
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -540,11 +541,14 @@ async function init() {
         loadJSON("/api/inputs"),
       ]);
     } catch (apiError) {
-      [tasks, robots, results] = await Promise.all([
-        loadJSON("data/tasks.json"),
-        loadJSON("data/robots.json"),
-        loadJSON("data/results.json"),
-      ]);
+      state.staticMode = true;
+      const embedded = window.DEXBENCH_DATA || {};
+      tasks = embedded.tasks;
+      robots = embedded.robots;
+      results = embedded.results;
+      if (!Array.isArray(tasks) || !Array.isArray(robots) || !results) {
+        throw new Error("静态数据未生成，请运行 build_static.py");
+      }
       inputs = {
         modes: [
           { id: "mediapipe", label: "MediaPipe", description: "单目 RGB + MediaPipe Pose/Hands", live: false, reasons: ["本地运行服务未启动"], recordings: [] },
@@ -566,7 +570,11 @@ async function init() {
     renderPerTask();
     bindFilters();
     configureRunForm();
-    loadHistory();
+    if (state.staticMode) {
+      $("#run-history").innerHTML = `<p class="empty">启动本地服务后可查看实验记录。</p>`;
+    } else {
+      loadHistory();
+    }
     $("#modal-close").addEventListener("click", closeModal);
     $("#task-modal").addEventListener("click", (event) => {
       if (event.target.id === "task-modal") closeModal();

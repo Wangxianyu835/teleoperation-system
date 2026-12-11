@@ -3,228 +3,189 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DexBench · 双臂灵巧手遥操作基准</title>
-  <meta name="description" content="A simulator-centric benchmark for dual-arm dexterous teleoperation: 3 robots, 30 tasks, 3 input modalities, one shared evaluation protocol.">
+  <title>双臂灵巧手遥操作基准平台</title>
+  <meta name="description" content="双臂灵巧手遥操作仿真基准平台：选择输入、机器人和任务，执行单次评测并查看结果。">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="nav">
-    <a class="brand" href="#top">
-      <span class="brand-mark">D</span>
-      <span class="brand-text">DexBench<small>dual-arm teleoperation</small></span>
-    </a>
-    <nav class="nav-links" aria-label="Sections">
-      <a href="#pipeline">Pipeline</a>
-      <a href="#tasks">Tasks</a>
-      <a href="#leaderboard">Leaderboard</a>
-      <a href="#robots">Robots</a>
-      <a href="#start">Run</a>
-    </nav>
-    <a class="nav-cta" href="https://github.com/Wangxianyu835/teleoperation-system" target="_blank" rel="noreferrer">GitHub ↗</a>
-  </header>
+<header class="nav">
+  <a class="brand" href="#start">
+    <span class="brand-mark">D</span>
+    <span class="brand-text">双臂灵巧手遥操作基准<small>DexBench</small></span>
+  </a>
+  <nav class="nav-links" aria-label="主导航">
+    <a href="#start">实验运行</a>
+    <a href="#tasks">任务库</a>
+    <a href="#leaderboard">结果</a>
+    <a href="#robots">机器人</a>
+  </nav>
+  <a class="nav-cta" href="README.md">使用说明</a>
+</header>
 
-  <main id="top">
-    <section class="hero">
-      <div class="hero-glow" aria-hidden="true"></div>
-      <div class="hero-copy">
-        <p class="eyebrow">SIMULATOR-CENTRIC BENCHMARK · 2026</p>
-        <h1>把双臂灵巧手遥操作<br><em>放进同一把尺子</em></h1>
-        <p class="hero-sub">3 款机器人 · 30 项任务 · 3 种输入。固定机器人、场景与判据，只改变输入方式，让成功率与完成时间可以直接比较。</p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="#tasks">浏览任务库</a>
-          <a class="btn btn-ghost" href="#leaderboard">查看排行榜</a>
+<main>
+  <section id="start" class="section dashboard">
+    <div class="dashboard-head">
+      <div>
+        <p class="eyebrow">BENCHMARK CONTROL</p>
+        <h1>双臂灵巧手遥操作基准</h1>
+        <p class="lede compact">选择输入、机器人和任务，运行一次统一条件下仿真评测。</p>
+      </div>
+      <dl class="summary-strip">
+        <div><dt>输入</dt><dd>3</dd></div>
+        <div><dt>机器人</dt><dd>3</dd></div>
+        <div><dt>任务</dt><dd>30</dd></div>
+        <div><dt>主评测</dt><dd>10</dd></div>
+      </dl>
+    </div>
+
+    <div class="run-layout">
+      <form id="run-form" class="run-form" aria-label="实验配置">
+        <div class="form-section-head">
+          <h2>新建实验</h2>
+          <span id="run-status" class="status-pill idle">空闲</span>
         </div>
-        <dl class="stats">
-          <div><dt>3</dt><dd>机器人</dd></div>
-          <div><dt>30</dt><dd>任务定义</dd></div>
-          <div><dt>3</dt><dd>输入模态</dd></div>
-          <div><dt>90</dt><dd>评测格子</dd></div>
-        </dl>
-      </div>
-      <div class="hero-media hero-console" aria-label="Unified benchmark pipeline">
-        <div class="console-top"><span class="live-dot"></span> PyBullet benchmark runtime</div>
-        <div class="console-flow">
-          <div><small>INPUT</small><b>MediaPipe / VR / FFG</b></div>
-          <i>→</i>
-          <div><small>CONTROL</small><b>Retarget + adapt</b></div>
-          <i>→</i>
-          <div><small>OUTPUT</small><b>Success + time</b></div>
+
+        <div class="field-group">
+          <label class="field-label">输入方式</label>
+          <div id="input-mode-grid" class="input-mode-grid"></div>
         </div>
-        <div class="console-metrics">
-          <span><b>3</b> robots</span>
-          <span><b>30</b> tasks</span>
-          <span><b>1</b> shared protocol</span>
-        </div>
-      </div>
-    </section>
 
-    <section id="pipeline" class="section">
-      <div class="section-head">
-        <p class="eyebrow">01 · PIPELINE</p>
-        <h2>输入 → 机器人 → 任务，一条链路走完</h2>
-        <p class="lede">前端输入只负责“动作从哪来”；平台负责坐标对齐、重定向、限位与评测。同一任务在不同输入、不同机器人上使用同一成功函数。</p>
-      </div>
-      <div class="pipeline-grid pipeline-text-only">
-        <ol class="pipeline-steps">
-          <li><span>01</span><div><b>统一输入</b><p>MediaPipe、Vision Pro 与 FFG + LTA 接入同一观测与控制边界。</p></div></li>
-          <li><span>02</span><div><b>统一动作</b><p>坐标对齐、手指重定向、双臂逆向运动学和关节限位处理。</p></div></li>
-          <li><span>03</span><div><b>统一评测</b><p>同一场景、同一物理参数、同一成功判据和完成时间统计。</p></div></li>
-          <li><span>04</span><div><b>统一记录</b><p>每次运行保存请求、命令、日志、结果与可复现实验配置。</p></div></li>
-        </ol>
-      </div>
-    </section>
-
-    <section id="tasks" class="section">
-      <div class="section-head split">
-        <div>
-          <p class="eyebrow">02 · TASK LIBRARY</p>
-          <h2>30 项任务，四级难度</h2>
-          <p class="lede">前 10 项为本轮主评测集；其余任务保留在统一任务库中，可按同一接口继续扩展。</p>
-        </div>
-        <div class="filters" id="task-filters" role="group" aria-label="Filter tasks">
-          <button class="chip is-active" data-level="suite">本轮 10 项</button>
-          <button class="chip" data-level="all">全部 30 项</button>
-          <button class="chip" data-level="1">Level 1</button>
-          <button class="chip" data-level="2">Level 2</button>
-          <button class="chip" data-level="3">Level 3</button>
-          <button class="chip" data-level="4">Level 4</button>
-        </div>
-      </div>
-      <div class="task-grid" id="task-grid" aria-live="polite"></div>
-    </section>
-
-    <section id="leaderboard" class="section">
-      <div class="section-head split">
-        <div>
-          <p class="eyebrow">03 · LEADERBOARD</p>
-          <h2>同一任务集，三种输入</h2>
-          <p class="lede">成功率按每任务 3 个机器人格子统计；完成时间只统计成功 trial。绝对值不跨论文直接比较。</p>
-        </div>
-        <a class="btn btn-ghost small" href="data/results.json" download>下载 results.json</a>
-      </div>
-
-      <div class="overall" id="overall-cards"></div>
-
-      <div class="table-card">
-        <div class="table-head">
-          <h3>Per-task results</h3>
-          <span>10 representative tasks · 3 robots · 1 trial per cell</span>
-        </div>
-        <div class="table-scroll">
-          <table class="result-table">
-            <thead>
-              <tr><th>Task</th><th>Level</th><th>MediaPipe</th><th>Vision Pro</th><th>FFG + LTA</th></tr>
-            </thead>
-            <tbody id="per-task-body"></tbody>
-          </table>
-        </div>
-      </div>
-      <p class="footnote">历史结果来自本项目已有评测数据；新的单次实验结果会在运行面板中单独返回。</p>
-    </section>
-
-    <section id="robots" class="section">
-      <div class="section-head">
-        <p class="eyebrow">04 · ROBOTS</p>
-        <h2>三款本体，一套命令接口</h2>
-        <p class="lede">保留各自原装灵巧手；按关节名称、左右侧和原生限位映射，不共用同一组关节数组。</p>
-      </div>
-      <div class="robot-grid" id="robot-grid"></div>
-    </section>
-
-    <section id="start" class="section run-section">
-      <div class="section-head">
-        <p class="eyebrow">05 · LIVE RUN</p>
-        <h2>选择输入、机器人和任务，启动一次仿真评测</h2>
-        <p class="lede">浏览器负责配置与状态展示，本机 Python 进程负责摄像头、VR、串口、CAN、重定向和 PyBullet。每次只运行一个 trial。</p>
-      </div>
-
-      <div class="run-layout">
-        <form id="run-form" class="run-form">
-          <div class="field-group">
-            <label class="field-label">输入方式</label>
-            <div id="input-mode-grid" class="input-mode-grid"></div>
-          </div>
-
-          <div class="form-row two">
-            <label>数据来源
-              <select id="source-type" name="source">
-                <option value="live">实时设备</option>
-                <option value="recording">本地录制 / 上传文件</option>
-              </select>
-            </label>
-            <label>机器人
-              <select id="robot-select" name="robot"></select>
-            </label>
-          </div>
-
-          <label>任务
-            <select id="task-select" name="task"></select>
+        <div class="form-row two">
+          <label>数据来源
+            <select id="source-type" name="source">
+              <option value="live">实时设备</option>
+              <option value="recording">本地录制 / 上传</option>
+            </select>
           </label>
-
-          <div id="source-fields" class="source-fields"></div>
-          <div id="capability-note" class="capability-note"></div>
-
-          <details class="advanced">
-            <summary>实验参数</summary>
-            <div class="form-row two">
-              <label>最长仿真时间 / 秒
-                <input id="max-sim-s" type="number" min="1" max="300" step="1" value="60">
-              </label>
-              <label>成功连续保持 / ms
-                <input id="success-hold-ms" type="number" min="0" max="2000" step="50" value="500">
-              </label>
-            </div>
-          </details>
-
-          <div class="run-actions">
-            <button id="run-submit" class="btn btn-primary" type="submit">开始实验</button>
-            <button id="run-cancel" class="btn btn-ghost" type="button" disabled>停止运行</button>
-          </div>
-          <p id="run-form-message" class="form-message" aria-live="polite"></p>
-        </form>
-
-        <aside class="run-monitor">
-          <div class="monitor-head">
-            <div>
-              <p class="eyebrow">RUN MONITOR</p>
-              <h3 id="run-title">尚未启动实验</h3>
-            </div>
-            <span id="run-status" class="status-pill idle">空闲</span>
-          </div>
-          <dl class="run-facts">
-            <div><dt>输入</dt><dd id="run-input">—</dd></div>
-            <div><dt>机器人</dt><dd id="run-robot">—</dd></div>
-            <div><dt>任务</dt><dd id="run-task">—</dd></div>
-            <div><dt>运行时间</dt><dd id="run-elapsed">—</dd></div>
-          </dl>
-          <div id="run-result" class="run-result">
-            <p>运行结果将在实验结束后显示。</p>
-          </div>
-          <pre id="run-log" class="run-log" aria-label="运行日志"></pre>
-        </aside>
-      </div>
-
-      <div class="history-block">
-        <div class="table-head">
-          <h3>最近运行</h3>
-          <span>本机保存的实验请求与结果</span>
+          <label>机器人
+            <select id="robot-select" name="robot"></select>
+          </label>
         </div>
-        <div id="run-history" class="run-history"></div>
+
+        <label>任务
+          <select id="task-select" name="task"></select>
+        </label>
+
+        <div id="source-fields" class="source-fields"></div>
+        <p id="capability-note" class="capability-note"></p>
+
+        <details class="advanced">
+          <summary>实验参数</summary>
+          <div class="form-row two">
+            <label>最长仿真时间 / 秒
+              <input id="max-sim-s" type="number" min="1" max="300" step="1" value="60">
+            </label>
+            <label>成功连续保持 / ms
+              <input id="success-hold-ms" type="number" min="0" max="2000" step="50" value="500">
+            </label>
+          </div>
+        </details>
+
+        <div class="run-actions">
+          <button id="run-submit" class="btn btn-primary" type="submit">开始实验</button>
+          <button id="run-cancel" class="btn btn-ghost" type="button" disabled>停止</button>
+        </div>
+        <p id="run-form-message" class="form-message" aria-live="polite"></p>
+      </form>
+
+      <aside class="run-monitor" aria-label="运行监视">
+        <div class="monitor-head">
+          <div>
+            <p class="eyebrow">RUN MONITOR</p>
+            <h2 id="run-title">尚未启动</h2>
+          </div>
+        </div>
+        <dl class="run-facts">
+          <div><dt>输入</dt><dd id="run-input">—</dd></div>
+          <div><dt>机器人</dt><dd id="run-robot">—</dd></div>
+          <div><dt>任务</dt><dd id="run-task">—</dd></div>
+          <div><dt>耗时</dt><dd id="run-elapsed">—</dd></div>
+        </dl>
+        <div id="run-result" class="run-result">
+          <p>等待实验启动。</p>
+        </div>
+        <pre id="run-log" class="run-log" aria-label="运行日志">等待运行日志…</pre>
+      </aside>
+    </div>
+
+    <section class="history-block" aria-labelledby="history-title">
+      <div class="table-head">
+        <h2 id="history-title">最近运行</h2>
+        <span>本机实验记录</span>
       </div>
+      <div id="run-history" class="run-history"></div>
     </section>
-  </main>
+  </section>
 
-  <footer class="footer">
-    <div><b>DexBench</b> · dual-arm dexterous teleoperation benchmark</div>
-    <div>Built from the 2026 project report · PyBullet · H1-2 / GR1-T2 / G1</div>
-    <div><a href="https://github.com/Wangxianyu835/teleoperation-system" target="_blank" rel="noreferrer">GitHub</a> · <a href="README.md">Docs</a></div>
-  </footer>
+  <section id="tasks" class="section">
+    <div class="section-head split">
+      <div>
+        <p class="eyebrow">TASK LIBRARY</p>
+        <h2>任务库</h2>
+        <p class="lede compact">30 项任务，四级难度；本轮评测集包含其中 10 项。</p>
+      </div>
+      <div class="filters" id="task-filters" role="group" aria-label="任务筛选">
+        <button class="chip is-active" data-level="suite">本轮 10 项</button>
+        <button class="chip" data-level="all">全部</button>
+        <button class="chip" data-level="1">Level 1</button>
+        <button class="chip" data-level="2">Level 2</button>
+        <button class="chip" data-level="3">Level 3</button>
+        <button class="chip" data-level="4">Level 4</button>
+      </div>
+    </div>
+    <div class="task-grid" id="task-grid" aria-live="polite"></div>
+  </section>
 
-  <dialog id="task-modal" class="modal">
-    <button class="modal-close" id="modal-close" aria-label="Close">×</button>
-    <div id="modal-body"></div>
-  </dialog>
+  <section id="leaderboard" class="section">
+    <div class="section-head split">
+      <div>
+        <p class="eyebrow">RESULTS</p>
+        <h2>评测结果</h2>
+        <p class="lede compact">成功率和完成时间均按同一任务协议统计。</p>
+      </div>
+      <a class="btn btn-ghost small" href="data/results.json" download>下载 JSON</a>
+    </div>
 
-  <script src="app.js"></script>
+    <div class="overall" id="overall-cards"></div>
+
+    <div class="table-card">
+      <div class="table-head">
+        <h2>逐任务结果</h2>
+        <span>10 项任务 · 3 款机器人 · 每格 1 次 trial</span>
+      </div>
+      <div class="table-scroll">
+        <table class="result-table">
+          <thead>
+            <tr><th>任务</th><th>Level</th><th>MediaPipe</th><th>Vision Pro</th><th>FFG + LTA</th></tr>
+          </thead>
+          <tbody id="per-task-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <p class="footnote">显示项目已有评测结果；新运行结果保存在实验记录中。</p>
+  </section>
+
+  <section id="robots" class="section">
+    <div class="section-head">
+      <p class="eyebrow">ROBOTS</p>
+      <h2>机器人</h2>
+      <p class="lede compact">按关节名称、左右侧和原生限位进行映射。</p>
+    </div>
+    <div class="robot-grid" id="robot-grid"></div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div><b>DexBench</b> · 双臂灵巧手遥操作基准平台</div>
+  <div>PyBullet · H1-2 / GR1-T2 / G1</div>
+</footer>
+
+<dialog id="task-modal" class="modal">
+  <button class="modal-close" id="modal-close" aria-label="关闭">×</button>
+  <div id="modal-body"></div>
+</dialog>
+
+<script src="bootstrap-data.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
