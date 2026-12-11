@@ -1,0 +1,38 @@
+[
+  {
+    "id": "h1_2",
+    "name": "Unitree H1-2",
+    "short": "H1-2",
+    "class": "Full-size humanoid",
+    "arm_dof": 7,
+    "hand_dof": 12,
+    "action_dim": 38,
+    "hand": "Inspire five-finger hand",
+    "image": "assets/robots/h1_2.png",
+    "note": "Largest workspace; 12 of 17 L21 finger DOFs retained."
+  },
+  {
+    "id": "gr1_t2",
+    "name": "Fourier GR1-T2",
+    "short": "GR1-T2",
+    "class": "Mid-size dual-arm",
+    "arm_dof": 7,
+    "hand_dof": 11,
+    "action_dim": 36,
+    "hand": "Fourier native hand",
+    "image": "assets/robots/gr1_t2.png",
+    "note": "Longest reach; 11 of 17 L21 finger DOFs retained."
+  },
+  {
+    "id": "g1",
+    "name": "Unitree G1",
+    "short": "G1",
+    "class": "Compact humanoid",
+    "arm_dof": 7,
+    "hand_dof": 7,
+    "action_dim": 28,
+    "hand": "Lightweight three-finger hand",
+    "image": "assets/robots/g1.png",
+    "note": "Smallest footprint; 7 of 17 L21 finger DOFs retained."
+  }
+]

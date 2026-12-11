@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DexBench · 双臂灵巧手遥操作基准</title>
+  <meta name="description" content="A simulator-centric benchmark for dual-arm dexterous teleoperation: 3 robots, 30 tasks, 3 input modalities, one shared evaluation protocol.">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="assets/robots/h1_2.png">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#top">
+      <span class="brand-mark">D</span>
+      <span class="brand-text">DexBench<small>dual-arm teleoperation</small></span>
+    </a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#pipeline">Pipeline</a>
+      <a href="#tasks">Tasks</a>
+      <a href="#leaderboard">Leaderboard</a>
+      <a href="#robots">Robots</a>
+      <a href="#start">Run</a>
+    </nav>
+    <a class="nav-cta" href="https://github.com/Wangxianyu835/teleoperation-system" target="_blank" rel="noreferrer">GitHub ↗</a>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="hero-copy">
+        <p class="eyebrow">SIMULATOR-CENTRIC BENCHMARK · 2026</p>
+        <h1>把双臂灵巧手遥操作<br><em>放进同一把尺子</em></h1>
+        <p class="hero-sub">3 款机器人 · 30 项任务 · 3 种输入。固定机器人、场景与判据，只改变输入方式，让成功率与完成时间可以直接比较。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#tasks">浏览任务库</a>
+          <a class="btn btn-ghost" href="#leaderboard">查看排行榜</a>
+        </div>
+        <dl class="stats">
+          <div><dt>3</dt><dd>机器人</dd></div>
+          <div><dt>30</dt><dd>任务定义</dd></div>
+          <div><dt>3</dt><dd>输入模态</dd></div>
+          <div><dt>90</dt><dd>评测格子</dd></div>
+        </dl>
+      </div>
+      <figure class="hero-media">
+        <video controls playsinline muted loop poster="assets/demo/three_robots_poster.jpg" aria-label="Three robots in simulation">
+          <source src="assets/demo/three_robots.mp4" type="video/mp4">
+        </video>
+        <figcaption><span class="live-dot"></span> PyBullet · H1-2 / GR1-T2 / G1 · 同一场景，统一判据</figcaption>
+      </figure>
+    </section>
+
+    <section id="pipeline" class="section">
+      <div class="section-head">
+        <p class="eyebrow">01 · PIPELINE</p>
+        <h2>输入 → 机器人 → 任务，一条链路走完</h2>
+        <p class="lede">前端输入只负责“动作从哪来”；平台负责坐标对齐、重定向、限位与评测。同一任务在不同输入、不同机器人上使用同一成功函数。</p>
+      </div>
+      <div class="pipeline-grid">
+        <figure class="pipeline-figure">
+          <img src="assets/figures/design.png" alt="Three inputs, three robots and ten evaluation tasks" loading="lazy">
+          <figcaption>三种输入 → 三款机器人 → 10 项代表性任务</figcaption>
+        </figure>
+        <ol class="pipeline-steps">
+          <li><span>01</span><div><b>Capture</b><p>MediaPipe / Vision Pro / Linker FFG + TA 采集人体动作。</p></div></li>
+          <li><span>02</span><div><b>Retarget</b><p>坐标对齐、手指重定向、双臂逆运动学，输出机器人原生关节指令。</p></div></li>
+          <li><span>03</span><div><b>Evaluate</b><p>PyBullet 固定物理步执行；复位、检查、成功保持与结果落盘。</p></div></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="tasks" class="section">
+      <div class="section-head split">
+        <div>
+          <p class="eyebrow">02 · TASK LIBRARY</p>
+          <h2>30 项任务，四级难度</h2>
+          <p class="lede">前 10 项为本轮主评测集；其余任务保留在统一任务库中，可按同一接口继续扩展。</p>
+        </div>
+        <div class="filters" id="task-filters" role="group" aria-label="Filter tasks">
+          <button class="chip is-active" data-level="suite">本轮 10 项</button>
+          <button class="chip" data-level="all">全部 30 项</button>
+          <button class="chip" data-level="1">Level 1</button>
+          <button class="chip" data-level="2">Level 2</button>
+          <button class="chip" data-level="3">Level 3</button>
+          <button class="chip" data-level="4">Level 4</button>
+        </div>
+      </div>
+      <div class="task-grid" id="task-grid" aria-live="polite"></div>
+    </section>
+
+    <section id="leaderboard" class="section">
+      <div class="section-head split">
+        <div>
+          <p class="eyebrow">03 · LEADERBOARD</p>
+          <h2>同一任务集，三种输入</h2>
+          <p class="lede">成功率按每任务 3 个机器人格子统计；完成时间只统计成功 trial。绝对值不跨论文直接比较。</p>
+        </div>
+        <a class="btn btn-ghost small" href="data/results.json" download>下载 results.json</a>
+      </div>
+
+      <div class="overall" id="overall-cards"></div>
+
+      <div class="table-card">
+        <div class="table-head">
+          <h3>Per-task results</h3>
+          <span>10 representative tasks · 3 robots · 1 trial per cell</span>
+        </div>
+        <div class="table-scroll">
+          <table class="result-table">
+            <thead>
+              <tr><th>Task</th><th>Level</th><th>MediaPipe</th><th>Vision Pro</th><th>FFG + LTA</th></tr>
+            </thead>
+            <tbody id="per-task-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <p class="footnote">论文对照：TeleOpBench Table 2（仿真），4 名被试、每任务多次试验；本项目为每格 1 次 trial。论文 Vision 49.0%、VR 81.0%、Exoskeleton 91.0%。</p>
+    </section>
+
+    <section id="robots" class="section">
+      <div class="section-head">
+        <p class="eyebrow">04 · ROBOTS</p>
+        <h2>三款本体，一套命令接口</h2>
+        <p class="lede">保留各自原装灵巧手；按关节名称、左右侧和原生限位映射，不共用同一组关节数组。</p>
+      </div>
+      <div class="robot-grid" id="robot-grid"></div>
+    </section>
+
+    <section id="start" class="section start">
+      <div class="start-copy">
+        <p class="eyebrow">05 · RUN LOCALLY</p>
+        <h2>把网站跑起来</h2>
+        <p class="lede">纯静态站点，无构建依赖；自带一个无第三方依赖的 Python 服务，提供任务与结果 API。</p>
+        <div class="terminal">
+          <div class="terminal-bar"><span></span><span></span><span></span><em>terminal</em></div>
+          <pre><code><span class="c"># 1. serve site + API</span>
+python server.py --port 8000
+
+<span class="c"># 2. or just static</span>
+python -m http.server 8000 -d .
+
+<span class="c"># 3. open</span>
+http://localhost:8000</code></pre>
+        </div>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="README.md">Read README</a>
+          <a class="btn btn-ghost" href="data/tasks.json" download>tasks.json</a>
+        </div>
+      </div>
+      <aside class="start-card">
+        <p class="eyebrow">API</p>
+        <ul>
+          <li><code>GET /api/tasks</code><span>30-task library</span></li>
+          <li><code>GET /api/results</code><span>overall + per-task</span></li>
+          <li><code>GET /api/robots</code><span>robot specs</span></li>
+          <li><code>GET /api/health</code><span>service status</span></li>
+        </ul>
+        <p class="mini">把 <code>simulator_adapter.py</code> 接到你的实验入口，就能从网页发起 trial；默认只做 dry-run，不会误跑仿真。</p>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div><b>DexBench</b> · dual-arm dexterous teleoperation benchmark</div>
+    <div>Built from the 2026 project report · PyBullet · H1-2 / GR1-T2 / G1</div>
+    <div><a href="https://github.com/Wangxianyu835/teleoperation-system" target="_blank" rel="noreferrer">GitHub</a> · <a href="README.md">Docs</a></div>
+  </footer>
+
+  <dialog id="task-modal" class="modal">
+    <button class="modal-close" id="modal-close" aria-label="Close">×</button>
+    <div id="modal-body"></div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
