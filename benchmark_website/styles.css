@@ -524,6 +524,26 @@ h3 { font-size: 21px; font-weight: 800; }
   font-size: 13px;
   font-weight: 800;
 }
+.check-row {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 9px !important;
+  padding: 10px 12px;
+  border: 1px solid #dce2e9;
+  border-radius: 7px;
+  background: #fafbfd;
+  cursor: pointer;
+}
+.check-row input {
+  width: 16px !important;
+  min-height: 16px !important;
+  margin: 0;
+}
+.check-row span {
+  color: #3d5067;
+  font-size: 12px;
+}
 .run-actions {
   display: flex;
   gap: 10px;

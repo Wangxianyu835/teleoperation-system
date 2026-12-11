@@ -392,6 +392,7 @@ async function startRun(event) {
     task: $("#task-select").value,
     max_sim_s: Number($("#max-sim-s").value),
     success_hold_ms: Number($("#success-hold-ms").value),
+    visualize: Boolean($("#visualize").checked),
   };
   if (mode === "visionpro") {
     if (source === "recording") payload.recording_id = fieldValue("#recording-id");

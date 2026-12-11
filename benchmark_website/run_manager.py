@@ -113,6 +113,9 @@ class RunManager:
         task_ids = {item["slug"] for item in catalog.load_tasks()}
         if task not in task_ids:
             raise RunManagerError("Unknown task")
+        visualize = payload.get("visualize", True)
+        if not isinstance(visualize, bool):
+            raise RunManagerError("visualize must be a boolean")
         request = {
             "input_mode": mode,
             "source": source,
@@ -125,6 +128,7 @@ class RunManager:
                 0,
                 2000,
             ),
+            "visualize": visualize,
             "recording_id": payload.get("recording_id"),
             "camera_index": payload.get("camera_index", 0),
             "vr_ip": payload.get("vr_ip"),
@@ -237,6 +241,8 @@ class RunManager:
             str(result_path),
         ]
         mode = request["input_mode"]
+        if request.get("visualize", True):
+            command.append("--render")
         if mode in {"mediapipe", "visionpro"}:
             hand_backend = (
                 "dex"
@@ -255,6 +261,8 @@ class RunManager:
                 command.extend(["--camera-input-npz", str(recording)])
             else:
                 command.extend(["--camera-index", str(request["camera_index"])])
+                if request.get("visualize", True):
+                    command.append("--preview")
         else:
             command.extend(["--policy", "ffg", "--ffg-source", request["source"]])
             if request["source"] == "recording":
