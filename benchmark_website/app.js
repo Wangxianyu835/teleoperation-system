@@ -390,6 +390,7 @@ async function startRun(event) {
     source,
     robot: $("#robot-select").value,
     task: $("#task-select").value,
+    side: $("#side-select").value,
     max_sim_s: Number($("#max-sim-s").value),
     success_hold_ms: Number($("#success-hold-ms").value),
     visualize: Boolean($("#visualize").checked),

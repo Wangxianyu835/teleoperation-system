@@ -121,6 +121,7 @@ class RunManager:
             "source": source,
             "robot": robot,
             "task": task,
+            "side": payload.get("side", "both"),
             "max_sim_s": self._number(payload.get("max_sim_s", 60), "max_sim_s", 1, 300),
             "success_hold_ms": self._number(
                 payload.get("success_hold_ms", 500),
@@ -146,6 +147,8 @@ class RunManager:
             "ta_replay_id": payload.get("ta_replay_id"),
             "ta_map_id": payload.get("ta_map_id"),
         }
+        if request["side"] not in {"left", "right", "both"}:
+            raise RunManagerError("side must be left, right or both")
         if mode == "visionpro":
             if source == "recording":
                 request["recording_id"] = self._clean_text(
@@ -233,6 +236,8 @@ class RunManager:
             request["task"],
             "--trials",
             "1",
+            "--side",
+            request["side"],
             "--max-sim-s",
             str(request["max_sim_s"]),
             "--success-hold-ms",
