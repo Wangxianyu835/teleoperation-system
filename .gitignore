@@ -45,6 +45,7 @@ linkerhand_sdk/
 outputs/
 logs/
 tmp/
+/benchmark_website/runs/
 
 # 脚本调试时重定向的临时日志（可能被运行中的进程占用，删不掉）
 _*.log
@@ -69,6 +70,7 @@ present/qa/
 !datasets/**/*.h5
 !datasets/**/*.hdf5
 !datasets/**/*.npz
+!/datasets/pose_landmarker_lite.task
 
 # ---------- 模型权重 ----------
 *.pt
@@ -91,3 +93,4 @@ $RECYCLE.BIN/
 # Downloaded MediaPipe models use the shared datasets directory.
 /datasets/hand_landmarker.task
 /datasets/pose_landmarker_lite.task
+!/datasets/pose_landmarker_lite.task

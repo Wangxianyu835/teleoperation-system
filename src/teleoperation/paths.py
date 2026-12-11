@@ -1,22 +1,57 @@
 """Repository paths for the supported editable installation."""
+import os
 from pathlib import Path
+
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-ASSETS_ROOT = PROJECT_ROOT / "assets"
-ROBOTS_ROOT = ASSETS_ROOT / "robot"
-L21_ROOT = ASSETS_ROOT / "l21"
+ASSETS_ROOT = Path(
+    os.environ.get("TELEOP_ASSETS_ROOT", PROJECT_ROOT / "assets")
+).expanduser()
+ROBOTS_ROOT = Path(
+    os.environ.get(
+        "TELEOP_ROBOTS_ROOT",
+        ASSETS_ROOT / "robots" / "from_teleopbench",
+    )
+).expanduser()
+L21_ROOT = Path(
+    os.environ.get("TELEOP_L21_ROOT", ASSETS_ROOT / "robots" / "l21")
+).expanduser()
 DEFAULT_CHECKPOINT_ROOT = PROJECT_ROOT / "outputs" / "hand_retargeting" / "checkpoint"
 DEFAULT_OUTPUT_H5 = PROJECT_ROOT / "outputs" / "hand_retargeting" / "twohand_angles.h5"
 DEFAULT_REALTIME_SNAPSHOT = PROJECT_ROOT / "outputs" / "hand_retargeting" / "mediapipe_realtime.png"
 DEFAULT_REALTIME_CHECKPOINT = DEFAULT_CHECKPOINT_ROOT / "models/twohand_h5/linker/palm_local_v2/model_best.pth"
 DEFAULT_WORLD_REALTIME_CHECKPOINT = DEFAULT_CHECKPOINT_ROOT / "models/twohand_h5/linker/world_palm_local_v1/model_best.pth"
-DEFAULT_MEDIAPIPE_ASSET = PROJECT_ROOT / "datasets" / "hand_landmarker.task"
-DEFAULT_POSE_ASSET = PROJECT_ROOT / "datasets" / "pose_landmarker_lite.task"
-DEFAULT_WORLD_CAPTURE_DIR = PROJECT_ROOT / "outputs" / "hand_body_capture"
+DEFAULT_MEDIAPIPE_ASSET = Path(
+    os.environ.get(
+        "TELEOP_HAND_MODEL",
+        PROJECT_ROOT / "datasets" / "hand_landmarker.task",
+    )
+).expanduser()
+DEFAULT_POSE_ASSET = Path(
+    os.environ.get(
+        "TELEOP_POSE_MODEL",
+        PROJECT_ROOT / "datasets" / "pose_landmarker_lite.task",
+    )
+).expanduser()
+DEFAULT_WORLD_CAPTURE_DIR = Path(
+    os.environ.get(
+        "TELEOP_CAPTURE_DIR",
+        PROJECT_ROOT / "outputs" / "hand_body_capture",
+    )
+).expanduser()
 DEFAULT_INPUT_H5 = PROJECT_ROOT / "input" / "visual_hand_data_20260912_112108.h5"
 DEFAULT_CHECKPOINT = PROJECT_ROOT / "checkpoint/models/twohand_h5/linker/coord_aligned_100ep/model_best.pth"
 DEFAULT_WARMSTART_CHECKPOINT = None
 
-DEFAULT_TRON2A_URDF = ASSETS_ROOT / "tron2-robot-description" / "tron2a" / "DACH_TRON2A" / "urdf" / "robot.urdf"
+DEFAULT_TRON2A_URDF = Path(
+    os.environ.get(
+        "TELEOP_TRON2A_URDF",
+        ASSETS_ROOT
+        / "robots"
+        / "tron2a"
+        / "robot.urdf",
+    )
+).expanduser()
 DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
 
 

@@ -7269,6 +7269,11 @@ def build_actions(policy: str, env, path: str = None, steps: int = None,
                            "source": ("visionpro" if (vr_ip or vr_h5)
                                       else "mediapipe_pose")},
                           **live.meta())
+    if policy == "ffg":
+        from teleoperation.applications.ffg_task_policy import FFGTaskPolicy
+
+        live = FFGTaskPolicy(env, **options)
+        return live, {"policy": "ffg", "source": options.get("source")}
     if policy == "scripted":
         from task_scripted import ScriptedPolicy
         options.pop("camera_view_path", None)
@@ -7908,7 +7913,7 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
             scene_report = None
             if scene:
                 workspace = (camera_workspace_profile(task_name)
-                             if policy == "camera" else {})
+                             if policy in ("camera", "ffg") else {})
                 scene_shoulder = arm.get("shoulder_m")
                 if workspace:
                     position, orientation = p.getBasePositionAndOrientation(
@@ -7929,34 +7934,34 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                 scene_report = task_scene.prepare(
                                              settle_steps,
                                              ik_workspace=(policy in (
-                                                 "scripted", "camera")),
+                                                 "scripted", "camera", "ffg")),
                                              side=options.get("side"),
                                              hold_robot=(policy in (
-                                                 "camera", "replay", "dummy")),
+                                                 "camera", "ffg", "replay", "dummy")),
                                              layout_forward=(
                                                  float(workspace.get(
                                                      "layout_forward_m", 0.38))
-                                                 if policy == "camera" else 0.26),
+                                                 if policy in ("camera", "ffg") else 0.26),
                                              layout_drop=(
                                                  max(0.0, float(scene_shoulder[2])
                                                      - float(workspace[
                                                          "table_top_m"]))
                                                  if workspace else
-                                                 (0.18 if policy == "camera"
+                                                 (0.18 if policy in ("camera", "ffg")
                                                   else 0.22)),
                                              layout_lateral=(
-                                                 0.15 if policy == "camera" else 0.02),
+                                                 0.15 if policy in ("camera", "ffg") else 0.02),
                                              layout_side_bias=(
                                                  (0.0 if options.get("side") == "both"
                                                   else -0.06
                                                   if options.get("side") == "right"
                                                   else 0.06)
-                                                 if policy == "camera" else 0.0),
+                                                 if policy in ("camera", "ffg") else 0.0),
                                              layout_table_min_x=(
                                                  float(workspace.get(
                                                      "layout_table_min_x_m", 0.29))
-                                                 if policy == "camera" else 0.24),
-                                             normalize_table=(policy == "camera"),
+                                                 if policy in ("camera", "ffg") else 0.24),
+                                             normalize_table=(policy in ("camera", "ffg")),
                                              camera_pickplace_spacing=(
                                                  policy == "camera"
                                                  and task_name == "pickplacecube"),
@@ -8059,7 +8064,7 @@ def evaluate_task(robot: str, task_name: str, trials: int, policy: str,
                              else "setup" if setup_gui_mouse_picking
                              else "off" if render else None),
                          camera_view=camera_view)
-            if policy == "camera":
+            if policy in ("camera", "ffg"):
                 trial["robot_object_contacts"] = robot_contact_summary(env)
             if scene_report is not None and scene_report.get("criteria_at_reset"):
                 # 场景摆完判据就已经成立 -> 这条 trial 的成功是假的（布局把物体摆得太近），
@@ -8232,9 +8237,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="机器人（--verify 时 all = 三台全跑）")
     parser.add_argument("--trials", type=int, default=1, help="每个任务跑几个 trial")
     parser.add_argument("--policy", default="idle",
-                        choices=["idle", "dummy", "replay", "camera", "scripted"],
+                        choices=["idle", "dummy", "replay", "camera", "ffg", "scripted"],
                         help="idle=不下发动作（查假成功）；dummy=正弦假动作；"
                              "replay=契约H 动作文件；camera=摄像头实时驱动（现场用）；"
+                             "ffg=FFG 手套并提供可选 LTA 手臂输入；"
                              "scripted=脚本化操作（无人：IK 到位 + 抓取约束，见 task_scripted.py）")
 
     parser.add_argument("--actions", default=None, help="--policy replay 的动作文件")
@@ -8253,6 +8259,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vr-ip", default=None,
                         help="用 Apple Vision Pro 代替摄像头（VR 接口）：填 AVP 的 IP。"
                              "数据采集层换成 avp_stream，下游重定向/IK/判据完全不变")
+    parser.add_argument("--ffg-source", choices=("live", "recording"), default="recording")
+    parser.add_argument("--ffg-left-h5", default=None, help="FFG left-hand recording (H5)")
+    parser.add_argument("--ffg-right-h5", default=None, help="FFG right-hand recording (H5)")
+    parser.add_argument("--ffg-left-port", default=None, help="Live FFG left serial port")
+    parser.add_argument("--ffg-right-port", default=None, help="Live FFG right serial port")
+    parser.add_argument("--ffg-left-calibration", default=None)
+    parser.add_argument("--ffg-right-calibration", default=None)
+    parser.add_argument("--ffg-left-map", default=None)
+    parser.add_argument("--ffg-right-map", default=None)
+    parser.add_argument("--ta-can", nargs=2, metavar=("INTERFACE", "CHANNEL"), default=None)
+    parser.add_argument("--ta-replay", default=None)
+    parser.add_argument("--ta-map", default=None)
+    parser.add_argument("--ffg-rate-hz", type=float, default=30.0)
+    parser.add_argument("--ffg-substeps", type=int, default=8)
     parser.add_argument("--camera-telemetry", default=None,
                         help="逐摄像头帧写入 JSONL：手势、关节、球速、接触与抓取状态")
     parser.add_argument("--side", default="right", choices=["left", "right", "both"],
@@ -8439,7 +8459,26 @@ def main(argv=None) -> int:
                    "ik_every": (IK_EVERY_STEPS if args.scripted_ik_every is None
                                 else args.scripted_ik_every),
                    "trace": args.scripted_trace}
-
+    elif args.policy == "ffg":
+        options = {
+            "source": args.ffg_source,
+            "left_h5": args.ffg_left_h5,
+            "right_h5": args.ffg_right_h5,
+            "left_port": args.ffg_left_port,
+            "right_port": args.ffg_right_port,
+            "left_calibration": args.ffg_left_calibration,
+            "right_calibration": args.ffg_right_calibration,
+            "left_map": args.ffg_left_map,
+            "right_map": args.ffg_right_map,
+            "ta_mode": (
+                "live" if args.ta_can else "recording" if args.ta_replay else "off"
+            ),
+            "ta_can": tuple(args.ta_can) if args.ta_can else None,
+            "ta_replay": args.ta_replay,
+            "ta_map": args.ta_map,
+            "rate_hz": max(1.0, float(args.ffg_rate_hz)),
+            "substeps": max(1, int(args.ffg_substeps)),
+        }
     else:
         options = {"side": args.side, "camera_index": args.camera_index,
                    "camera_width": args.camera_width,

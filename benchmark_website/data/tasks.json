@@ -7,7 +7,7 @@
     "level": 1,
     "level_name": "Level 1 · Basic pick-and-place",
     "suite": 1,
-    "image": "assets/tasks/01.png",
+    "image": null,
     "criteria": "Push the cube into the target zone.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -19,7 +19,7 @@
     "level": 1,
     "level_name": "Level 1 · Basic pick-and-place",
     "suite": 2,
-    "image": "assets/tasks/02.png",
+    "image": null,
     "criteria": "Lift the cube clear of the table.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -31,7 +31,7 @@
     "level": 1,
     "level_name": "Level 1 · Basic pick-and-place",
     "suite": 3,
-    "image": "assets/tasks/03.png",
+    "image": null,
     "criteria": "Place the cube inside the target region.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -43,7 +43,7 @@
     "level": 1,
     "level_name": "Level 1 · Basic pick-and-place",
     "suite": 4,
-    "image": "assets/tasks/04.png",
+    "image": null,
     "criteria": "Set the fallen cup upright.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -55,7 +55,7 @@
     "level": 1,
     "level_name": "Level 1 · Basic pick-and-place",
     "suite": 5,
-    "image": "assets/tasks/05.png",
+    "image": null,
     "criteria": "Drop the ball into the bin.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -64,10 +64,10 @@
     "slug": "ballmug",
     "name": "ballmug",
     "cn": "球入杯",
-    "level": 3,
-    "level_name": "Level 3 · Bimanual coordination",
+    "level": 2,
+    "level_name": "Level 2 · Tools and articulated objects",
     "suite": 6,
-    "image": "assets/tasks/06.png",
+    "image": null,
     "criteria": "Place the ball into the mug.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -79,7 +79,7 @@
     "level": 3,
     "level_name": "Level 3 · Bimanual coordination",
     "suite": 7,
-    "image": "assets/tasks/07.png",
+    "image": null,
     "criteria": "Pass the ball from one hand to the other.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -91,7 +91,7 @@
     "level": 3,
     "level_name": "Level 3 · Bimanual coordination",
     "suite": 8,
-    "image": "assets/tasks/08.png",
+    "image": null,
     "criteria": "Lift the pot with both hands.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -100,10 +100,10 @@
     "slug": "pottomato",
     "name": "pottomato",
     "cn": "锅中放番茄",
-    "level": 4,
-    "level_name": "Level 4 · Long-horizon sequences",
+    "level": 3,
+    "level_name": "Level 3 · Bimanual coordination",
     "suite": 9,
-    "image": "assets/tasks/09.png",
+    "image": null,
     "criteria": "Put the tomato into the pot.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -112,10 +112,10 @@
     "slug": "pottray",
     "name": "pottray",
     "cn": "锅放托盘",
-    "level": 4,
-    "level_name": "Level 4 · Long-horizon sequences",
+    "level": 3,
+    "level_name": "Level 3 · Bimanual coordination",
     "suite": 10,
-    "image": "assets/tasks/10.png",
+    "image": null,
     "criteria": "Move the pot onto the tray.",
     "description": "Representative task in the current 10-task evaluation suite."
   },
@@ -133,8 +133,8 @@
   },
   {
     "id": 12,
-    "slug": "rotateheater",
-    "name": "rotateheater",
+    "slug": "rotatehearth",
+    "name": "rotatehearth",
     "cn": "转炉旋钮",
     "level": 2,
     "level_name": "Level 2 · Tools and articulated objects",
@@ -265,8 +265,8 @@
   },
   {
     "id": 23,
-    "slug": "tidytable",
-    "name": "tidytable",
+    "slug": "tidyuptable",
+    "name": "tidyuptable",
     "cn": "桌面收纳",
     "level": 3,
     "level_name": "Level 3 · Bimanual coordination",
@@ -277,6 +277,18 @@
   },
   {
     "id": 24,
+    "slug": "pottomatoout",
+    "name": "pottomatoout",
+    "cn": "盘子入烤箱",
+    "level": 3,
+    "level_name": "Level 3 · Bimanual coordination",
+    "suite": null,
+    "image": null,
+    "criteria": "Complete the task objective under the shared success predicate.",
+    "description": "Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."
+  },
+  {
+    "id": 25,
     "slug": "plateoven",
     "name": "plateoven",
     "cn": "盘子入烤箱",
@@ -288,9 +300,9 @@
     "description": "Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."
   },
   {
-    "id": 25,
-    "slug": "potatomateplate",
-    "name": "potatomateplate",
+    "id": 26,
+    "slug": "pottomatoplate",
+    "name": "pottomatoplate",
     "cn": "番茄入盘",
     "level": 4,
     "level_name": "Level 4 · Long-horizon sequences",
@@ -300,7 +312,7 @@
     "description": "Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."
   },
   {
-    "id": 26,
+    "id": 27,
     "slug": "penbrushpot",
     "name": "penbrushpot",
     "cn": "笔入笔筒",
@@ -312,9 +324,9 @@
     "description": "Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."
   },
   {
-    "id": 27,
-    "slug": "drawbook",
-    "name": "drawbook",
+    "id": 28,
+    "slug": "drawerbook",
+    "name": "drawerbook",
     "cn": "书中入抽屉",
     "level": 4,
     "level_name": "Level 4 · Long-horizon sequences",
@@ -324,7 +336,7 @@
     "description": "Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."
   },
   {
-    "id": 28,
+    "id": 29,
     "slug": "twistbottlecaps",
     "name": "twistbottlecaps",
     "cn": "拧瓶盖",
@@ -336,22 +348,10 @@
     "description": "Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."
   },
   {
-    "id": 29,
+    "id": 30,
     "slug": "stacktoyblocks",
     "name": "stacktoyblocks",
     "cn": "按序叠积木",
-    "level": 4,
-    "level_name": "Level 4 · Long-horizon sequences",
-    "suite": null,
-    "image": null,
-    "criteria": "Complete the task objective under the shared success predicate.",
-    "description": "Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."
-  },
-  {
-    "id": 30,
-    "slug": "pottomatout",
-    "name": "pottomatout",
-    "cn": "番茄出锅",
     "level": 4,
     "level_name": "Level 4 · Long-horizon sequences",
     "suite": null,

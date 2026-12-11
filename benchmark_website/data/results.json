@@ -129,7 +129,7 @@
       "slug": "ballmug",
       "name": "ballmug",
       "cn": "球入杯",
-      "level": 3,
+      "level": 2,
       "MediaPipe": {
         "success": 67,
         "time": 37
@@ -186,7 +186,7 @@
       "slug": "pottomato",
       "name": "pottomato",
       "cn": "锅中放番茄",
-      "level": 4,
+      "level": 3,
       "MediaPipe": {
         "success": 33,
         "time": 19
@@ -205,7 +205,7 @@
       "slug": "pottray",
       "name": "pottray",
       "cn": "锅放托盘",
-      "level": 4,
+      "level": 3,
       "MediaPipe": {
         "success": 67,
         "time": 54
@@ -219,11 +219,5 @@
         "time": 44
       }
     }
-  ],
-  "paper": {
-    "vision": 49.0,
-    "vr": 81.0,
-    "exoskeleton": 91.0,
-    "note": "TeleOpBench Table 2 (simulation), 4 participants; our protocol uses one trial per robot-task cell."
-  }
+  ]
 }

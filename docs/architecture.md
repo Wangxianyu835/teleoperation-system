@@ -2,6 +2,19 @@
 
 生产包是 `src/teleoperation`。完整工作流仅在 `applications` 中组装，CLI 使用静态命令注册并延迟导入应用 handler。
 
+## 交互式基准网站
+
+`benchmark_website/` 是本地展示与实验控制入口。浏览器只处理配置、状态和结果；
+`server.py` 校验请求并交给 `run_manager.RunManager`，后者以独立子进程调用
+`devtools/task_eval.py`。因此网页异常不会破坏仿真进程，仿真退出也会留下
+`request.json`、`command.json`、`run.log`、`result.json` 与 `public_result.json`。
+
+`catalog.py` 负责任务、机器人、实时输入能力和本地录制发现。机器人资产可通过
+`TELEOP_ASSETS_ROOT`、`--assets-root` 或本机已有项目自动发现，避免把大型 URDF
+和 mesh 复制进 Web 包。媒体输入沿用 CameraPolicy；FFG + LTA 由
+`applications/ffg_task_policy.FFGTaskPolicy` 将手套与可选外骨骼样本映射到同一个
+任务环境。
+
 ```mermaid
 flowchart LR
   I[Input] --> O[Observation Contract]

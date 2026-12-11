@@ -819,8 +819,23 @@ class NativeHandModel:
         self.tip_frames, self.tip_offsets = [], []
         donor_bytes = b""
         if robot_type != "gr1_t2":
-            donor = ASSETS_ROOT / (f"inspire_hand/inspire_hand_{side}.urdf" if robot_type == "h1_2"
-                                           else f"unitree_hand/unitree_dex3_{side}.urdf")
+            relative = (f"inspire_hand/inspire_hand_{side}.urdf" if robot_type == "h1_2"
+                        else f"unitree_hand/unitree_dex3_{side}.urdf")
+            donor = next(
+                (
+                    candidate
+                    for candidate in (
+                        ASSETS_ROOT / relative,
+                        ASSETS_ROOT / "robots" / relative,
+                    )
+                    if candidate.is_file()
+                ),
+                None,
+            )
+            if donor is None:
+                raise FileNotFoundError(
+                    f"Native-hand donor URDF not found below {ASSETS_ROOT}: {relative}"
+                )
             donor_bytes = donor.read_bytes()
             donor_tree = ET.fromstring(donor_bytes)
         for finger in self.fingers:
