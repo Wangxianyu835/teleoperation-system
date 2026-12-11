@@ -1,0 +1,1899 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>双臂灵巧手遥操作基准平台</title>
+  <meta name="description" content="双臂灵巧手遥操作仿真基准平台：选择输入、机器人和任务，执行单次评测并查看结果。">
+  <style>
+:root {
+  --bg: #f5f7fb;
+  --paper: #ffffff;
+  --ink: #0b1220;
+  --muted: #5b6678;
+  --line: #dfe5ef;
+  --blue: #2f6bff;
+  --teal: #0f9d8a;
+  --violet: #7c4dff;
+  --dark: #08101f;
+  --radius: 22px;
+  --shadow: 0 24px 60px rgba(11, 18, 32, .08);
+  --max: 1240px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Inter", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+img, video { display: block; max-width: 100%; }
+button { font: inherit; }
+code, pre { font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace; }
+
+.nav {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; gap: 26px;
+  max-width: var(--max); margin: 0 auto; padding: 18px 28px;
+  backdrop-filter: blur(16px);
+  background: rgba(245, 247, 251, .78);
+  border-bottom: 1px solid rgba(223, 229, 239, .7);
+}
+.brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+.brand-mark {
+  width: 38px; height: 38px; border-radius: 12px;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, #2f6bff, #0f9d8a);
+  color: white; font-weight: 800; font-size: 21px;
+  box-shadow: 0 8px 20px rgba(47, 107, 255, .25);
+}
+.brand-text { font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+.brand-text small { display: block; font-size: 10px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; font-weight: 600; }
+.nav-links { display: flex; gap: 22px; margin-left: auto; }
+.nav-links a { text-decoration: none; color: #3f4b5f; font-size: 14px; font-weight: 600; }
+.nav-links a:hover { color: var(--blue); }
+.nav-cta {
+  text-decoration: none; font-size: 13px; font-weight: 700;
+  padding: 9px 16px; border-radius: 999px;
+  background: var(--ink); color: white;
+}
+
+main { max-width: var(--max); margin: 0 auto; padding: 0 28px 80px; }
+.section { padding: 84px 0 0; }
+.eyebrow { margin: 0 0 12px; font-size: 11px; letter-spacing: .16em; font-weight: 800; color: var(--blue); text-transform: uppercase; }
+h1, h2, h3 { letter-spacing: -.03em; line-height: 1.08; margin: 0; }
+h1 { font-size: clamp(42px, 6.2vw, 78px); font-weight: 850; }
+h1 em { font-style: normal; background: linear-gradient(90deg, #2f6bff, #0f9d8a); -webkit-background-clip: text; background-clip: text; color: transparent; }
+h2 { font-size: clamp(30px, 3.8vw, 46px); font-weight: 820; }
+h3 { font-size: 21px; font-weight: 800; }
+.lede { max-width: 760px; color: var(--muted); font-size: 16px; margin: 14px 0 0; }
+
+.hero {
+  position: relative; overflow: hidden;
+  display: grid; grid-template-columns: 1.05fr .95fr; gap: 46px;
+  margin-top: 26px; padding: 58px 50px 46px;
+  border-radius: 30px; color: white;
+  background:
+    radial-gradient(900px 420px at 12% 0%, rgba(47,107,255,.35), transparent 58%),
+    radial-gradient(700px 420px at 95% 22%, rgba(15,157,138,.25), transparent 60%),
+    linear-gradient(140deg, #0a1324 0%, #0b1730 48%, #08101f 100%);
+  box-shadow: var(--shadow);
+}
+.hero::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px);
+  background-size: 54px 54px; mask-image: linear-gradient(to bottom, black, transparent 85%);
+}
+.hero-glow { position: absolute; inset: 0; pointer-events: none; }\n.hero-copy, .hero-media { position: relative; z-index: 1; }
+.hero .eyebrow { color: #8fb2ff; }
+.hero-sub { color: #c2cbdb; max-width: 560px; font-size: 16px; margin: 20px 0 0; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  text-decoration: none; border-radius: 999px; padding: 12px 20px;
+  font-size: 14px; font-weight: 700; border: 1px solid transparent;
+  transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
+}
+.btn:hover { transform: translateY(-1px); }
+.btn-primary { background: #2f6bff; color: white; box-shadow: 0 12px 26px rgba(47,107,255,.28); }
+.btn-ghost { background: rgba(255,255,255,.08); color: white; border-color: rgba(255,255,255,.2); }
+.section .btn-ghost { color: var(--ink); background: white; border-color: var(--line); }
+.btn.small { padding: 9px 15px; font-size: 13px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 38px 0 0; }
+.stats div { padding: 14px 16px; border: 1px solid rgba(255,255,255,.12); border-radius: 16px; background: rgba(255,255,255,.04); }
+.stats dt { font-size: 28px; font-weight: 850; letter-spacing: -.03em; }
+.stats dd { margin: 2px 0 0; font-size: 12px; color: #aeb9cb; }
+.hero-media { margin: 0; align-self: center; }
+.hero-media video { width: 100%; border-radius: 18px; border: 1px solid rgba(255,255,255,.14); background: #0b1220; aspect-ratio: 16/10; object-fit: cover; }
+.hero-media figcaption { display: flex; align-items: center; gap: 8px; color: #aeb9cb; font-size: 12px; margin-top: 12px; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: #3ddc97; box-shadow: 0 0 0 4px rgba(61,220,151,.16); }
+
+.section-head { display: flex; flex-direction: column; gap: 4px; }
+.section-head.split { flex-direction: row; align-items: flex-end; justify-content: space-between; gap: 30px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.chip {
+  border: 1px solid var(--line); background: white; color: #3f4b5f;
+  padding: 8px 13px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.chip:hover { border-color: #b9c8e6; color: var(--blue); }
+.chip.is-active { background: var(--ink); color: white; border-color: var(--ink); }
+
+.pipeline-grid { display: grid; grid-template-columns: 1.35fr .75fr; gap: 26px; margin-top: 30px; align-items: start; }
+.pipeline-figure { margin: 0; background: white; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: 0 12px 30px rgba(11,18,32,.04); }
+.pipeline-figure img { width: 100%; }
+.pipeline-figure figcaption { padding: 12px 16px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid #eef1f7; }
+.pipeline-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pipeline-steps li { display: grid; grid-template-columns: 44px 1fr; gap: 14px; background: white; border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
+.pipeline-steps span { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: #eef3ff; color: var(--blue); font-weight: 800; font-size: 13px; }
+.pipeline-steps b { display: block; font-size: 14px; }
+.pipeline-steps p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+
+.task-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 28px; }
+.task-card {
+  position: relative; text-align: left; border: 1px solid var(--line); background: white;
+  border-radius: 18px; overflow: hidden; padding: 0; cursor: pointer;
+  transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
+}
+.task-card:hover { transform: translateY(-3px); box-shadow: 0 18px 38px rgba(11,18,32,.09); border-color: #c8d6ef; }
+.task-thumb { aspect-ratio: 16/10; background: #eef2f8; overflow: hidden; position: relative; }
+.task-thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform .35s ease; }
+.task-card:hover .task-thumb img { transform: scale(1.035); }
+.task-thumb.placeholder { display: grid; place-items: center; background: radial-gradient(400px 180px at 30% 20%, #e7efff, #f3f6fb 70%); }
+.task-thumb.placeholder b { font-size: 38px; color: #b9c8e6; font-weight: 850; letter-spacing: -.04em; }
+.task-body { padding: 14px 16px 16px; }
+.task-meta { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+.badge { font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 4px 8px; border-radius: 999px; }
+.badge.level { background: #eef3ff; color: #2f5fd6; }
+.badge.suite { background: #e8f7f2; color: #087f71; }
+.task-card h3 { font-size: 16px; letter-spacing: -.01em; }
+.task-card p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.task-arrow { position: absolute; right: 14px; bottom: 15px; color: #9aa8bd; font-size: 16px; }
+
+.overall { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 28px 0 18px; }
+.overall-card { background: white; border: 1px solid var(--line); border-radius: 20px; padding: 20px; position: relative; overflow: hidden; }
+.overall-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--accent); }
+.overall-card .name { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px; }
+.overall-card .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.overall-card .rate { font-size: 40px; font-weight: 850; letter-spacing: -.05em; margin: 12px 0 0; line-height: 1; }
+.overall-card .rate small { font-size: 14px; color: var(--muted); font-weight: 700; margin-left: 4px; }
+.overall-card .sub { color: var(--muted); font-size: 12px; margin-top: 8px; }
+.overall-card .bar { height: 5px; border-radius: 99px; background: #eef1f7; margin-top: 14px; overflow: hidden; }
+.overall-card .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+
+.table-card { background: white; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.table-head { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; padding: 20px 22px; border-bottom: 1px solid #eef1f7; }
+.table-head span { font-size: 12px; color: var(--muted); }
+.table-scroll { overflow-x: auto; }
+.result-table { width: 100%; border-collapse: collapse; min-width: 720px; }
+.result-table th, .result-table td { padding: 13px 16px; text-align: left; border-bottom: 1px solid #f0f3f8; font-size: 13px; }
+.result-table th { font-size: 11px; color: #6a7688; text-transform: uppercase; letter-spacing: .06em; background: #fbfcfe; }
+.result-table tbody tr:hover { background: #f8faff; }
+.metric { display: flex; align-items: center; gap: 8px; }
+.metric b { min-width: 42px; font-variant-numeric: tabular-nums; }
+.metric .mini-bar { width: 54px; height: 5px; border-radius: 99px; background: #eef1f7; overflow: hidden; }
+.metric .mini-bar i { display: block; height: 100%; background: var(--bar); }
+.footnote { color: var(--muted); font-size: 12px; margin: 12px 2px 0; }
+
+.robot-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 28px; }
+.robot-card { background: white; border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+.robot-card img { width: 100%; aspect-ratio: 16/10; object-fit: cover; background: #eef2f8; }
+.robot-body { padding: 16px 18px 18px; }
+.robot-body .tag { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--blue); font-weight: 800; }
+.robot-body h3 { margin-top: 4px; }
+.robot-body p { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.specs { display: flex; gap: 10px; margin-top: 14px; }
+.specs div { flex: 1; background: #f7f9fd; border-radius: 12px; padding: 8px 10px; }
+.specs b { display: block; font-size: 18px; letter-spacing: -.03em; }
+.specs span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+
+.start { display: grid; grid-template-columns: 1.05fr .75fr; gap: 26px; align-items: start; }
+.terminal { margin-top: 22px; border-radius: 18px; overflow: hidden; background: #0a1324; color: #d8e2f3; box-shadow: 0 20px 44px rgba(8,16,31,.2); }
+.terminal-bar { display: flex; align-items: center; gap: 7px; padding: 12px 14px; background: #0f1a2e; border-bottom: 1px solid rgba(255,255,255,.07); }
+.terminal-bar span { width: 9px; height: 9px; border-radius: 50%; background: #ff5f57; }
+.terminal-bar span:nth-child(2) { background: #febc2e; }
+.terminal-bar span:nth-child(3) { background: #28c840; }
+.terminal-bar em { margin-left: 8px; font-style: normal; font-size: 11px; color: #7f8da4; }
+.terminal pre { margin: 0; padding: 20px; overflow-x: auto; font-size: 12.5px; line-height: 1.8; }
+.terminal .c { color: #667792; }
+.start-card { background: white; border: 1px solid var(--line); border-radius: 20px; padding: 22px; }
+.start-card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.start-card li { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; background: #f7f9fd; border-radius: 12px; }
+.start-card code { font-size: 11.5px; color: #2f5fd6; }
+.start-card li span { font-size: 11px; color: var(--muted); }
+.start-card .mini { font-size: 12px; color: var(--muted); margin: 16px 0 0; }
+
+.footer { max-width: var(--max); margin: 0 auto; padding: 30px 28px 46px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; }
+.footer a { color: var(--blue); text-decoration: none; }
+
+.modal { width: min(920px, calc(100vw - 28px)); border: 0; border-radius: 22px; padding: 0; box-shadow: 0 40px 100px rgba(8,16,31,.28); }
+.modal::backdrop { background: rgba(8,16,31,.55); backdrop-filter: blur(4px); }
+.modal-close { position: absolute; right: 14px; top: 12px; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: white; font-size: 20px; cursor: pointer; z-index: 2; }
+.modal-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+.modal-media { background: #eef2f8; min-height: 300px; }
+.modal-media img { width: 100%; height: 100%; object-fit: cover; }
+.modal-copy { padding: 30px 28px; }
+.modal-copy h3 { font-size: 28px; }
+.modal-copy .sub { color: var(--muted); font-size: 13px; margin: 6px 0 16px; }
+.modal-copy p { color: #3f4b5f; font-size: 13px; }
+.modal-results { margin-top: 16px; border-top: 1px solid var(--line); }
+.modal-results div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid #f0f3f8; font-size: 12px; }
+.modal-results b { font-variant-numeric: tabular-nums; }
+.empty { grid-column: 1 / -1; color: var(--muted); padding: 30px; text-align: center; border: 1px dashed var(--line); border-radius: 16px; }
+
+@media (max-width: 1000px) {
+  .hero { grid-template-columns: 1fr; padding: 42px 30px; }
+  .pipeline-grid, .start { grid-template-columns: 1fr; }
+  .task-grid, .robot-grid, .overall { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .section-head.split { flex-direction: column; align-items: flex-start; }
+  .filters { justify-content: flex-start; }
+}
+@media (max-width: 680px) {
+  .nav { padding: 14px 16px; gap: 12px; }
+  .nav-links { display: none; }
+  main { padding: 0 16px 60px; }
+  .hero { padding: 30px 20px; border-radius: 22px; }
+  h1 { font-size: 38px; }
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .task-grid, .robot-grid, .overall { grid-template-columns: 1fr; }
+  .modal-inner { grid-template-columns: 1fr; }
+  .modal-media { min-height: 220px; }
+  .footer { padding: 24px 16px 36px; }
+}
+
+/* Interactive benchmark additions */
+.hero-console {
+  min-height: 420px;
+  padding: 26px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background:
+    radial-gradient(circle at 85% 18%, rgba(47, 107, 255, .18), transparent 32%),
+    linear-gradient(145deg, #0c1830, #13284a 62%, #183c62);
+  color: #eef5ff;
+}
+.console-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #b6c9e3;
+  font-size: 13px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.console-flow {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.console-flow div {
+  min-height: 112px;
+  padding: 18px 14px;
+  border: 1px solid rgba(173, 206, 241, .24);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .055);
+}
+.console-flow small {
+  display: block;
+  color: #71d9cd;
+  font-size: 11px;
+  letter-spacing: .12em;
+  margin-bottom: 22px;
+}
+.console-flow b {
+  display: block;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.console-flow i {
+  color: #71d9cd;
+  font-size: 25px;
+  font-style: normal;
+}
+.console-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(173, 206, 241, .18);
+}
+.console-metrics span {
+  color: #a8bed7;
+  font-size: 12px;
+}
+.console-metrics b {
+  color: #fff;
+  font-size: 24px;
+  margin-right: 5px;
+}
+.pipeline-text-only {
+  display: block;
+}
+.pipeline-text-only .pipeline-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+.task-card {
+  min-height: 184px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.task-index {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #e8f0fb, #d9e7f7);
+  color: #1e4e81;
+  font-size: 16px;
+  font-weight: 800;
+}
+.task-card .task-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 18px 14px;
+  align-items: flex-start;
+}
+.task-card .task-body h3 {
+  margin-top: auto;
+}
+.robot-monogram {
+  min-height: 130px;
+  display: grid;
+  place-items: center;
+  background:
+    linear-gradient(135deg, rgba(47, 107, 255, .12), rgba(15, 157, 138, .10)),
+    repeating-linear-gradient(45deg, transparent 0 12px, rgba(47, 107, 255, .045) 12px 13px);
+  color: #1e4e81;
+  font-size: 42px;
+  font-weight: 850;
+  letter-spacing: -.06em;
+}
+.modal-text-only {
+  display: block;
+  max-width: 720px;
+}
+.modal-text-only .modal-copy {
+  padding: 42px;
+}
+.run-section {
+  padding-bottom: 80px;
+}
+.run-layout {
+  display: grid;
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+  gap: 22px;
+  align-items: start;
+}
+.run-form,
+.run-monitor,
+.history-block {
+  border: 1px solid #dce6f2;
+  background: white;
+  border-radius: 18px;
+}
+.run-form {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.field-label {
+  color: #2f4058;
+  font-size: 13px;
+  font-weight: 800;
+}
+.input-mode-grid {
+  display: grid;
+  gap: 9px;
+}
+.input-mode-card {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #dce6f2;
+  border-radius: 13px;
+  background: #f9fbfe;
+  color: #213b61;
+  text-align: left;
+  cursor: pointer;
+}
+.input-mode-card.is-active {
+  border-color: #2f6bff;
+  box-shadow: 0 0 0 3px rgba(47, 107, 255, .10);
+  background: #f4f8ff;
+}
+.input-mode-card i {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: #e7effc;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 850;
+}
+.input-mode-card span b,
+.input-mode-card span small {
+  display: block;
+}
+.input-mode-card span b {
+  font-size: 15px;
+}
+.input-mode-card span small {
+  margin-top: 3px;
+  color: #718198;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.input-mode-card em {
+  align-self: start;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.input-mode-card em.ok { color: #0c786b; background: #e3f6f2; }
+.input-mode-card em.off { color: #9a5e13; background: #fff2dc; }
+.input-mode-card em.files { display: none; }
+.run-form label,
+.source-fields label,
+.advanced label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #334963;
+  font-size: 13px;
+  font-weight: 700;
+}
+.run-form select,
+.run-form input {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid #cfdbe9;
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: #fff;
+  color: #162c49;
+  font: inherit;
+  font-weight: 500;
+}
+.run-form select:focus,
+.run-form input:focus {
+  outline: 2px solid rgba(47, 107, 255, .25);
+  border-color: #2f6bff;
+}
+.form-row {
+  display: grid;
+  gap: 12px;
+}
+.form-row.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.source-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #f5f8fc;
+}
+.source-fields:empty {
+  display: none;
+}
+.upload-label {
+  font-size: 12px !important;
+}
+.upload-label input[type="file"] {
+  padding: 7px;
+  font-size: 12px;
+}
+.capability-note {
+  min-height: 0;
+  color: #6d7f95;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.capability-note.warn {
+  padding: 10px 12px;
+  border-radius: 9px;
+  color: #815515;
+  background: #fff5e7;
+}
+.advanced {
+  border-top: 1px solid #e6edf5;
+  padding-top: 12px;
+}
+.advanced summary {
+  margin-bottom: 12px;
+  cursor: pointer;
+  color: #46617f;
+  font-size: 13px;
+  font-weight: 800;
+}
+.run-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.run-form-message,
+.form-message {
+  min-height: 20px;
+  margin: 0;
+  color: #506986;
+  font-size: 12px;
+}
+.form-message.warn,
+.warn {
+  color: #9a5e13;
+}
+.run-monitor {
+  position: sticky;
+  top: 22px;
+  padding: 22px;
+  min-height: 520px;
+  background: #0d1b31;
+  color: #e9f1ff;
+  border-color: #1d3554;
+}
+.monitor-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: flex-start;
+}
+.monitor-head h3 {
+  margin: 5px 0 18px;
+  font-size: 18px;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  background: #e9eef6;
+  color: #536782;
+}
+.status-pill.running,
+.status-pill.queued { background: #e5efff; color: #1f5bbb; }
+.status-pill.completed { background: #dff7f1; color: #08786b; }
+.status-pill.failed,
+.status-pill.interrupted { background: #ffebe8; color: #a33e30; }
+.status-pill.cancelled,
+.status-pill.cancelling { background: #fff0d7; color: #8b5d17; }
+.run-facts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+  margin: 0 0 18px;
+}
+.run-facts div {
+  min-width: 0;
+  padding: 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .055);
+}
+.run-facts dt {
+  color: #8ca4c0;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+.run-facts dd {
+  margin: 5px 0 0;
+  overflow: hidden;
+  color: #f3f7ff;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-result {
+  min-height: 86px;
+  padding: 14px;
+  border: 1px solid rgba(160, 193, 228, .18);
+  border-radius: 12px;
+  color: #b8c9dc;
+  background: rgba(255, 255, 255, .035);
+  font-size: 13px;
+}
+.run-result p {
+  margin: 7px 0;
+}
+.result-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  color: #fff;
+}
+.result-head b {
+  font-size: 18px;
+}
+.result-head span {
+  color: #73e3d1;
+  font-size: 26px;
+  font-weight: 850;
+}
+.text-link {
+  color: #82c8ff;
+  font-size: 12px;
+}
+.run-log {
+  height: 214px;
+  overflow: auto;
+  margin: 14px 0 0;
+  padding: 13px;
+  border-radius: 12px;
+  background: #071120;
+  color: #a9bdd5;
+  font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.history-block {
+  margin-top: 22px;
+  padding: 18px;
+}
+.run-history {
+  display: grid;
+  gap: 8px;
+}
+.history-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 6px;
+  border-bottom: 1px solid #edf2f7;
+}
+.history-row:last-child {
+  border-bottom: 0;
+}
+.history-row div b,
+.history-row div span {
+  display: block;
+}
+.history-row div b {
+  color: #284868;
+  font-size: 13px;
+}
+.history-row div span,
+.history-row time {
+  color: #7a8a9d;
+  font-size: 11px;
+}
+.run-history .empty {
+  margin: 0;
+  padding: 12px;
+  color: #6d7f95;
+}
+.hidden {
+  display: none !important;
+}
+@media (max-width: 960px) {
+  .run-layout { grid-template-columns: 1fr; }
+  .run-monitor { position: static; min-height: auto; }
+  .pipeline-text-only .pipeline-steps { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 680px) {
+  .hero-console { min-height: 0; }
+  .console-flow { grid-template-columns: 1fr; }
+  .console-flow i { display: none; }
+  .form-row.two { grid-template-columns: 1fr; }
+  .run-facts { grid-template-columns: repeat(2, 1fr); }
+  .pipeline-text-only .pipeline-steps { grid-template-columns: 1fr; }
+  .history-row { grid-template-columns: auto 1fr; }
+  .history-row > :nth-child(3),
+  .history-row > :nth-child(4) { grid-column: 2; }
+  .input-mode-card { grid-template-columns: 38px minmax(0, 1fr); }
+  .input-mode-card em { display: none; }
+}
+
+/* Serious console theme */
+:root {
+  --ink: #17263a;
+  --muted: #617084;
+  --blue: #1f5b96;
+  --line: #dce2e9;
+  --soft: #f5f7fa;
+  --max: 1240px;
+  --radius: 10px;
+}
+body {
+  background: #f5f6f8;
+  color: var(--ink);
+}
+main {
+  max-width: var(--max);
+  padding-top: 0;
+}
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin: 0;
+  max-width: none;
+  padding: 12px max(24px, calc((100vw - var(--max)) / 2 + 24px));
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, .97);
+  box-shadow: none;
+  backdrop-filter: blur(10px);
+}
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  background: #173a60;
+  color: white;
+  box-shadow: none;
+}
+.brand-text > span,
+.brand-text b {
+  font-size: 14px;
+}
+.brand-text small {
+  color: #7b8797;
+  font-size: 9px;
+}
+.nav-links {
+  gap: 4px;
+}
+.nav-links a {
+  padding: 8px 12px;
+  border-radius: 6px;
+  color: #48596e;
+  font-size: 13px;
+}
+.nav-links a:hover {
+  background: #eef2f6;
+  color: #17263a;
+}
+.nav-cta {
+  border: 1px solid #cbd4df;
+  border-radius: 7px;
+  padding: 8px 13px;
+  background: white;
+  color: #263c54;
+  box-shadow: none;
+}
+.section {
+  margin: 0;
+  padding: 54px 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.dashboard {
+  padding-top: 38px;
+}
+.dashboard-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  margin-bottom: 24px;
+}
+.dashboard-head h1 {
+  margin: 5px 0 7px;
+  font-size: clamp(30px, 3.5vw, 42px);
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+.eyebrow {
+  margin: 0;
+  color: #6b788a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .13em;
+}
+.lede {
+  max-width: 780px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.lede.compact {
+  line-height: 1.65;
+}
+.summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(72px, 1fr));
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+  overflow: hidden;
+}
+.summary-strip div {
+  min-width: 82px;
+  padding: 11px 16px;
+  border-left: 1px solid var(--line);
+}
+.summary-strip div:first-child {
+  border-left: 0;
+}
+.summary-strip dt {
+  color: #718093;
+  font-size: 10px;
+}
+.summary-strip dd {
+  margin: 3px 0 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+.run-layout {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
+  gap: 18px;
+}
+.run-form,
+.run-monitor,
+.history-block,
+.table-card,
+.overall-card,
+.robot-card,
+.task-card {
+  border-color: #dce2e9;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.run-form {
+  padding: 22px;
+  gap: 16px;
+}
+.form-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e7ebf0;
+}
+.form-section-head h2,
+.monitor-head h2,
+.section-head h2,
+.table-head h2 {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: -.02em;
+}
+.input-mode-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.input-mode-card {
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 9px;
+  min-height: 104px;
+  padding: 11px;
+  border-radius: 8px;
+  background: white;
+}
+.input-mode-card i {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  background: #eef2f6;
+  color: #36506c;
+  font-size: 10px;
+}
+.input-mode-card.is-active {
+  border-color: #2f6599;
+  box-shadow: 0 0 0 2px rgba(31, 91, 150, .10);
+  background: #f6f9fc;
+}
+.input-mode-card span b {
+  font-size: 13px;
+}
+.input-mode-card span small {
+  color: #718093;
+  font-size: 10px;
+}
+.input-mode-card em {
+  display: none;
+}
+.run-form select,
+.run-form input {
+  min-height: 39px;
+  border-color: #cfd7e1;
+  border-radius: 7px;
+  background: white;
+}
+.source-fields {
+  padding: 12px;
+  border: 1px solid #e2e7ed;
+  border-radius: 8px;
+  background: #fafbfd;
+}
+.capability-note {
+  margin: -4px 0 0;
+  min-height: 18px;
+  color: #607086;
+  font-size: 11px;
+}
+.capability-note.warn {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff7eb;
+  color: #805716;
+}
+.btn {
+  border-radius: 7px;
+  box-shadow: none;
+}
+.btn-primary {
+  background: #1d4f7f;
+  color: white;
+}
+.btn-ghost {
+  border: 1px solid #cbd4df;
+  background: white;
+  color: #30455e;
+}
+.run-monitor {
+  min-height: 480px;
+  border-color: #24374e;
+  border-radius: 10px;
+  background: #142235;
+}
+.run-facts div {
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .05);
+}
+.run-log {
+  height: 245px;
+  border-radius: 7px;
+  background: #0d1724;
+}
+.status-pill {
+  border-radius: 5px;
+}
+.history-block {
+  margin-top: 18px;
+  padding: 0;
+}
+.history-block .table-head {
+  padding: 15px 18px;
+}
+.run-history {
+  padding: 0 18px 8px;
+}
+.history-row {
+  padding: 11px 2px;
+}
+.section-head {
+  margin-bottom: 22px;
+}
+.section-head .lede {
+  margin-top: 7px;
+}
+.task-grid {
+  gap: 12px;
+  margin-top: 0;
+}
+.task-card {
+  min-height: 142px;
+  border-radius: 8px;
+}
+.task-card:hover {
+  transform: none;
+  border-color: #b8c4d2;
+  box-shadow: 0 8px 20px rgba(34, 49, 69, .06);
+}
+.task-card .task-body {
+  gap: 7px;
+  padding: 15px;
+}
+.task-index {
+  width: 34px;
+  height: 30px;
+  border-radius: 6px;
+  background: #eef2f6;
+  color: #3c5671;
+  font-size: 12px;
+}
+.task-card h3 {
+  font-size: 14px;
+}
+.task-card p {
+  font-size: 11px;
+}
+.badge {
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 9px;
+}
+.filters {
+  gap: 5px;
+}
+.chip {
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 11px;
+}
+.overall {
+  gap: 12px;
+  margin-top: 0;
+}
+.overall-card {
+  padding: 17px;
+}
+.overall-card::before {
+  width: 3px;
+}
+.overall-card .rate {
+  font-size: 32px;
+}
+.robot-grid {
+  gap: 12px;
+  margin-top: 0;
+}
+.robot-card {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+}
+.robot-monogram {
+  min-height: 100%;
+  background: #eef2f6;
+  color: #5b6e84;
+  font-size: 28px;
+}
+.robot-body {
+  padding: 16px;
+}
+.specs {
+  gap: 6px;
+}
+.specs div {
+  border-radius: 6px;
+  padding: 7px 8px;
+}
+.specs b {
+  font-size: 16px;
+}
+.footer {
+  max-width: var(--max);
+  margin-top: 0;
+  padding: 24px;
+  border-top: 1px solid var(--line);
+  color: #718093;
+}
+@media (max-width: 1000px) {
+  .dashboard-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .summary-strip {
+    width: 100%;
+  }
+  .run-layout {
+    grid-template-columns: 1fr;
+  }
+  .input-mode-grid {
+    grid-template-columns: 1fr;
+  }
+  .robot-card {
+    grid-template-columns: 86px 1fr;
+  }
+}
+@media (max-width: 680px) {
+  .nav {
+    padding: 11px 16px;
+  }
+  .section {
+    padding: 36px 0;
+  }
+  .dashboard {
+    padding-top: 24px;
+  }
+  .summary-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .summary-strip div:nth-child(3) {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .summary-strip div:nth-child(4) {
+    border-top: 1px solid var(--line);
+  }
+}
+
+</style>
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="#start">
+    <span class="brand-mark">D</span>
+    <span class="brand-text">双臂灵巧手遥操作基准<small>DexBench</small></span>
+  </a>
+  <nav class="nav-links" aria-label="主导航">
+    <a href="#start">实验运行</a>
+    <a href="#tasks">任务库</a>
+    <a href="#leaderboard">结果</a>
+    <a href="#robots">机器人</a>
+  </nav>
+  <a class="nav-cta" href="README.md">使用说明</a>
+</header>
+
+<main>
+  <section id="start" class="section dashboard">
+    <div class="dashboard-head">
+      <div>
+        <p class="eyebrow">BENCHMARK CONTROL</p>
+        <h1>双臂灵巧手遥操作基准</h1>
+        <p class="lede compact">选择输入、机器人和任务，运行一次统一条件下仿真评测。</p>
+      </div>
+      <dl class="summary-strip">
+        <div><dt>输入</dt><dd>3</dd></div>
+        <div><dt>机器人</dt><dd>3</dd></div>
+        <div><dt>任务</dt><dd>30</dd></div>
+        <div><dt>主评测</dt><dd>10</dd></div>
+      </dl>
+    </div>
+
+    <div class="run-layout">
+      <form id="run-form" class="run-form" aria-label="实验配置">
+        <div class="form-section-head">
+          <h2>新建实验</h2>
+          <span id="run-status" class="status-pill idle">空闲</span>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">输入方式</label>
+          <div id="input-mode-grid" class="input-mode-grid"></div>
+        </div>
+
+        <div class="form-row two">
+          <label>数据来源
+            <select id="source-type" name="source">
+              <option value="live">实时设备</option>
+              <option value="recording">本地录制 / 上传</option>
+            </select>
+          </label>
+          <label>机器人
+            <select id="robot-select" name="robot"></select>
+          </label>
+        </div>
+
+        <label>任务
+          <select id="task-select" name="task"></select>
+        </label>
+
+        <div id="source-fields" class="source-fields"></div>
+        <p id="capability-note" class="capability-note"></p>
+
+        <details class="advanced">
+          <summary>实验参数</summary>
+          <div class="form-row two">
+            <label>最长仿真时间 / 秒
+              <input id="max-sim-s" type="number" min="1" max="300" step="1" value="60">
+            </label>
+            <label>成功连续保持 / ms
+              <input id="success-hold-ms" type="number" min="0" max="2000" step="50" value="500">
+            </label>
+          </div>
+        </details>
+
+        <div class="run-actions">
+          <button id="run-submit" class="btn btn-primary" type="submit">开始实验</button>
+          <button id="run-cancel" class="btn btn-ghost" type="button" disabled>停止</button>
+        </div>
+        <p id="run-form-message" class="form-message" aria-live="polite"></p>
+      </form>
+
+      <aside class="run-monitor" aria-label="运行监视">
+        <div class="monitor-head">
+          <div>
+            <p class="eyebrow">RUN MONITOR</p>
+            <h2 id="run-title">尚未启动</h2>
+          </div>
+        </div>
+        <dl class="run-facts">
+          <div><dt>输入</dt><dd id="run-input">—</dd></div>
+          <div><dt>机器人</dt><dd id="run-robot">—</dd></div>
+          <div><dt>任务</dt><dd id="run-task">—</dd></div>
+          <div><dt>耗时</dt><dd id="run-elapsed">—</dd></div>
+        </dl>
+        <div id="run-result" class="run-result">
+          <p>等待实验启动。</p>
+        </div>
+        <pre id="run-log" class="run-log" aria-label="运行日志">等待运行日志…</pre>
+      </aside>
+    </div>
+
+    <section class="history-block" aria-labelledby="history-title">
+      <div class="table-head">
+        <h2 id="history-title">最近运行</h2>
+        <span>本机实验记录</span>
+      </div>
+      <div id="run-history" class="run-history"></div>
+    </section>
+  </section>
+
+  <section id="tasks" class="section">
+    <div class="section-head split">
+      <div>
+        <p class="eyebrow">TASK LIBRARY</p>
+        <h2>任务库</h2>
+        <p class="lede compact">30 项任务，四级难度；本轮评测集包含其中 10 项。</p>
+      </div>
+      <div class="filters" id="task-filters" role="group" aria-label="任务筛选">
+        <button class="chip is-active" data-level="suite">本轮 10 项</button>
+        <button class="chip" data-level="all">全部</button>
+        <button class="chip" data-level="1">Level 1</button>
+        <button class="chip" data-level="2">Level 2</button>
+        <button class="chip" data-level="3">Level 3</button>
+        <button class="chip" data-level="4">Level 4</button>
+      </div>
+    </div>
+    <div class="task-grid" id="task-grid" aria-live="polite"></div>
+  </section>
+
+  <section id="leaderboard" class="section">
+    <div class="section-head split">
+      <div>
+        <p class="eyebrow">RESULTS</p>
+        <h2>评测结果</h2>
+        <p class="lede compact">成功率和完成时间均按同一任务协议统计。</p>
+      </div>
+      <a class="btn btn-ghost small" href="data/results.json" download>下载 JSON</a>
+    </div>
+
+    <div class="overall" id="overall-cards"></div>
+
+    <div class="table-card">
+      <div class="table-head">
+        <h2>逐任务结果</h2>
+        <span>10 项任务 · 3 款机器人 · 每格 1 次 trial</span>
+      </div>
+      <div class="table-scroll">
+        <table class="result-table">
+          <thead>
+            <tr><th>任务</th><th>Level</th><th>MediaPipe</th><th>Vision Pro</th><th>FFG + LTA</th></tr>
+          </thead>
+          <tbody id="per-task-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <p class="footnote">显示项目已有评测结果；新运行结果保存在实验记录中。</p>
+  </section>
+
+  <section id="robots" class="section">
+    <div class="section-head">
+      <p class="eyebrow">ROBOTS</p>
+      <h2>机器人</h2>
+      <p class="lede compact">按关节名称、左右侧和原生限位进行映射。</p>
+    </div>
+    <div class="robot-grid" id="robot-grid"></div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div><b>DexBench</b> · 双臂灵巧手遥操作基准平台</div>
+  <div>PyBullet · H1-2 / GR1-T2 / G1</div>
+</footer>
+
+<dialog id="task-modal" class="modal">
+  <button class="modal-close" id="modal-close" aria-label="关闭">×</button>
+  <div id="modal-body"></div>
+</dialog>
+
+<script>window.DEXBENCH_DATA={"tasks":[{"id":1,"slug":"pushcube","name":"pushcube","cn":"推方块","level":1,"level_name":"Level 1 · Basic pick-and-place","suite":1,"image":null,"criteria":"Push the cube into the target zone.","description":"Representative task in the current 10-task evaluation suite."},{"id":2,"slug":"pickcube","name":"pickcube","cn":"拾取方块","level":1,"level_name":"Level 1 · Basic pick-and-place","suite":2,"image":null,"criteria":"Lift the cube clear of the table.","description":"Representative task in the current 10-task evaluation suite."},{"id":3,"slug":"pickplacecube","name":"pickplacecube","cn":"拾放方块","level":1,"level_name":"Level 1 · Basic pick-and-place","suite":3,"image":null,"criteria":"Place the cube inside the target region.","description":"Representative task in the current 10-task evaluation suite."},{"id":4,"slug":"uprearcup","name":"uprearcup","cn":"扶正杯子","level":1,"level_name":"Level 1 · Basic pick-and-place","suite":4,"image":null,"criteria":"Set the fallen cup upright.","description":"Representative task in the current 10-task evaluation suite."},{"id":5,"slug":"balltrashcan","name":"balltrashcan","cn":"球入垃圾桶","level":1,"level_name":"Level 1 · Basic pick-and-place","suite":5,"image":null,"criteria":"Drop the ball into the bin.","description":"Representative task in the current 10-task evaluation suite."},{"id":6,"slug":"ballmug","name":"ballmug","cn":"球入杯","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":6,"image":null,"criteria":"Place the ball into the mug.","description":"Representative task in the current 10-task evaluation suite."},{"id":7,"slug":"ballbimanual","name":"ballbimanual","cn":"双手传球","level":3,"level_name":"Level 3 · Bimanual coordination","suite":7,"image":null,"criteria":"Pass the ball from one hand to the other.","description":"Representative task in the current 10-task evaluation suite."},{"id":8,"slug":"potbimanual","name":"potbimanual","cn":"双手抬锅","level":3,"level_name":"Level 3 · Bimanual coordination","suite":8,"image":null,"criteria":"Lift the pot with both hands.","description":"Representative task in the current 10-task evaluation suite."},{"id":9,"slug":"pottomato","name":"pottomato","cn":"锅中放番茄","level":3,"level_name":"Level 3 · Bimanual coordination","suite":9,"image":null,"criteria":"Put the tomato into the pot.","description":"Representative task in the current 10-task evaluation suite."},{"id":10,"slug":"pottray","name":"pottray","cn":"锅放托盘","level":3,"level_name":"Level 3 · Bimanual coordination","suite":10,"image":null,"criteria":"Move the pot onto the tray.","description":"Representative task in the current 10-task evaluation suite."},{"id":11,"slug":"rotatefaucet","name":"rotatefaucet","cn":"转水龙头","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":12,"slug":"rotatehearth","name":"rotatehearth","cn":"转炉旋钮","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":13,"slug":"openmicrowave","name":"openmicrowave","cn":"开微波炉","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":14,"slug":"closemicrowave","name":"closemicrowave","cn":"关微波炉","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":15,"slug":"opendrawer","name":"opendrawer","cn":"开抽屉","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":16,"slug":"closedrawer","name":"closedrawer","cn":"关抽屉","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":17,"slug":"liftmug","name":"liftmug","cn":"提杯盖","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":18,"slug":"openlaptop","name":"openlaptop","cn":"开电脑","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":19,"slug":"pourwater","name":"pourwater","cn":"倒水","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":20,"slug":"breadtoaster","name":"breadtoaster","cn":"烤面包","level":2,"level_name":"Level 2 · Tools and articulated objects","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":21,"slug":"stackboxes","name":"stackboxes","cn":"叠箱","level":3,"level_name":"Level 3 · Bimanual coordination","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":22,"slug":"panhearth","name":"panhearth","cn":"锅放炉灶","level":3,"level_name":"Level 3 · Bimanual coordination","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":23,"slug":"tidyuptable","name":"tidyuptable","cn":"桌面收纳","level":3,"level_name":"Level 3 · Bimanual coordination","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":24,"slug":"pottomatoout","name":"pottomatoout","cn":"盘子入烤箱","level":3,"level_name":"Level 3 · Bimanual coordination","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":25,"slug":"plateoven","name":"plateoven","cn":"盘子入烤箱","level":3,"level_name":"Level 3 · Bimanual coordination","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":26,"slug":"pottomatoplate","name":"pottomatoplate","cn":"番茄入盘","level":4,"level_name":"Level 4 · Long-horizon sequences","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":27,"slug":"penbrushpot","name":"penbrushpot","cn":"笔入笔筒","level":4,"level_name":"Level 4 · Long-horizon sequences","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":28,"slug":"drawerbook","name":"drawerbook","cn":"书中入抽屉","level":4,"level_name":"Level 4 · Long-horizon sequences","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":29,"slug":"twistbottlecaps","name":"twistbottlecaps","cn":"拧瓶盖","level":4,"level_name":"Level 4 · Long-horizon sequences","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."},{"id":30,"slug":"stacktoyblocks","name":"stacktoyblocks","cn":"按序叠积木","level":4,"level_name":"Level 4 · Long-horizon sequences","suite":null,"image":null,"criteria":"Complete the task objective under the shared success predicate.","description":"Part of the 30-task benchmark library. The current evaluation suite uses 10 representative tasks."}],"robots":[{"id":"h1_2","name":"Unitree H1-2","short":"H1-2","class":"Full-size humanoid","arm_dof":7,"hand_dof":12,"action_dim":38,"hand":"Inspire five-finger hand","image":"assets/robots/h1_2.png","note":"Largest workspace; 12 of 17 L21 finger DOFs retained."},{"id":"gr1_t2","name":"Fourier GR1-T2","short":"GR1-T2","class":"Mid-size dual-arm","arm_dof":7,"hand_dof":11,"action_dim":36,"hand":"Fourier native hand","image":"assets/robots/gr1_t2.png","note":"Longest reach; 11 of 17 L21 finger DOFs retained."},{"id":"g1","name":"Unitree G1","short":"G1","class":"Compact humanoid","arm_dof":7,"hand_dof":7,"action_dim":28,"hand":"Lightweight three-finger hand","image":"assets/robots/g1.png","note":"Smallest footprint; 7 of 17 L21 finger DOFs retained."}],"results":{"overall":[{"input":"MediaPipe","success":20,"total":30,"rate":66.7,"time":35.8,"color":"#2f6bff","note":"Low-cost monocular RGB"},{"input":"Vision Pro","success":29,"total":30,"rate":96.7,"time":27.0,"color":"#7c4dff","note":"Headset wrist + hand pose"},{"input":"FFG + LTA","success":20,"total":30,"rate":66.7,"time":43.8,"color":"#0f9d8a","note":"Wearable glove + upper-limb exoskeleton"}],"per_task":[{"suite_id":1,"slug":"pushcube","name":"pushcube","cn":"推方块","level":1,"MediaPipe":{"success":67,"time":22},"Vision Pro":{"success":100,"time":16},"FFG + LTA":{"success":67,"time":38}},{"suite_id":2,"slug":"pickcube","name":"pickcube","cn":"拾取方块","level":1,"MediaPipe":{"success":100,"time":14},"Vision Pro":{"success":67,"time":26},"FFG + LTA":{"success":67,"time":81}},{"suite_id":3,"slug":"pickplacecube","name":"pickplacecube","cn":"拾放方块","level":1,"MediaPipe":{"success":100,"time":67},"Vision Pro":{"success":100,"time":15},"FFG + LTA":{"success":67,"time":35}},{"suite_id":4,"slug":"uprearcup","name":"uprearcup","cn":"扶正杯子","level":1,"MediaPipe":{"success":67,"time":24},"Vision Pro":{"success":100,"time":23},"FFG + LTA":{"success":67,"time":21}},{"suite_id":5,"slug":"balltrashcan","name":"balltrashcan","cn":"球入垃圾桶","level":1,"MediaPipe":{"success":67,"time":38},"Vision Pro":{"success":100,"time":30},"FFG + LTA":{"success":100,"time":63}},{"suite_id":6,"slug":"ballmug","name":"ballmug","cn":"球入杯","level":2,"MediaPipe":{"success":67,"time":37},"Vision Pro":{"success":100,"time":47},"FFG + LTA":{"success":67,"time":76}},{"suite_id":7,"slug":"ballbimanual","name":"ballbimanual","cn":"双手传球","level":3,"MediaPipe":{"success":100,"time":47},"Vision Pro":{"success":100,"time":16},"FFG + LTA":{"success":67,"time":33}},{"suite_id":8,"slug":"potbimanual","name":"potbimanual","cn":"双手抬锅","level":3,"MediaPipe":{"success":0,"time":null},"Vision Pro":{"success":100,"time":7},"FFG + LTA":{"success":33,"time":9}},{"suite_id":9,"slug":"pottomato","name":"pottomato","cn":"锅中放番茄","level":3,"MediaPipe":{"success":33,"time":19},"Vision Pro":{"success":100,"time":29},"FFG + LTA":{"success":33,"time":38}},{"suite_id":10,"slug":"pottray","name":"pottray","cn":"锅放托盘","level":3,"MediaPipe":{"success":67,"time":54},"Vision Pro":{"success":100,"time":61},"FFG + LTA":{"success":100,"time":44}}]}};</script>
+<script>
+const state = {
+  tasks: [],
+  robots: [],
+  results: null,
+  inputs: null,
+  filter: "suite",
+  selectedMode: "visionpro",
+  currentRun: null,
+  pollTimer: null,
+  staticMode: false,
+};
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+async function loadJSON(path, options = {}) {
+  const res = await fetch(path, { cache: "no-store", ...options });
+  const type = res.headers.get("content-type") || "";
+  const payload = type.includes("application/json") ? await res.json() : await res.text();
+  if (!res.ok) {
+    const message = typeof payload === "object" ? payload.error : payload;
+    throw new Error(message || `${path}: HTTP ${res.status}`);
+  }
+  return payload;
+}
+
+function isoTime(value) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(value * 1000));
+}
+
+function formatBytes(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(0)} KB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function taskCard(task) {
+  const suiteBadge = task.suite
+    ? `<span class="badge suite">Suite ${String(task.suite).padStart(2, "0")}</span>`
+    : "";
+  return `
+    <button class="task-card" data-task-id="${task.id}" type="button">
+      <div class="task-body">
+        <div class="task-index">${String(task.id).padStart(2, "0")}</div>
+        <div class="task-meta"><span class="badge level">L${task.level}</span>${suiteBadge}</div>
+        <h3>${escapeHTML(task.name)}</h3>
+        <p>${escapeHTML(task.cn)} · ${escapeHTML(task.level_name.split("·")[1].trim())}</p>
+      </div>
+      <span class="task-arrow" aria-hidden="true">↗</span>
+    </button>`;
+}
+
+function renderTasks() {
+  const list = state.tasks.filter((task) => {
+    if (state.filter === "all") return true;
+    if (state.filter === "suite") return Boolean(task.suite);
+    return String(task.level) === String(state.filter);
+  });
+  $("#task-grid").innerHTML = list.length
+    ? list.map(taskCard).join("")
+    : `<p class="empty">这个筛选下还没有任务。</p>`;
+  $$(".task-card", $("#task-grid")).forEach((card) => {
+    card.addEventListener("click", () => openTask(Number(card.dataset.taskId)));
+  });
+}
+
+function renderRobots() {
+  $("#robot-grid").innerHTML = state.robots.map((robot, index) => `
+    <article class="robot-card">
+      <div class="robot-monogram">${String(index + 1).padStart(2, "0")}</div>
+      <div class="robot-body">
+        <div class="tag">${escapeHTML(robot.class)}</div>
+        <h3>${escapeHTML(robot.name)}</h3>
+        <p>${escapeHTML(robot.hand)} · ${escapeHTML(robot.note)}</p>
+        <div class="specs">
+          <div><b>${robot.action_dim}</b><span>action dims</span></div>
+          <div><b>${robot.hand_dof}</b><span>hand DOF</span></div>
+          <div><b>${robot.arm_dof}</b><span>arm DOF / side</span></div>
+        </div>
+      </div>
+    </article>`).join("");
+}
+
+function renderOverall() {
+  const rows = state.results?.overall ?? [];
+  $("#overall-cards").innerHTML = rows.map((row) => `
+    <article class="overall-card" style="--accent:${escapeHTML(row.color)}">
+      <div class="name"><span class="dot"></span>${escapeHTML(row.input)}</div>
+      <div class="rate">${row.rate}<small>%</small></div>
+      <div class="sub">${row.success}/${row.total} trials · ${row.time.toFixed(1)} s mean</div>
+      <div class="bar"><i style="width:${row.rate}%"></i></div>
+    </article>`).join("");
+}
+
+function taskResult(task) {
+  if (!task.suite || !state.results) return null;
+  return state.results.per_task.find((row) => row.suite_id === task.suite) ?? null;
+}
+
+function renderPerTask() {
+  const rows = state.results?.per_task ?? [];
+  $("#per-task-body").innerHTML = rows.map((row) => {
+    const task = state.tasks.find((item) => item.slug === row.slug);
+    const level = task ? `L${task.level}` : "—";
+    const metric = (name) => {
+      const item = row[name];
+      const rate = item.success;
+      return `<td><div class="metric"><b>${rate}%</b><span class="mini-bar" style="--bar:${rate >= 80 ? "#0f9d8a" : rate >= 50 ? "#2f6bff" : "#e28a3a"}"><i style="width:${rate}%"></i></span><span>${item.time == null ? "—" : item.time + " s"}</span></div></td>`;
+    };
+    return `<tr><td><b>${String(row.suite_id).padStart(2, "0")}</b> ${escapeHTML(row.name)}</td><td>${level}</td>${metric("MediaPipe")}${metric("Vision Pro")}${metric("FFG + LTA")}</tr>`;
+  }).join("");
+}
+
+function openTask(id) {
+  const task = state.tasks.find((item) => item.id === id);
+  if (!task) return;
+  const result = taskResult(task);
+  const resultRows = result
+    ? ["MediaPipe", "Vision Pro", "FFG + LTA"].map((name) => {
+        const item = result[name];
+        return `<div><span>${name}</span><b>${item.success}% · ${item.time == null ? "—" : item.time + " s"}</b></div>`;
+      }).join("")
+    : `<div><span>评测</span><b>不在当前 10 项主评测集</b></div>`;
+  $("#modal-body").innerHTML = `
+    <div class="modal-inner modal-text-only">
+      <div class="modal-copy">
+        <div class="task-meta"><span class="badge level">Level ${task.level}</span>${task.suite ? `<span class="badge suite">Suite ${String(task.suite).padStart(2, "0")}</span>` : ""}</div>
+        <h3>${escapeHTML(task.name)}</h3>
+        <p class="sub">${escapeHTML(task.cn)} · ${escapeHTML(task.level_name)}</p>
+        <p>${escapeHTML(task.description)}</p>
+        <p><b>成功判据.</b> ${escapeHTML(task.criteria)}</p>
+        <div class="modal-results">${resultRows}</div>
+      </div>
+    </div>`;
+  const modal = $("#task-modal");
+  if (typeof modal.showModal === "function") modal.showModal();
+  else modal.setAttribute("open", "");
+}
+
+function closeModal() {
+  const modal = $("#task-modal");
+  if (typeof modal.close === "function") modal.close();
+  else modal.removeAttribute("open");
+}
+
+function bindFilters() {
+  $$("#task-filters .chip").forEach((button) => {
+    button.addEventListener("click", () => {
+      $$("#task-filters .chip").forEach((item) => item.classList.remove("is-active"));
+      button.classList.add("is-active");
+      state.filter = button.dataset.level;
+      renderTasks();
+    });
+  });
+}
+
+function selectedMode() {
+  return state.inputs?.modes.find((mode) => mode.id === state.selectedMode);
+}
+
+function optionsForMode(mode, selected = null) {
+  const records = mode?.recordings ?? [];
+  if (!records.length) return `<option value="">暂无可用文件，请先上传</option>`;
+  return records.map((item) => `
+    <option value="${escapeHTML(item.id)}" ${item.id === selected ? "selected" : ""}>
+      ${escapeHTML(item.label)} · ${formatBytes(item.size)}
+    </option>`).join("");
+}
+
+function sideRecordingOptions(mode, side, selected = null) {
+  const records = (mode?.recordings ?? []).filter((item) =>
+    item.label.toLowerCase().includes(`_${side}_`) ||
+    item.filename.toLowerCase().includes(`_${side}_`)
+  );
+  if (!records.length) return `<option value="">暂无${side === "left" ? "左" : "右"}手文件</option>`;
+  return records.map((item) => `
+    <option value="${escapeHTML(item.id)}" ${item.id === selected ? "selected" : ""}>
+      ${escapeHTML(item.label)} · ${formatBytes(item.size)}
+    </option>`).join("");
+}
+
+function calibrationOptions(items, selected = null) {
+  if (!items?.length) return `<option value="">未找到标定文件</option>`;
+  return items.map((item) => `
+    <option value="${escapeHTML(item.id)}" ${item.id === selected ? "selected" : ""}>
+      ${escapeHTML(item.label)}
+    </option>`).join("");
+}
+
+function filePicker(mode, label, name) {
+  return `
+    <label class="upload-label">${escapeHTML(label)}
+      <input class="file-upload" type="file" data-upload-mode="${escapeHTML(mode)}" data-upload-name="${escapeHTML(name)}">
+    </label>`;
+}
+
+function renderInputModes() {
+  const modes = state.inputs?.modes ?? [];
+  $("#input-mode-grid").innerHTML = modes.map((mode) => {
+    const live = mode.live ? "实时可用" : "实时不可用";
+    const recordings = mode.recordings?.length || 0;
+    return `
+      <button type="button" class="input-mode-card ${mode.id === state.selectedMode ? "is-active" : ""}" data-mode="${mode.id}">
+        <i>${mode.id === "mediapipe" ? "MP" : mode.id === "visionpro" ? "VP" : "FF"}</i>
+        <span><b>${escapeHTML(mode.label)}</b><small>${escapeHTML(mode.description)}</small></span>
+        <em class="${mode.live ? "ok" : "off"}">${live}</em>
+        <em class="files">${recordings} 个录制</em>
+      </button>`;
+  }).join("");
+  $$(".input-mode-card").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.selectedMode = button.dataset.mode;
+      renderInputModes();
+      renderSourceFields();
+      syncSourceAvailability();
+    });
+  });
+}
+
+function syncSourceAvailability() {
+  const mode = selectedMode();
+  const source = $("#source-type").value;
+  const liveOption = $("#source-type").querySelector('option[value="live"]');
+  const recordOption = $("#source-type").querySelector('option[value="recording"]');
+  liveOption.disabled = !mode?.live;
+  recordOption.disabled = !(mode?.recordings?.length || mode?.id === "ffg");
+  if (source === "live" && liveOption.disabled) $("#source-type").value = "recording";
+  if (source === "recording" && recordOption.disabled) $("#source-type").value = "live";
+  const hasRecording = Boolean(mode?.recordings?.length);
+  const unavailable =
+    (source === "live" && !mode?.live) ||
+    (source === "recording" && !hasRecording);
+  const reasons = [...(mode?.reasons || [])];
+  if (source === "recording" && !hasRecording) reasons.push("没有可用的录制文件");
+  const reason = reasons.length ? `当前不可运行：${reasons.join("；")}` : "当前输入条件可用。";
+  $("#capability-note").textContent = reason;
+  $("#capability-note").classList.toggle("warn", unavailable);
+  $("#run-submit").disabled = unavailable;
+}
+
+function renderSourceFields() {
+  const mode = selectedMode();
+  const source = $("#source-type").value;
+  if (!mode) {
+    $("#source-fields").innerHTML = "";
+    return;
+  }
+  if (mode.id === "visionpro") {
+    $("#source-fields").innerHTML = source === "live"
+      ? `<label>Vision Pro IP<input id="vr-ip" type="text" placeholder="例如 192.168.1.100"></label>`
+      : `<label>Vision Pro 录制<select id="recording-id">${optionsForMode(mode)}</select></label>${filePicker("visionpro", "上传 .h5 录制", "visionpro" )}`;
+  } else if (mode.id === "mediapipe") {
+    $("#source-fields").innerHTML = source === "live"
+      ? `<label>摄像头编号<input id="camera-index" type="number" min="0" max="16" value="0"></label>`
+      : `<label>MediaPipe 回放<select id="recording-id">${optionsForMode(mode)}</select></label>${filePicker("mediapipe", "上传 .npz 回放", "mediapipe")}`;
+  } else {
+    if (source === "recording") {
+      $("#source-fields").innerHTML = `
+        <div class="form-row two">
+          <label>左手录制<select id="ffg-left-recording">${sideRecordingOptions(mode, "left")}</select></label>
+          <label>右手录制<select id="ffg-right-recording">${sideRecordingOptions(mode, "right")}</select></label>
+        </div>
+        <div class="form-row two">
+          <label>左手标定<select id="ffg-left-calibration">${calibrationOptions(mode.calibrations?.left)}</select></label>
+          <label>右手标定<select id="ffg-right-calibration">${calibrationOptions(mode.calibrations?.right)}</select></label>
+        </div>
+        <div class="form-row two">
+          <label>左手映射<select id="ffg-left-mapping">${optionsFromItems(mode.hand_mappings?.["h1_2"]?.left, "h1_2")}</select></label>
+          <label>右手映射<select id="ffg-right-mapping">${optionsFromItems(mode.hand_mappings?.["h1_2"]?.right, "h1_2")}</select></label>
+        </div>
+        <details class="advanced"><summary>可选 LTA 回放</summary>
+          <div class="form-row two">
+            <label>TA 录制 .jsonl<select id="ta-replay"><option value="">不启用</option>${optionsForMode({ recordings: mode.ta_recordings })}</select></label>
+            <label>TA 映射<select id="ta-map">${optionsFromItems(mode.ta_mappings?.[$("#robot-select").value] || [], "TA", true)}</select></label>
+          </div>
+          ${filePicker("ta", "上传 LTA 回放 .jsonl", "ta")}
+        </details>
+        <div class="form-row two">${filePicker("ffg", "上传 FFG .h5", "ffg")}${filePicker("calibration", "上传标定 .json", "calibration")}</div>`;
+    } else {
+      $("#source-fields").innerHTML = `
+        <div class="form-row two">
+          <label>左手串口<input id="ffg-left-port" type="text" placeholder="COM5"></label>
+          <label>右手串口<input id="ffg-right-port" type="text" placeholder="COM6"></label>
+        </div>
+        <div class="form-row two">
+          <label>左手标定<select id="ffg-left-calibration">${calibrationOptions(mode.calibrations?.left)}</select></label>
+          <label>右手标定<select id="ffg-right-calibration">${calibrationOptions(mode.calibrations?.right)}</select></label>
+        </div>
+        <div class="form-row two">
+          <label>左手映射<select id="ffg-left-mapping">${optionsFromItems(mode.hand_mappings?.["h1_2"]?.left, "h1_2")}</select></label>
+          <label>右手映射<select id="ffg-right-mapping">${optionsFromItems(mode.hand_mappings?.["h1_2"]?.right, "h1_2")}</select></label>
+        </div>
+        <label>LTA 输入<select id="ta-mode"><option value="off">不启用</option><option value="recording">回放</option><option value="live">实时 CAN</option></select></label>
+        <div id="ta-live-fields" class="form-row two hidden">
+          <label>CAN 接口<input id="ta-can-interface" type="text" placeholder="socketcan"></label>
+          <label>CAN 通道<input id="ta-can-channel" type="text" placeholder="can0"></label>
+        </div>
+        <label id="ta-map-label" class="hidden">TA 映射<select id="ta-map"></select></label>
+        <div id="ta-replay-label" class="hidden"><label>TA 回放文件<input id="ta-replay-file" type="file" accept=".jsonl"></label></div>`;
+      $("#ta-mode")?.addEventListener("change", () => {
+        const value = $("#ta-mode").value;
+        $("#ta-live-fields")?.classList.toggle("hidden", value !== "live");
+        $("#ta-map-label")?.classList.toggle("hidden", value === "off");
+        $("#ta-replay-label")?.classList.toggle("hidden", value !== "recording");
+        $("#ta-map").innerHTML = optionsFromItems(
+          mode.ta_mappings?.[$("#robot-select").value] || [],
+          "TA",
+          value === "off",
+        );
+      });
+      $("#ta-map").innerHTML = optionsFromItems(
+        mode.ta_mappings?.[$("#robot-select").value] || [],
+        "TA",
+        true,
+      );
+    }
+  }
+  $$(".file-upload").forEach((input) => input.addEventListener("change", handleUpload));
+}
+
+function optionsFromItems(items, fallback, includeEmpty = true) {
+  const prefix = includeEmpty ? `<option value="">${fallback ? "使用示例/未配置" : "不选择"}</option>` : "";
+  return prefix + (items || []).map((item) => `
+    <option value="${escapeHTML(item.id)}">${escapeHTML(item.label)}</option>`).join("");
+}
+
+async function handleUpload(event) {
+  const input = event.currentTarget;
+  const file = input.files?.[0];
+  if (!file) return;
+  const message = $("#run-form-message");
+  message.textContent = `正在上传 ${file.name}…`;
+  try {
+    const response = await loadJSON(
+      `/api/uploads?mode=${encodeURIComponent(input.dataset.uploadMode)}&name=${encodeURIComponent(file.name)}`,
+      { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file },
+    );
+    state.inputs = await loadJSON("/api/inputs");
+    renderInputModes();
+    renderSourceFields();
+    message.textContent = `已上传 ${response.filename}，请在上方文件选择器中选择。`;
+  } catch (error) {
+    message.textContent = `上传失败：${error.message}`;
+    message.classList.add("warn");
+  }
+}
+
+function configureRunForm() {
+  $("#robot-select").innerHTML = state.robots.map((robot) => `
+    <option value="${escapeHTML(robot.id)}">${escapeHTML(robot.short || robot.name)}</option>`).join("");
+  $("#task-select").innerHTML = state.tasks.map((task) => `
+    <option value="${escapeHTML(task.slug)}">${String(task.id).padStart(2, "0")} · ${escapeHTML(task.name)} · L${task.level}</option>`).join("");
+  $("#source-type").addEventListener("change", () => {
+    renderSourceFields();
+    syncSourceAvailability();
+  });
+  $("#robot-select").addEventListener("change", () => {
+    if (state.selectedMode === "ffg") renderSourceFields();
+  });
+  renderInputModes();
+  renderSourceFields();
+  syncSourceAvailability();
+  $("#run-form").addEventListener("submit", startRun);
+  $("#run-cancel").addEventListener("click", cancelRun);
+}
+
+function fieldValue(id) {
+  return $(id)?.value?.trim() || null;
+}
+
+async function startRun(event) {
+  event.preventDefault();
+  if ($("#run-submit").disabled) {
+    $("#run-form-message").textContent = $("#capability-note").textContent;
+    return;
+  }
+  const mode = state.selectedMode;
+  const source = $("#source-type").value;
+  const payload = {
+    input_mode: mode,
+    source,
+    robot: $("#robot-select").value,
+    task: $("#task-select").value,
+    max_sim_s: Number($("#max-sim-s").value),
+    success_hold_ms: Number($("#success-hold-ms").value),
+  };
+  if (mode === "visionpro") {
+    if (source === "recording") payload.recording_id = fieldValue("#recording-id");
+    else payload.vr_ip = fieldValue("#vr-ip");
+  } else if (mode === "mediapipe") {
+    if (source === "recording") payload.recording_id = fieldValue("#recording-id");
+    else payload.camera_index = Number($("#camera-index").value || 0);
+  } else {
+    if (source === "recording") {
+      payload.ffg_left_recording_id = fieldValue("#ffg-left-recording");
+      payload.ffg_right_recording_id = fieldValue("#ffg-right-recording");
+    } else {
+      payload.ffg_left_port = fieldValue("#ffg-left-port");
+      payload.ffg_right_port = fieldValue("#ffg-right-port");
+      payload.ta_mode = $("#ta-mode")?.value || "off";
+      if (payload.ta_mode === "live") {
+        payload.ta_can_interface = fieldValue("#ta-can-interface");
+        payload.ta_can_channel = fieldValue("#ta-can-channel");
+      }
+      payload.ta_map_id = fieldValue("#ta-map");
+    }
+    payload.ffg_left_calibration_id = fieldValue("#ffg-left-calibration");
+    payload.ffg_right_calibration_id = fieldValue("#ffg-right-calibration");
+    payload.ffg_left_mapping_id = fieldValue("#ffg-left-mapping");
+    payload.ffg_right_mapping_id = fieldValue("#ffg-right-mapping");
+    if (source === "recording") {
+      payload.ta_replay_id = fieldValue("#ta-replay");
+      payload.ta_mode = payload.ta_replay_id ? "recording" : "off";
+      payload.ta_map_id = fieldValue("#ta-map");
+    }
+  }
+  const message = $("#run-form-message");
+  message.classList.remove("warn");
+  message.textContent = "正在提交实验…";
+  try {
+    const run = await loadJSON("/api/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    state.currentRun = run;
+    renderRun(run);
+    beginPolling(run.id);
+    message.textContent = "";
+  } catch (error) {
+    message.textContent = `无法启动：${error.message}`;
+    message.classList.add("warn");
+  }
+}
+
+function beginPolling(id) {
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  state.pollTimer = setInterval(async () => {
+    try {
+      const run = await loadJSON(`/api/runs/${encodeURIComponent(id)}`);
+      state.currentRun = run;
+      renderRun(run);
+      if (!["queued", "running", "cancelling"].includes(run.status)) {
+        clearInterval(state.pollTimer);
+        state.pollTimer = null;
+        loadHistory();
+      }
+    } catch (error) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }, 1200);
+}
+
+async function cancelRun() {
+  if (!state.currentRun?.id) return;
+  try {
+    const run = await loadJSON(`/api/runs/${encodeURIComponent(state.currentRun.id)}/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    state.currentRun = run;
+    renderRun(run);
+  } catch (error) {
+    $("#run-form-message").textContent = `停止失败：${error.message}`;
+  }
+}
+
+function statusLabel(status) {
+  return ({
+    queued: "排队", running: "运行中", cancelling: "停止中", cancelled: "已取消",
+    completed: "已完成", failed: "失败", interrupted: "已中断",
+  }[status] || status);
+}
+
+function renderRun(run) {
+  const request = run.request || {};
+  $("#run-title").textContent = run.id ? `Run ${run.id}` : "尚未启动实验";
+  const status = $("#run-status");
+  status.textContent = run.stage || statusLabel(run.status);
+  status.className = `status-pill ${run.status || "idle"}`;
+  $("#run-input").textContent = request.input_mode || "—";
+  $("#run-robot").textContent = request.robot || "—";
+  $("#run-task").textContent = request.task || "—";
+  $("#run-elapsed").textContent = run.elapsed_s == null ? "—" : `${run.elapsed_s.toFixed(1)} s`;
+  const active = ["queued", "running", "cancelling"].includes(run.status);
+  $("#run-submit").disabled = active;
+  $("#run-cancel").disabled = !active;
+  const result = run.result;
+  if (result) {
+    $("#run-result").innerHTML = `
+      <div class="result-head"><b>${result.success ? "成功" : "未成功"}</b><span>${result.success_rate != null ? Math.round(result.success_rate * 100) : 0}%</span></div>
+      <p>完成时间：${result.completion_time_s == null ? "—" : `${result.completion_time_s} s`} · 仿真时间：${result.sim_time_s == null ? "—" : `${result.sim_time_s} s`}</p>
+      <a class="text-link" href="${escapeHTML(run.result_url || "#")}" target="_blank" rel="noreferrer">查看结果 JSON ↗</a>`;
+  } else if (run.error) {
+    $("#run-result").innerHTML = `<p class="warn">${escapeHTML(run.error)}</p>`;
+  } else {
+    $("#run-result").innerHTML = `<p>${active ? "仿真正在运行，结果将在结束后显示。" : "运行结果将在实验结束后显示。"}</p>`;
+  }
+  $("#run-log").textContent = `${run.log_tail?.join("\n") || "等待运行日志…"}\n`;
+  if (run.log_url) $("#run-log").scrollTop = $("#run-log").scrollHeight;
+}
+
+async function loadHistory() {
+  try {
+    const data = await loadJSON("/api/runs");
+    const runs = data.runs || [];
+    $("#run-history").innerHTML = runs.length ? runs.map((run) => `
+      <article class="history-row">
+        <span class="status-pill ${run.status}">${escapeHTML(statusLabel(run.status))}</span>
+        <div><b>${escapeHTML(run.request?.task || "—")}</b><span>${escapeHTML(run.request?.robot || "—")} · ${escapeHTML(run.request?.input_mode || "—")}</span></div>
+        <div><b>${run.result?.success ? "成功" : run.result ? "失败" : "—"}</b><span>${run.result?.completion_time_s == null ? "—" : `${run.result.completion_time_s} s`}</span></div>
+        <time>${isoTime(run.created_at)}</time>
+      </article>`).join("") : `<p class="empty">还没有运行记录。</p>`;
+  } catch (error) {
+    $("#run-history").innerHTML = `<p class="empty">运行记录加载失败：${escapeHTML(error.message)}</p>`;
+  }
+}
+
+async function init() {
+  try {
+    let tasks;
+    let robots;
+    let results;
+    let inputs;
+    try {
+      [tasks, robots, results, inputs] = await Promise.all([
+        loadJSON("/api/tasks"),
+        loadJSON("/api/robots"),
+        loadJSON("/api/results"),
+        loadJSON("/api/inputs"),
+      ]);
+    } catch (apiError) {
+      state.staticMode = true;
+      const embedded = window.DEXBENCH_DATA || {};
+      tasks = embedded.tasks;
+      robots = embedded.robots;
+      results = embedded.results;
+      if (!Array.isArray(tasks) || !Array.isArray(robots) || !results) {
+        throw new Error("静态数据未生成，请运行 build_static.py");
+      }
+      inputs = {
+        modes: [
+          { id: "mediapipe", label: "MediaPipe", description: "单目 RGB + MediaPipe Pose/Hands", live: false, reasons: ["本地运行服务未启动"], recordings: [] },
+          { id: "visionpro", label: "Vision Pro", description: "Apple Vision Pro 手腕与手部追踪", live: false, reasons: ["本地运行服务未启动"], recordings: [] },
+          { id: "ffg", label: "FFG + LTA", description: "Linker FFG 数据手套与上肢外骨骼", live: false, reasons: ["本地运行服务未启动"], recordings: [] },
+        ],
+      };
+      $("#run-form-message").textContent = "当前为静态展示模式。启动 server.py 后可进行交互实验。";
+    }
+    state.tasks = tasks;
+    state.robots = robots;
+    state.results = results;
+    state.inputs = inputs;
+    const available = inputs.modes.find((mode) => mode.recordings?.length) || inputs.modes[0];
+    state.selectedMode = available?.id || "visionpro";
+    renderTasks();
+    renderRobots();
+    renderOverall();
+    renderPerTask();
+    bindFilters();
+    configureRunForm();
+    if (state.staticMode) {
+      $("#run-history").innerHTML = `<p class="empty">启动本地服务后可查看实验记录。</p>`;
+    } else {
+      loadHistory();
+    }
+    $("#modal-close").addEventListener("click", closeModal);
+    $("#task-modal").addEventListener("click", (event) => {
+      if (event.target.id === "task-modal") closeModal();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeModal();
+    });
+  } catch (error) {
+    console.error(error);
+    $("#task-grid").innerHTML = `<p class="empty">数据加载失败：${escapeHTML(error.message)}。请通过 <code>python server.py</code> 打开。</p>`;
+  }
+}
+
+init();
+
+</script>
+</body>
+</html>
